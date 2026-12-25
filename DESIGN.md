@@ -730,6 +730,7 @@ map {
 - The proxy port expects a PROXY protocol version 1 line first, which stunnel sends with `protocol = proxy`. It supplies the player's real address. Close the connection if the line is missing, malformed or late. Never accept one on the plain port.
 - `setup/stunnel.conf` is a complete setup for stunnel.
 - A connection is **secure** if it came through the proxy port or from loopback.
+- When no more files can be opened, the server waits a second before it accepts again. Whoever knocks meanwhile waits on Linux; macOS closes the connection.
 - Per-address limits on new and concurrent connections, and address bans, apply before a session is created.
 
 ### 10.2 Input
@@ -1251,7 +1252,7 @@ TOBJ  := $(TSRC:%.c=$(B)/%.o)
 VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
 CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
 # A whole server, for the fuzz targets that need one.
-FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/client.o)
+FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/client.o unit/stage.o unit/program.o unit/dump.o)
 # The tests replay what the fuzzer found.
 REPLAY := $(patsubst %.c,$(B)/%.o,$(wildcard tests/fuzz/fuzz_*.c)) $(B)/tests/fuzz/whole.o
 
@@ -1315,7 +1316,7 @@ test: $(B)/mudtest
 fuzz:
 	@mkdir -p tests/corpus/$(T) build/corpus/$(T)
 	$(MAKE) MODE=debug SAN=$(FUZZSAN) build/debug-address-undefined-fuzzer-no-link/fuzz_$(T)
-	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) -artifact_prefix=build/corpus/$(T)- $(if $(filter play admin map,$(T)),-detect_leaks=0) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) -artifact_prefix=build/corpus/$(T)- $(if $(filter play admin map signin,$(T)),-detect_leaks=0) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
 soak:
 	$(MAKE) MODE=release build/release/mud build/release/soak
 	build/release/soak $(SOAKARGS)
@@ -1379,9 +1380,13 @@ With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every an
 | `play` | Everything a player can send: from bytes to lines, commands, arguments and the scripts behind them |
 | `admin` | Admin commands |
 | `map` | Map importer |
+| `signin` | Everything a connection sends before play: names, passwords, menus and telnet between them |
+| `script` | Programs of the whole script API, chosen from the grammar of the suite `random` by the bytes of the input |
+| `content` | Files of objects, commands, libraries, character creation and the prompt |
+| `layout` | Any text through every function that lays text out |
 | `proxy`, `markup`, `config`, `blob` | PROXY line, markup, configuration, stored containers and chunks |
 
-`play`, `admin` and `map` run a whole server, check the world after every input (`map` after every eighth), and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
+`play`, `admin`, `map` and `signin` run a whole server, check the world after every input (`map` after every eighth), and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
 
 **Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards. A pause below 500 ms (`--pause`) measures the command rate each player is allowed, not the server. With `--server build/debug/mud` it also finds memory errors and leaks.
 

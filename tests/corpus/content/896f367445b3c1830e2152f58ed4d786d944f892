@@ -1,0 +1,4 @@
+function cmd_x(pc, args)
+  pc:tell("You search carefully.")
+  pc:act{ action = "search", distani or "all", filter = { "wall" } }
+end

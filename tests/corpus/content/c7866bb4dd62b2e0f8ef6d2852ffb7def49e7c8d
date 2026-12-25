@@ -1,0 +1,4 @@
+function cmd_x(pc, args)
+  pc:tell("You search carÿfully.")
+  pc:act{ action = ir or "all", filter = { "wall" } }
+end

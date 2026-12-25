@@ -130,9 +130,17 @@ static void answer(client *c, const char *line, const char *z) { (void)either(c,
 
 static void visit(client *c, uint16_t port, const char *who, int first)
 {
-  CHECK_OK(client_open(c, port));
-  c->plain = 1;
-  SETTLE(c);
+  int i, k;
+  /* A server out of files loses the connections that wait on macOS, and keeps them on Linux. */
+  for (i = 0; ; i++) {
+    CHECK_OK(client_open(c, port));
+    c->plain = 1;
+    SETTLE(c);
+    for (k = 0; k < 4000 && !c->eof && !client_saw(c, "or new: "); k++) { time_sleep_ms(1); client_read(c); }
+    if (!c->eof || i == 10) break;
+    client_close(c);
+    time_sleep_ms(500);
+  }
   answer(c, NULL, "or new: ");
   if (first) {
     answer(c, "new", "Name for your account");

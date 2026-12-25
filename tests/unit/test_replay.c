@@ -12,7 +12,7 @@
 #include "platform_file.h"
 
 typedef int target(const uint8_t *data, size_t n);
-target fuzz_admin, fuzz_blob, fuzz_config, fuzz_map, fuzz_markup, fuzz_play, fuzz_proxy, fuzz_telnet;
+target fuzz_admin, fuzz_blob, fuzz_config, fuzz_content, fuzz_layout, fuzz_map, fuzz_markup, fuzz_play, fuzz_proxy, fuzz_script, fuzz_signin, fuzz_telnet;
 
 #define NAMES_MAX 2000
 #define BYTES_MAX 65536
@@ -88,10 +88,14 @@ static void replay(const char *name, target *fn, size_t files, unsigned damaged)
   TARGET(admin, 82, 1, 6) \
   TARGET(blob, 111, 1, 300) \
   TARGET(config, 109, 1, 40) \
+  TARGET(content, 101, 1, 4) \
+  TARGET(layout, 21, 10, 3) \
   TARGET(map, 2, 20, 8) \
   TARGET(markup, 330, 1, 100) \
   TARGET(play, 8, 10, 8) \
   TARGET(proxy, 29, 1, 1000) \
+  TARGET(script, 139, 2, 2) \
+  TARGET(signin, 20, 5, 20) \
   TARGET(telnet, 190, 1, 200)
 
 #define TARGET(name, files, times, damaged) static void t_##name(void) { replay(#name, fuzz_##name, files, damaged); }

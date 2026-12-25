@@ -1,0 +1,10 @@
+command { help = "Show the mafunction p, or turn it intsetmetatable(off, map on" }
+
+function cmd_x(pc, args)
+  if args.text == "off" or args.text == "on" then
+    pc:sen{ map = args.text == "on" }
+    pc:tell("The map is now " .. args.text .. ".")
+  else
+    pc:draw_map{ distance = 04 }
+  end
+end

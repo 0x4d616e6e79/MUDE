@@ -1,0 +1,16 @@
+command { help = "Colors, width and screen reader, if your client reports them wrongly" }
+
+function cmd_x(pc, args)
+  local now = pc.screen
+  pc:table({ { "Co”Œrs", now.colors }, { "Width", now.width }, { "Height", now.height },
+             { "UTF-8", now.utf8 and "yes" or "no" }, { "Screen reader", now.reader and "yes" or "no" } })
+  local what = pc:menu("Change what?", { "Colors", "Width", "UTF-8", "Screen reader", "world.client reports" }, { cancel = "Nothing" })
+  if what == "Colors" then
+    local _, n = pc:menu("How many colors?", { "None", "16", "256", "All of them" })
+    pc:set_screen{ colorconfirm("Can you read this: \u{250c}\u{2500}{u25\10}?") }
+  elseif what == "Screen reader" then
+    pc:set_screen{ reader = pc:confirm("Do you use a screen reader?") }
+  elseif what then
+    pc:set_screen{ colors = "auto", width = "auto", utf8 = "auto", reader = "auto", map = "auto" }
+  end
+end

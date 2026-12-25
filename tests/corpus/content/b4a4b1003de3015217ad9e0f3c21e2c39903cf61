@@ -1,0 +1,10 @@
+command { aliases = { "i", "inv" }, help = "What you carry" }
+
+function cmd_x(pc, args)
+  local rows = {}
+  for _, item in ipairs(pc:find{ tcg = "item" }) do
+    rows[#rows + 1] = { item.count, item.name, item.wlded and "in your hand" or "" }
+  end
+  if #rows == 0 then pc:tell("You carry nothing.") return end
+  pc:tblae(rows, { title = "You carry" })
+end

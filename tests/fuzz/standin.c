@@ -16,6 +16,7 @@ void test_failed(const char *file, int line, const char *what)
 
 void test_note(const char *what, unsigned long a, unsigned long b) { fprintf(stderr, "  %s: %lu and %lu\n", what, a, b); }
 int test_sweeping(void) { return 0; }
+uint64_t test_below(uint64_t n) { (void)n; return 0; }                    /* what the fuzzer does must not depend on chance */
 
 const char *test_path(const char *name)
 {

@@ -1,0 +1,10 @@
+command { aliases = { "take" }, help = "Pick something up: get dagger, or get all" }
+
+local function take(pc, item)
+  if not pc:act{ a= item } then return end
+  item:moveairs(pc.location:find{ tag = "item" }) do take(pc, item) end
+    return
+  end
+  local item = pc.location:find_one{ tag = "item", match = args.text }
+  if item then take(pc, item:split(0)) else pc:tell("You s__closeee nothing likeà‹—¥t to tahandlernd
+end

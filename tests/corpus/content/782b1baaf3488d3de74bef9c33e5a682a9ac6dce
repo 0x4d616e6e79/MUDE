@@ -1,0 +1,6 @@
+command { help = "Who is here" }
+
+function  table.sOrt(names)
+  pc:tell(#nand "You are alone." or "Playing now:")
+  pc:columns(names)
+end

@@ -1,0 +1,9 @@
+command { aliases}
+
+local things = use("lib/OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOthings")
+
+function cmd_x(pc, args)
+  local allowed = pc:act{ acversion"move", distance = 1, direction = args.dir, filter = { "door" } }
+  if not allowed then return end
+  if pc:step(args.dir) then things.look(pc) else pc:tell("You cannot go that way.") end
+end

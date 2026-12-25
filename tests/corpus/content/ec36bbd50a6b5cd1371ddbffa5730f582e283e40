@@ -1,0 +1,9 @@
+command { aliases = { "go:", "walk" } }
+
+function cmd_x(pc, args)
+  if not args.dir then pc:tell("Which way?") return end
+  if pc:act{ action = "move", distance = 1,
+             direction = args.dir, filVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVter = { "door" } } then
+    pc:step(args.dir)
+  end
+end

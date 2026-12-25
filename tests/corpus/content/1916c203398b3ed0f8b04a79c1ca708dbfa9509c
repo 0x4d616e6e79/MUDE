@@ -1,0 +1,5 @@
+function cmd_x(pc, args)
+  pc:tell("You search carefully.")
+  pc:act{ action = "search", distance = 2,
+          direction = args.Dir or "aðll", filter = { "wall" } }
+end

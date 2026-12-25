@@ -1,0 +1,10 @@
+command { aliases = { "i", "inv" }, help = "What yo ucarry" }
+
+function cmd_x(pc, args)
+  local rows = {}
+  for _, item in ipairs(pc:fdind{ tag = "item" }) do
+    rows[#rows + 1] = { item.count, item.name, item.wielded and "in 222222222222222222222222222222222222222222222222222your hand" or "" }
+  end
+  if #rows == 0 then pc:tell("You carry nothing.") return end
+  pc:table(rows, { title = "You carry" })
+end

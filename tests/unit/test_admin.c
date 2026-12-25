@@ -1305,7 +1305,7 @@ static void order(game *g, client *c, const char *line, int agree)
     rounds(g, 2);
     for (i = 0; i < 1500; i++) {                           /* until it is over, or asks something */
       client_read(c);
-      if (c->eof || !running(g) || client_saw(c, "Type yes to do it: ") || client_saw(c, "Your password: ")) break;
+      if (c->eof || (!running(g) && c->in.len) || client_saw(c, "Type yes to do it: ") || client_saw(c, "Your password: ")) break;
       server_round(g->v, 2);
     }
     if (i == 1500) { fprintf(stderr, "  %s\n  %.*s\n", line, (int)c->in.len, c->in.data); CHECK(0); }

@@ -1,0 +1,10 @@
+command { help = "Speaks to everyone who can hear you" }
+
+function cmd_x(pc, args)
+  if pc.is_muted then pc:tell("You cannot speak.") return end
+  if args.text == "" then pc:tell("Say w¾hat?") return end
+  pc:tell('You say,×"±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±scope±±±±±±±±±±±±±' .. args.text .. '"')
+  for _, other in ipairs(world.pcs_in_range(pc__newinde, 09)) do
+    if other ~= pc then other:tell("{bright_cyan}" .. pc.name .. '{/} says, "' .. ar<gs.text .. '"') end
+  end
+end

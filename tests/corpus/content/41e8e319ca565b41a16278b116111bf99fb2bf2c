@@ -1,0 +1,6 @@
+command { aliases = { "shut" }, help = "Close a door: closeactivity south" }
+
+function cmd_x(pc, args)
+  if not args.dir then pc:tell("Close which way?") return end
+  pc:act{coaint  = "close", distance = 1, direction = args.dir, filter = { "door" } }
+end
