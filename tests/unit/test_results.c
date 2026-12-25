@@ -408,6 +408,8 @@ static const result results[] = {
   { "text.columns(setmetatable({}, { __len = function() return -1 end })) show('ok')", "ok", NULL },
   { "=> text.bar(5, 10, { width = 4 }), text.bar(0, 10, { width = 4 }), text.bar(20, 10, { width = 4 })", "[██░░] 5/10 [░░░░] 0/10 [████] 20/10", NULL },
   { "=> text.bar(1, 0, { width = 4 })", "[░░░░] 1/0", NULL },
+  { "=> text.bar(1e15, 1e15, { width = 1 }), text.bar(-1e15, 1e15 + 1, { width = 1 })", "[█] 1000000000000000/1000000000000000 [░] -1000000000000000/1000000000000001.0", NULL },
+  { "=> text.bar(-0.0, 0.25, { width = 4 }), text.bar(0.25, 2.5, { width = 4 }), text.bar(3.0, 4, { width = 4 })", "[░░░░] 0/0.2 [█░░░] 0.2/2.5 [███░] 3/4", NULL },
   { "text.bar(0/0, 1)", "!a bar needs numbers", NULL },
   { "text.bar(1, 0/0)", "!a bar needs numbers", NULL },
   { "=> text.bar(1/0, 5, { width = 4 }), text.bar(-1/0, 5, { width = 4 }), text.bar(5, 1/0, { width = 4 })", "[████] inf/5 [░░░░] -inf/5 [░░░░] 5/inf", NULL },

@@ -503,6 +503,48 @@ static void t_colors(void)
   CHECK(!style_parse("", 0, &s) && !style_parse("  ", 2, &s) && !style_parse("on_", 3, &s) && !style_parse("red on_bold", 11, &s));
 }
 
+/* Any number of columns up to the most there can be, and one more. */
+static void t_table_cols(void)
+{
+  size_t cols = test_row() + 1, border, rows, r, c;
+  for (border = 0; border <= BORDER_ASCII; border++) for (rows = 0; rows < 3; rows++) {
+    char text[4 * (TABLE_COLS_MAX + 1)][8];
+    cell heads[TABLE_COLS_MAX + 1], cells[3 * (TABLE_COLS_MAX + 1)];
+    size_t wide = border ? 5 * cols + 1 : 4 * cols - 2, seen = 0, from, i;
+    table_opts o;
+    buffer b;
+    memset(&o, 0, sizeof o);
+    for (c = 0; c < cols; c++) { (void)sprintf(text[c], "%c%c", (int)('a' + c % 26), (int)('a' + c / 26)); heads[c] = cl(text[c]); }
+    for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) {
+      char *z = text[(r + 1) * cols + c];
+      (void)sprintf(z, "%02u", (unsigned)(r * 40 + c));
+      cells[r * cols + c] = cl(z);
+    }
+    o.cols = cols;
+    o.headers = heads;
+    o.border = (int)border;
+    o.max_width = 200;
+    buf_init(&b, MEM_GENERAL, 0);
+    text_table(&b, cells, rows, &o);
+    CHECK_OK(buf_err(&b));
+    if (cols > TABLE_COLS_MAX) { CHECK_U(b.len, 0); buf_free(&b); continue; }
+    for (i = from = 0; i <= b.len; i++) {
+      if (i < b.len && b.data[i] != '\n') continue;
+      CHECK_U(text_width(b.data + from, i - from), wide);
+      from = i + 1;
+      seen++;
+    }
+    CHECK_U(seen, rows + (border ? 4 : 2));
+    buf_add_c(&b, 0);
+    for (i = r = 0; r < (rows + 1) * cols; r++) {          /* every cell is there, in its order */
+      const char *p = strstr(b.data + i, text[r]);
+      CHECK(p != NULL);
+      i = (size_t)(p - b.data) + 2;
+    }
+    buf_free(&b);
+  }
+}
+
 /* Against a second, simpler way to do it: down first, then to the right, and nothing behind the last. */
 static void t_columns(void)
 {
@@ -536,6 +578,7 @@ static void t_columns(void)
 }
 
 const test_case suite_output[] = {
+  { "table_cols", t_table_cols, T_ROWS(TABLE_COLS_MAX + 1) },
   { "columns", t_columns, T_ROWS(20) },
   { "plain", t_plain, T_ROWS(ARRAY_LEN(plain)) },
   { "render", t_render, T_PLAIN },

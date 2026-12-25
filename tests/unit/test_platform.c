@@ -49,6 +49,18 @@ static void t_addresses(void)
   CHECK(net_addr_parse("2001:db8:1::5", 13, &b) && net_range_has(&a, bits, &b));
 }
 
+/* A port where nobody listens any more. */
+static void t_nobody(void)
+{
+  unsigned port = 0;
+  int l = -1, c = -1;
+  CHECK_OK(net_listen(&port, 0, &l));
+  CHECK_OK(net_connect_loopback(port, &c));
+  net_close(c);
+  net_close(l);
+  CHECK(net_connect_loopback(port, &c) != ERR_OK);
+}
+
 static void t_sockets(void)
 {
   unsigned port = 0;
@@ -231,6 +243,7 @@ static void t_odd_folder(void)
 }
 
 const test_case suite_platform[] = {
+  { "nobody", t_nobody, T_PLAIN },
   { "addresses", t_addresses, T_PLAIN },
   { "sockets", t_sockets, T_SWEEP },
   { "same_port_twice", t_same_port_twice, T_PLAIN },

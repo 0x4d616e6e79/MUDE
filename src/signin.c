@@ -308,7 +308,14 @@ static void sign_in_checked(signin *sn, session *s, const auth_job *j)
     time_format(row.locked_until, when);
     (void)snprintf(text, sizeof text, "This account is locked%s%s.", row.locked_until < 0 ? "" : " until ", row.locked_until < 0 ? "" : when);
     session_tell_z(s, text);
-    if (row.lock_reason[0]) { (void)snprintf(text, sizeof text, "Reason: %s", row.lock_reason); session_tell_z(s, text); }
+    if (row.lock_reason[0]) {
+      buffer b;
+      buf_init(&b, MEM_SESSION, 0);
+      buf_add_z(&b, "Reason: ");
+      text_escape(&b, row.lock_reason, strlen(row.lock_reason));
+      if (buf_err(&b) == ERR_OK) session_tell(s, b.data, b.len);
+      buf_free(&b);
+    }
     note(sn, s, row.a.name, "sign-in", "locked", "refused");
     session_close(s, NULL, time_mono_ms());
   } else {
