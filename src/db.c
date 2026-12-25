@@ -122,10 +122,13 @@ static err complain(buffer *why, const char *what, sqlite3 *h, int rc)
 
 /* Connections -------------------------------------------------------------- */
 
+/* On macOS a plain fsync may leave the data in the disk's own memory. Elsewhere this does nothing. */
+#define REALLY_SYNC "PRAGMA fullfsync=ON"
+
 static err conn_open(db_conn *c, const char *path, int read_only, buffer *why)
 {
   static const char *const pragmas[] = {
-    "PRAGMA synchronous=NORMAL", "PRAGMA foreign_keys=ON", "PRAGMA trusted_schema=OFF", "PRAGMA cell_size_check=ON",
+    "PRAGMA synchronous=NORMAL", REALLY_SYNC, "PRAGMA foreign_keys=ON", "PRAGMA trusted_schema=OFF", "PRAGMA cell_size_check=ON",
     "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8000"
   };
   size_t i;
@@ -164,6 +167,7 @@ static err copy_to(sqlite3 *from, const char *path, buffer *why)
   sqlite3 *to = NULL;
   sqlite3_backup *b;
   int rc = CALL(sqlite3_open(path, &to));
+  if (rc == SQLITE_OK) rc = run_sql(to, REALLY_SYNC);
   if (rc == SQLITE_OK) {
     b = sqlite3_backup_init(to, "main", from, "main");
     rc = b ? CALL(sqlite3_backup_step(b, -1)) : sqlite3_errcode(to);
@@ -254,6 +258,7 @@ err db_backup(db_conn *c, const char *path, buffer *why)
   if (e != ERR_OK) return e;
   rc = CALL(sqlite3_open_v2(part, &h, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL));
   /* One file by itself, without the two that belong to a write-ahead log. */
+  if (rc == SQLITE_OK) rc = run_sql(h, REALLY_SYNC);
   if (rc == SQLITE_OK) rc = run_sql(h, "PRAGMA journal_mode=DELETE");
   e = rc == SQLITE_OK ? examine(h, "PRAGMA integrity_check(3)", why) : complain(why, "the backup cannot be opened", h, rc);
   if (e == ERR_OK && ask_number(h, "PRAGMA application_id") != APPLICATION_ID) { buf_add_z(why, "the backup is not what it should be\n"); e = ERR_CORRUPT; }
@@ -593,5 +598,6 @@ int db_wait_idle(db *d, unsigned ms)
 size_t db_on_its_way(const db *d) { return d->on_its_way; }
 
 #ifdef BUILD_DEBUG
+int64_t db_test_ask(db *d, const char *sql) { return ask_number(d->writer.h, sql); }
 err db_test_max_pages(db *d, int pages) { d->max_pages = pages; return ERR_OK; }
 #endif

@@ -23,6 +23,8 @@ Needs clang with its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu).
 
 - C90 only: no `//`, no declarations after statements, no `long long`, no VLAs.
 - POSIX calls belong in `src/platform_*.c` and nowhere else.
+- It must build on macOS too, which GitHub Actions checks: `U64_MAX`, not `UINT64_MAX`
+  (DESIGN.md section 3).
 - Text is always a pointer and a length. Never assume a terminating zero.
 - Every change to the world records its undo first, then happens. Rollback cannot fail,
   so it must not allocate.

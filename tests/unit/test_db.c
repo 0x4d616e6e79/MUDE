@@ -460,8 +460,20 @@ out:
   end(&f);
 }
 
+/* What keeps the file whole when the power fails, which no test here can try. */
+static void t_power(void)
+{
+  fixture f;
+  begin(&f);
+  CHECK_OK(reopen(&f));
+  CHECK_U(db_test_ask(f.d, "PRAGMA synchronous"), 1);
+  CHECK_U(db_test_ask(f.d, "PRAGMA fullfsync"), 1);
+  end(&f);
+}
+
 const test_case suite_db[] = {
   { "open", t_open, T_SWEEP },
+  { "power", t_power, 0 },
   { "second", t_second, 0 },
   { "foreign", t_foreign, 0 },
   { "damage", t_damage, 0 },

@@ -78,13 +78,22 @@ C90 means, in practice:
 
 Keep every direct POSIX call in `platform_*.c`, so the rest of the core can be tested with fakes.
 
-Already checked on 64-bit Linux with both gcc and clang: the headers of Lua 5.4.7, SQLite 3.54.1, argon2, sockets, `poll` and pthreads all compile together under these flags with no warnings. The Makefile in section 17 builds and links them in both modes. macOS has not been checked yet.
+Already checked on 64-bit Linux with both gcc and clang: the headers of Lua 5.4.7, SQLite 3.54.1, argon2, sockets, `poll` and pthreads all compile together under these flags with no warnings. The Makefile in section 17 builds and links them in both modes.
+
+macOS differs in ways that Linux does not show:
+
+- The limits of `<stdint.h>`, such as `UINT64_MAX`, are `long long`, which C90 refuses. Use `U64_MAX`, `I64_MAX` and `I64_MIN` from `error.h`.
+- Strict POSIX hides a few names, such as `INADDR_LOOPBACK`. A file that needs one defines `_DARWIN_C_SOURCE` before its first include.
+- What is sent to a socket of the same machine arrives a moment later. A test waits for what it expects, never for a number of rounds.
+- A plain `fsync` can leave data in the disk's own memory (section 14).
+- Threads get a stack of 512 KB.
 
 ## 4. Source layout
 
 ```
 mud/
   DESIGN.md  CLAUDE.md  Makefile
+  .github/workflows/     the macOS job (section 17)
   mud.conf.lua           configuration
   src/                   the core
   tests/                 unit/  fuzz/  corpus/  soak/
@@ -1018,7 +1027,7 @@ The live world is in memory. SQLite holds a copy that is always consistent and a
 6. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
 7. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
 
-Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged or belongs to another program.
+Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `fullfsync=ON` (for macOS; it does nothing elsewhere), `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged or belongs to another program.
 
 ```sql
 CREATE TABLE meta (
@@ -1302,6 +1311,8 @@ The fuzzer builds the core a second time with coverage. Without that it would se
 
 On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu). On macOS, Apple's clang has no libFuzzer; install LLVM and pass its `clang` as `CC` for `make fuzz`.
 
+**macOS.** GitHub Actions builds both modes, runs every test and loads the content on a Mac after each push (`.github/workflows/macos.yml`). Linux has no such job.
+
 ## 18. Tests
 
 Tests exist to break the code. For every test that confirms normal behavior, write at least three that attack it.
@@ -1350,7 +1361,9 @@ What each area must survive:
 | Nothing crashes or corrupts | Each of 20,349 points where memory, disk or network can fail was made to fail; 1,000 `kill -9`; ten million random operations; no finding by the address, undefined-behavior and thread sanitizers in 196 tests |
 | Fuzzing | Between 40 seconds and 15 minutes for each target, without a crash |
 
-Not done yet: 24 hours of soak (`--minutes 1440`), fuzzing for days, a build on macOS, and the systemd and launchd files on a real machine.
+Every test also passes on macOS 26 with Apple silicon. The goals above were not measured there.
+
+Not done yet: 24 hours of soak (`--minutes 1440`), fuzzing for days, and the systemd and launchd files on a real machine.
 
 ## 19. Build order
 

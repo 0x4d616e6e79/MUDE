@@ -100,6 +100,8 @@ size_t db_on_its_way(const db *d);
 extern const char *const *db_test_step;
 /* At most this many pages from now on, as if the disk were full; 0 for no limit. */
 err db_test_max_pages(db *d, int pages);
+/* A number from the connection that writes, which must be idle. */
+int64_t db_test_ask(db *d, const char *sql);
 #endif
 
 #endif
