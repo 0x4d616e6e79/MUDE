@@ -116,12 +116,13 @@ void out_render(buffer *out, const term_caps *caps, const char *p, size_t n)
   if (!style_equal(&shown, &plain)) change_style(out, caps, &plain);
 }
 
-void out_render_wrapped(buffer *out, const term_caps *caps, const char *p, size_t n)
+size_t out_render_wrapped(buffer *out, const term_caps *caps, const char *p, size_t n, size_t col)
 {
   buffer w;
   buf_init(&w, MEM_GENERAL, 0);
-  text_wrap(&w, p, n, caps->width, 0);
+  col = text_wrap_from(&w, p, n, caps->width, 0, col);
   if (buf_err(&w) == ERR_OK) out_render(out, caps, w.data, w.len);
   else if (out->failed == ERR_OK) out->failed = w.failed;
   buf_free(&w);
+  return col;
 }

@@ -60,6 +60,8 @@ void free_file(script *s, script_file *f)
   str_unref(f->cmd.name);
   str_unref(f->cmd.help);
   for (i = 0; i < f->cmd.alias_count; i++) str_unref(f->cmd.aliases[i]);
+  for (i = 0; i < f->use_count; i++) str_unref(f->uses[i]);
+  mem_free(f->uses);
   drop_ref(s, &f->env);
   drop_ref(s, &f->handle);
   drop_ref(s, &f->cmd.fn);
@@ -117,6 +119,20 @@ static void check_base_value(lua_State *L, const char *key)     /* the value is 
   }
 }
 
+/* New files number their tags for themselves; place_tags finds the place of
+ * each in the world's list. */
+static uint64_t tag_for(lua_State *L, const char *p, size_t n)
+{
+  script *s = script_of(L);
+  unsigned i;
+  for (i = 0; i < s->tag_count; i++) if (str_is(s->tags[i], p, n)) return (uint64_t)1 << i;
+  if (i == ARRAY_LEN(s->tags)) luaL_error(L, "there can be at most 64 different tags");
+  s->tags[i] = str_new(p, n);
+  if (!s->tags[i]) raise_err(L, ERR_NOMEM, "cannot add a tag");
+  s->tag_count++;
+  return (uint64_t)1 << i;
+}
+
 static int l_object(lua_State *L)
 {
   static const char *const own[] = { "id", "tags", "max_copies", "carries", "holds" };
@@ -145,9 +161,7 @@ static int l_object(lua_State *L)
       if (lua_geti(L, -1, k) != LUA_TSTRING) return luaL_error(L, "tags must be a list of names");
       z = lua_tolstring(L, -1, &n);
       if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", z);
-      d->tags |= tag_bit(s->w, z, n, 1, &e);
-      if (e == ERR_FULL) return luaL_error(L, "there can be at most 64 different tags");
-      need_err(L, e, "cannot add a tag");
+      d->tags |= tag_for(L, z, n);
       lua_pop(L, 1);
     }
   }
@@ -213,7 +227,6 @@ static int l_listen(lua_State *L)
   listener l, *grown;
   const char *z;
   size_t n;
-  err e;
   memset(&l, 0, sizeof l);
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
@@ -240,8 +253,7 @@ static int l_listen(lua_State *L)
   if (lua_getfield(L, 1, "actor_tag") != LUA_TNIL) {
     z = luaL_checklstring(L, -1, &n);
     if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", z);
-    l.actor_tag = tag_bit(s->w, z, n, 1, &e);
-    need_err(L, e, "cannot listen for this tag");
+    l.actor_tag = tag_for(L, z, n);
   }
   if (lua_getfield(L, 1, "handler") != LUA_TSTRING) return luaL_error(L, "listen needs a handler = \"function name\"");
   l.fn = luaL_ref(L, LUA_REGISTRYINDEX);                  /* the name, until the file has run */
@@ -306,6 +318,22 @@ static int l_command(lua_State *L)
 
 static int handle_write(lua_State *L) { return luaL_error(L, "a shared library is read-only"); }
 
+/* Remembers it, so that nobody can take the library away. */
+static err note_use(script_file *f, const char *path)
+{
+  unsigned i;
+  size_t n = strlen(path);
+  str **grown;
+  for (i = 0; i < f->use_count; i++) if (str_is(f->uses[i], path, n)) return ERR_OK;
+  grown = mem_resize(MEM_GENERAL, f->uses, (f->use_count + 1) * sizeof *grown);
+  if (!grown) return ERR_NOMEM;
+  f->uses = grown;
+  grown[f->use_count] = str_new(path, n);
+  if (!grown[f->use_count]) return ERR_NOMEM;
+  f->use_count++;
+  return ERR_OK;
+}
+
 static int l_use(lua_State *L)
 {
   script *s = script_of(L);
@@ -327,6 +355,7 @@ static int l_use(lua_State *L)
     e = load_file(s, path, FILE_LIB, &f);
     if (e != ERR_OK) return luaL_error(L, "%s could not be loaded", path);
   }
+  if (s->opening) need_err(L, note_use(s->opening, path), "cannot use a library");
   lua_rawgeti(L, LUA_REGISTRYINDEX, f->handle);
   return 1;
 }
@@ -495,7 +524,7 @@ err load_with_limits(script *s, const char *path, int kind)
   err e;
   if (find_file(&s->staged, path)) return ERR_OK;         /* another file used it already */
   limits_begin(s);
-  s->deadline_us += 900000u;                              /* loading happens rarely, and may take longer */
+  s->deadline_us += 9000u * (uint64_t)s->cfg->v[CFG_SCRIPT_COMMAND_MS];      /* ten times as long: loading happens rarely */
   e = load_file(s, path, kind, &f);
   limits_end(s);
   return e;
@@ -574,21 +603,26 @@ static const object_def *def_named(const script *s, const str *name)
   }
   if (s->staging == 2) return NULL;                       /* everything is new */
   o = object_find(s->w, name->data, name->len);
-  return o && o->has_def ? &o->def : NULL;
+  if (!o || !o->has_def) return NULL;
+  return s->gone && o->def.script && strcmp(((const script_file *)o->def.script)->path, s->gone) == 0 ? NULL : &o->def;
 }
 
-/* How deep an object's supplies go; more than the limit means a circle too. */
+/* How deep an object's supplies go; more than the limit means a circle too.
+ * What is known already is not counted again, however many ways lead to it. */
 static unsigned depth_of(const script *s, const object_def *d, unsigned deep, unsigned limit)
 {
+  script_file *f = d->script;
   uint32_t i;
   unsigned most = d->owns ? 1 : 0;
+  if (f && f->checked == s->checks) return f->depth;
   if (deep > limit) return limit + 1;
   for (i = 0; i < d->supply_count; i++) {
     const object_def *in = def_named(s, d->supplies[i].object);
     unsigned h = in ? depth_of(s, in, deep + 1, limit) + 1 : 0;
     if (h > most) most = h;
-    if (most > limit) break;
+    if (most > limit) return most;
   }
+  if (f) { f->depth = most; f->checked = s->checks; }
   return most;
 }
 
@@ -602,6 +636,12 @@ static int claims(const script_file *f, const str *word)
   return 0;
 }
 
+/* Is this one of the files in use that will still be there afterwards? */
+static int stays(const script *s, const script_file *f)
+{
+  return s->staging == 1 && !find_file(&s->staged, f->path) && !(s->gone && strcmp(f->path, s->gone) == 0);
+}
+
 static int check_words(script *s, const script_file *f, const file_set *others)
 {
   size_t i;
@@ -611,7 +651,13 @@ static int check_words(script *s, const script_file *f, const file_set *others)
   for (i = 0; i < others->count; i++) {
     const script_file *g = others->v[i];
     if (g->kind != FILE_COMMAND || strcmp(g->path, f->path) == 0) continue;
-    if (others == &s->files && (s->staging == 2 || find_file(&s->staged, g->path))) continue;
+    if (others == &s->files && !stays(s, g)) continue;
+    for (k = 0; k < g->cmd.alias_count; k++) {
+      if (!same_word(f->cmd.name, g->cmd.aliases[k])) continue;
+      (void)snprintf(text, sizeof text, "'%.40s' is already used by %s", f->cmd.name->data, g->path);
+      add_problem(s, f->path, text);
+      bad = 1;
+    }
     for (k = 0; k < f->cmd.alias_count; k++) {
       if (!claims(g, f->cmd.aliases[k])) continue;
       (void)snprintf(text, sizeof text, "the alias '%.40s' is already used by %s", f->cmd.aliases[k]->data, g->path);
@@ -622,30 +668,96 @@ static int check_words(script *s, const script_file *f, const file_set *others)
   return bad;
 }
 
+/* An object's supplies: they exist, fit, and end somewhere. */
+static int check_supplies(script *s, const script_file *f, const object_def *def)
+{
+  char text[200];
+  uint64_t refs = 0, most = (uint64_t)s->cfg->v[CFG_OBJ_REFS_MAX];
+  unsigned limit = (unsigned)s->cfg->v[CFG_OBJ_NEST_MAX];
+  uint32_t k;
+  int bad = 0;
+  for (k = 0; k < def->supply_count; k++) {
+    const object_def *d = def_named(s, def->supplies[k].object);
+    if (!d) {
+      (void)snprintf(text, sizeof text, "there is no object '%.60s'", def->supplies[k].object->data);
+      add_problem(s, f->path, text);
+      bad = 1;
+    } else refs += def_alone(d) ? def->supplies[k].count : 1;
+  }
+  if (refs > most) { add_problem(s, f->path, "it carries more than a container can hold"); bad = 1; }
+  if (depth_of(s, def, 0, limit) > limit) { add_problem(s, f->path, "it holds itself, or too many things inside things"); bad = 1; }
+  return bad;
+}
+
+static int check_uses(script *s, const script_file *f)
+{
+  char text[200];
+  unsigned i;
+  for (i = 0; s->gone && i < f->use_count; i++) {
+    if (!str_is(f->uses[i], s->gone, strlen(s->gone))) continue;
+    (void)snprintf(text, sizeof text, "it needs %s", s->gone);
+    add_problem(s, f->path, text);
+    return 1;
+  }
+  return 0;
+}
+
+/* Tags that only the old files use make room for those of the new ones. */
+static int place_tags(script *s)
+{
+  uint64_t taken = 0;
+  size_t i;
+  unsigned k, slot = 0;
+  char todo[ARRAY_LEN(s->tags)];
+  for (i = 0; i < s->files.count; i++) {
+    const object *o = stays(s, s->files.v[i]) ? object_of_file(s, s->files.v[i]) : NULL;
+    if (o && o->def.script == s->files.v[i]) taken |= def_tags(&o->def);
+  }
+  for (k = 0; k < ARRAY_LEN(s->tags); k++) s->tags_next[k] = taken >> k & 1u ? s->w->tags[k] : NULL;
+  for (k = 0; k < s->tag_count; k++) {                    /* the same name keeps its place */
+    uint64_t bit = tag_bit(s->w, s->tags[k]->data, s->tags[k]->len, 0, NULL);
+    todo[k] = bit == 0;
+    if (!bit) continue;
+    for (slot = 0; bit >> slot != 1; slot++) { }
+    s->tag_slot[k] = (unsigned char)slot;
+    s->tags_next[slot] = s->tags[k];
+  }
+  for (slot = 0, k = 0; k < s->tag_count; k++) {
+    if (!todo[k]) continue;
+    while (slot < ARRAY_LEN(s->tags) && s->tags_next[slot]) slot++;
+    if (slot == ARRAY_LEN(s->tags)) { add_problem(s, "objects", "there can be at most 64 different tags"); return 1; }
+    s->tag_slot[k] = (unsigned char)slot;
+    s->tags_next[slot] = s->tags[k];
+  }
+  return 0;
+}
+
+static uint64_t tags_placed(const script *s, uint64_t tags)
+{
+  uint64_t out = 0;
+  unsigned k;
+  for (k = 0; k < s->tag_count; k++) if (tags >> k & 1u) out |= (uint64_t)1 << s->tag_slot[k];
+  return out;
+}
+
+/* New files must fit each other, and the ones that stay must fit the new. */
 static err check_staged(script *s)
 {
   size_t i;
-  uint32_t k;
   int bad = 0;
-  char text[200];
-  unsigned limit = (unsigned)s->cfg->v[CFG_OBJ_NEST_MAX];
+  s->checks++;
   for (i = 0; i < s->staged.count; i++) {
     const script_file *f = s->staged.v[i];
     if (f->kind == FILE_COMMAND) { bad |= check_words(s, f, &s->staged); bad |= check_words(s, f, &s->files); }
-    if (f->kind != FILE_OBJECT) continue;
-    for (k = 0; k < f->def.supply_count; k++) {
-      const object_def *d = def_named(s, f->def.supplies[k].object);
-      if (!d) {
-        (void)snprintf(text, sizeof text, "there is no object '%.60s'", f->def.supplies[k].object->data);
-        add_problem(s, f->path, text);
-        bad = 1;
-      } else if (f->def.supplies[k].count > 1 && d->owns && f->def.supplies[k].count > (uint32_t)s->cfg->v[CFG_OBJ_REFS_MAX]) {
-        add_problem(s, f->path, "it carries more than a container can hold");
-        bad = 1;
-      }
-    }
-    if (depth_of(s, &f->def, 0, limit) > limit) { add_problem(s, f->path, "it holds itself, or too many things inside things"); bad = 1; }
+    if (f->kind == FILE_OBJECT) bad |= check_supplies(s, f, &f->def);
   }
+  for (i = 0; i < s->files.count; i++) {
+    const script_file *f = s->files.v[i];
+    const object *o = stays(s, f) ? object_of_file(s, f) : NULL;
+    if (o && o->has_def && o->def.script == f) bad |= check_supplies(s, f, &o->def);
+    if (stays(s, f)) bad |= check_uses(s, f);
+  }
+  bad |= place_tags(s);
   return bad ? ERR_SCRIPT : ERR_OK;
 }
 
@@ -696,6 +808,13 @@ static err switch_over(script *s, const char *which)
     if (e != ERR_OK) { mem_free(next.v); return e; }
   }
   /* Nothing below can fail. */
+  tags_replace(s->w, s->tags_next);
+  for (i = 0; i < s->staged.count; i++) {
+    object_def *d = &s->staged.v[i]->def;
+    uint32_t k;
+    d->tags = tags_placed(s, d->tags);
+    for (k = 0; k < d->listener_count; k++) d->listeners[k].actor_tag = tags_placed(s, d->listeners[k].actor_tag);
+  }
   for (i = 0; i < s->staged.count; i++) {
     script_file *f = s->staged.v[i], *old = find_file(&s->files, f->path);
     next.v[next.count++] = f;
@@ -749,7 +868,7 @@ err script_load(script *s, const char *which, int commit, buffer *problems)
     int kind = kind_of(which);
     config_path(s->cfg, s->cfg->content_dir, which, full, sizeof full);
     if (kind < 0) { add_problem(s, "?", "that is not the path of a script, such as objects/goblin.lua"); e = ERR_ARG; }
-    else if (!file_exists(full) && find_file(&s->files, which)) e = ERR_OK;      /* it was removed */
+    else if (!file_exists(full) && find_file(&s->files, which)) { s->gone = which; e = ERR_OK; }
     else e = load_with_limits(s, which, kind);
   } else e = load_everything(s);
   if (e == ERR_OK) e = check_staged(s);
@@ -758,7 +877,9 @@ err script_load(script *s, const char *which, int commit, buffer *problems)
     if (e != ERR_OK) add_problem(s, "content", err_text(e));
   }
   free_files(s, &s->staged);
+  while (s->tag_count) str_unref(s->tags[--s->tag_count]);
   s->staging = 0;
+  s->gone = NULL;
   s->problems = NULL;
   if (e == ERR_OK && commit) (void)lua_gc(s->L, LUA_GCSTEP, 0);
   return e;

@@ -288,7 +288,9 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 
 The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
 
-Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist and do not contain themselves, that no two commands claim one word, and that every handler named in `listen` exists. Problems are listed one per line. A reloaded library is replaced in every file that uses it. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times longer.
+Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line. A reloaded library is replaced in every file that uses it.
+
+Loading the path of a file that is gone takes it out of the game, unless another file still needs it: an object that something else carries or holds, or a library that another file uses while it loads. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times `script.command_ms`.
 
 ### 7.2 API
 
@@ -368,7 +370,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 | --- | --- |
 | `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance |
 | `clamp(n, low, high)`, `round(n, digits)` | Numbers. `digits` is 0 by default, and at most 15 either way: `round(1234, -2)` is 1200. Halves go up: `round(-2.5)` is -2 |
-| `use(path)`, `log(text)`, `print(...)` | A shared library; a line in the script log |
+| `use(path)`, `log(text)`, `print(...)`, `warn(...)` | A shared library; a line in the script log, or a warning there |
 | `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
 | `text` | Building text, section 7.4 |
 
@@ -427,7 +429,7 @@ Scripts describe what they want. The core knows what each player's terminal can 
 
 Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none. Style never leaks from one `tell` into the next. Anything else in braces is printed as it is.
 
-**Writing**, on any character. Text is wrapped to the player's own screen width.
+**Writing**, on any character. Text is wrapped to the player's own screen width, also when it is written in pieces.
 
 | Member | Does |
 | --- | --- |
@@ -618,7 +620,7 @@ function on_death(self, event)
 end
 ```
 
-**Spawner.** It refills when its goblin is gone. A copy stops counting once a player takes it.
+**Spawner.** It refills when its goblin is gone. A copy stops counting once a player takes it, or something that it is inside.
 
 ```lua
 -- objects/goblin_spawner.lua

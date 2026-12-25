@@ -282,7 +282,7 @@ static void t_layout_random(void)
     buf_clear(&out);
     text_table(&out, cells, 2, &t);
     buf_clear(&r);
-    out_render_wrapped(&r, &c, out.data, out.len);
+    (void)out_render_wrapped(&r, &c, out.data, out.len, 0);
     CHECK(c.colors || !memchr(r.data ? r.data : "", 27, r.len));
     buf_clear(&out);
     text_cut(&out, in.data, in.len, width);
@@ -318,7 +318,7 @@ static void t_layout_sweep(void)
   text_table(&out, cells, 1, &t);
   text_columns(&out, cells, 2, 40);
   text_rule(&out, 20, cl("t"), cl("red"));
-  out_render_wrapped(&out, &c, "x", 1);
+  (void)out_render_wrapped(&out, &c, "x", 1, 0);
   CHECK(buf_err(&out) == ERR_OK || test_sweeping());
   buf_free(&out);
 }

@@ -47,6 +47,9 @@ typedef struct script_file {
   int fn_chargen, fn_migrate, fn_prompt;
   int64_t version;               /* chargen.lua */
   int busy;                      /* being loaded: a circle if use() finds it so */
+  str **uses;                    /* the libraries it cannot do without */
+  unsigned use_count, depth;
+  unsigned long checked;         /* depth was found in this check */
 } script_file;
 
 typedef struct file_set { script_file **v; size_t count, cap; } file_set;
@@ -100,6 +103,12 @@ struct script {
   file_set files;
   file_set staged;               /* while loading */
   int staging;
+  const char *gone;              /* a file that is being taken out */
+  unsigned long checks;
+  str *tags[64];                 /* of the staged files: a list of their own, */
+  unsigned tag_count;
+  str *tags_next[64];            /* what the world's list will be, not owned, */
+  unsigned char tag_slot[64];    /* and where each of the staged files' goes */
   script_file *opening;          /* the file whose main chunk is running */
   buffer *problems;
   int globals;                   /* registry reference */

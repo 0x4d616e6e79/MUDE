@@ -167,7 +167,7 @@ static void t_spawner(void)
 {
   place p;
   world *w = &p.w;
-  ref *s, *g, *c1, *c2;
+  ref *s, *g, *c1, *c2, *bag, *outer;
   undo_mark m;
   CHECK_OK(place_open(&p));
   m = world_begin(w);
@@ -186,6 +186,21 @@ static void t_spawner(void)
   CHECK_U(s->spawned, 0);
   world_rollback(w, m);
   CHECK_U(s->spawned, 3);
+  /* Taken inside something, inside something: they do not count either. */
+  m = world_begin(w);
+  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[BAG], NULL, 1, &bag));
+  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[BAG], NULL, 1, &outer));
+  CHECK_OK(ref_move(w, c1, bag->owns));
+  CHECK_OK(ref_move(w, bag, outer->owns));
+  CHECK_U(s->spawned, 3);
+  CHECK_OK(ref_move(w, outer, p.player[0].body));
+  CHECK_U(s->spawned, 2);
+  CHECK_U(c1->spawner_id, 0);
+  CHECK_OK(ref_delete(w, outer));
+  CHECK_U(s->spawned, 2);
+  world_rollback(w, m);
+  CHECK_U(s->spawned, 3);
+  CHECK_U(c1->spawner_id, s->by_id.id);
   m = world_begin(w);
   CHECK_OK(ref_delete(w, s));
   CHECK_OK(ref_delete(w, g));
@@ -314,6 +329,16 @@ static void m_forget(model *m, uint64_t id)
   *x = m->r[--m->refs];
 }
 
+/* A player took it, with all that is inside. */
+static void m_taken(model *m, mref *x)
+{
+  mref *s = x->by ? m_ref(m, x->by) : NULL;
+  int i;
+  if (s && s->spawned) s->spawned--;
+  x->by = 0;
+  for (i = 0; x->owns && i < m->refs; i++) if (m->r[i].in == x->owns) m_taken(m, &m->r[i]);
+}
+
 static int m_plain(const mref *x) { return !x->owns && !x->due && !x->by && !x->spawned; }
 
 /* After a commit, equal stacks must have merged, and nothing else changed. */
@@ -416,11 +441,7 @@ static void random_op(model *m, place *p)
         c->refs++;
         x->in = cid;
         while (m_cont(m, root)->owner) root = m_ref(m, m_cont(m, root)->owner)->in;
-        if (m_cont(m, root)->fixed == 2 && x->by) {                 /* a player took it */
-          mref *s = m_ref(m, x->by);
-          if (s && s->spawned) s->spawned--;
-          x->by = 0;
-        }
+        if (m_cont(m, root)->fixed == 2) m_taken(m, x);
       }
       break;
     case 7: {                                                       /* split */

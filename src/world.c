@@ -105,7 +105,7 @@ void world_free(world *w)
     str_unref(o->name);
     mem_free(o);
   }
-  for (i = 0; i < w->tag_count; i++) str_unref(w->tags[i]);
+  for (i = 0; i < ARRAY_LEN(w->tags); i++) str_unref(w->tags[i]);
   for (i = 1; i < w->activity_count; i++) str_unref(w->activities[i]);
   mem_free(w->activities);
   idmap_free(&w->refs);

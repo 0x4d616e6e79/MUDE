@@ -18,7 +18,8 @@ void caps_default(term_caps *c);
 /* Adds text to out: CR LF line ends, byte 255 doubled, no control characters
  * of its own, and plain style again at the end. */
 void out_render(buffer *out, const term_caps *caps, const char *p, size_t n);
-/* The same, breaking lines at the client's width. */
-void out_render_wrapped(buffer *out, const term_caps *caps, const char *p, size_t n);
+/* The same, breaking lines at the client's width. The text goes on at column
+ * col; the column after it is returned. */
+size_t out_render_wrapped(buffer *out, const term_caps *caps, const char *p, size_t n, size_t col);
 
 #endif

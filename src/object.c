@@ -98,17 +98,23 @@ static uint8_t base_blocks(const vtable *t)
   return (uint8_t)b;
 }
 
+int def_alone(const object_def *d)
+{
+  uint32_t i;
+  for (i = 0; i < d->listener_count; i++) {
+    uint32_t a = d->listeners[i].activity;
+    if (a == ACT_TIMER || (a == ACT_CREATE && d->listeners[i].scope == SCOPE_SELF)) return 1;
+  }
+  return d->owns != CONT_NONE;
+}
+
 static void derive(world *w, object *o)
 {
   uint32_t i;
   o->blocks = base_blocks(o->def.base);
   o->activity_mask = 0;
-  o->alone = o->def.owns != CONT_NONE;
-  for (i = 0; i < o->def.listener_count; i++) {
-    uint32_t a = o->def.listeners[i].activity;
-    o->activity_mask |= activity_bit(a);
-    if (a == ACT_TIMER || (a == ACT_CREATE && o->def.listeners[i].scope == SCOPE_SELF)) o->alone = 1;
-  }
+  o->alone = (uint8_t)def_alone(&o->def);
+  for (i = 0; i < o->def.listener_count; i++) o->activity_mask |= activity_bit(o->def.listeners[i].activity);
   w->mask_epoch++;
 }
 
@@ -188,14 +194,36 @@ err object_set_base(world *w, object *o, str *key, const value *v)
 
 uint64_t tag_bit(world *w, const char *p, size_t n, int make, err *e)
 {
-  unsigned i;
+  unsigned i, empty = ARRAY_LEN(w->tags);
   if (e) *e = ERR_OK;
-  for (i = 0; i < w->tag_count; i++) if (str_is(w->tags[i], p, n)) return (uint64_t)1 << i;
+  for (i = 0; i < ARRAY_LEN(w->tags); i++) {
+    if (!w->tags[i]) { if (i < empty) empty = i; }
+    else if (str_is(w->tags[i], p, n)) return (uint64_t)1 << i;
+  }
   if (!make) return 0;
-  if (w->tag_count == ARRAY_LEN(w->tags)) { if (e) *e = ERR_FULL; return 0; }
-  w->tags[w->tag_count] = str_new(p, n);
-  if (!w->tags[w->tag_count]) { if (e) *e = ERR_NOMEM; return 0; }
-  return (uint64_t)1 << w->tag_count++;
+  if (empty == ARRAY_LEN(w->tags)) { if (e) *e = ERR_FULL; return 0; }
+  w->tags[empty] = str_new(p, n);
+  if (!w->tags[empty]) { if (e) *e = ERR_NOMEM; return 0; }
+  return (uint64_t)1 << empty;
+}
+
+uint64_t def_tags(const object_def *d)
+{
+  uint64_t tags = d->tags;
+  uint32_t i;
+  for (i = 0; i < d->listener_count; i++) tags |= d->listeners[i].actor_tag;
+  return tags;
+}
+
+void tags_replace(world *w, str *const *names)
+{
+  unsigned i;
+  for (i = 0; i < ARRAY_LEN(w->tags); i++) {
+    str *was = w->tags[i];
+    w->tags[i] = names[i] ? str_ref(names[i]) : NULL;
+    str_unref(was);
+  }
+  w->mask_epoch++;
 }
 
 uint32_t activity_find(const world *w, const char *p, size_t n)

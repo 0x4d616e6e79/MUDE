@@ -220,8 +220,7 @@ struct world {
   idmap refs, containers, chunks, objects, pcs;
   object *names[1024];                 /* objects by name */
   uint32_t object_count, next_object;
-  str *tags[64];
-  unsigned tag_count;
+  str *tags[64];                       /* NULL where there is room */
   str **activities;
   uint32_t activity_count, activity_cap;
   uint32_t mask_epoch;                 /* moves when objects change what they block or hear */
@@ -301,6 +300,10 @@ int player_name_valid(const char *p, size_t n);       /* Alice: 3 to 16 letters,
 int player_name_fix(const char *p, size_t n, char out[PLAYER_NAME_MAX]);
 /* The bit for a tag. 0 when it is unknown and make is 0, or the 64 are used. */
 uint64_t tag_bit(world *w, const char *p, size_t n, int make, err *e);
+int def_alone(const object_def *d);              /* copies are never made as a stack */
+uint64_t def_tags(const object_def *d);          /* those of the object, and those it listens for */
+/* The 64 names from now on, NULL for none. What uses them must be changed too. */
+void tags_replace(world *w, str *const *names);
 /* ACT_UNKNOWN when nothing listens to it. */
 uint32_t activity_find(const world *w, const char *p, size_t n);
 err activity_add(world *w, const char *p, size_t n, uint32_t *out);

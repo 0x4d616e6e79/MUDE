@@ -29,7 +29,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
       buf_clear(&safe);
       text_escape(&safe, line, l.len);
       buf_clear(&out);
-      out_render_wrapped(&out, &t.caps, safe.data, safe.len);
+      (void)out_render_wrapped(&out, &t.caps, safe.data, safe.len, 0);
       for (k = 0; k < out.len; k++) ASSERT(out.data[k] != 27);     /* never read as markup */
     }
     if (e == LINE_READY || e == LINE_TOO_LONG) line_reset(&l);

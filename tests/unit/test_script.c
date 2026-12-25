@@ -585,6 +585,10 @@ static void t_loading(void)
   /* An object whose file is gone stays as a placeholder. */
   CHECK_OK(file_remove(test_path("content/objects/thing.lua")));
   refuses(&g, "objects/bag.lua", "object { id = 'bag', holds = { 'thing2' } }", "no object");
+  stage_file(&g, "objects/bag.lua", "object { id = 'bag', holds = {} }");
+  CHECK_OK(script_load(g.s, "objects/bag.lua", 1, &g.problems));
+  stage_file(&g, "objects/rat.lua", "object { id = 'rat', carries = {} }");
+  CHECK_OK(script_load(g.s, "objects/rat.lua", 1, &g.problems));
   CHECK_OK(script_load(g.s, "objects/thing.lua", 1, &g.problems));
   o = object_find(&g.w, "thing", 5);
   CHECK(o && !o->has_def);

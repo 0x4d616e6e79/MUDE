@@ -53,6 +53,7 @@ typedef struct session {
 
   int at_prompt;                   /* the cursor stands after a prompt */
   int midline;                     /* the last output did not end its line */
+  size_t col;                      /* and it is that far */
   int want_prompt;
 
   bucket cmd_rate, byte_rate;

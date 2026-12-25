@@ -425,7 +425,7 @@ static void show_object(op *o)
   buf_addf(&b, "Copies\t%lu", UL(x->ref_total));
   if (x->def.max_copies) buf_addf(&b, " of at most %lu", UL(x->def.max_copies));
   buf_add_z(&b, "\nTags\t");
-  for (i = 0; i < w->tag_count; i++) if (x->def.tags >> i & 1u) { buf_add(&b, w->tags[i]->data, w->tags[i]->len); buf_add_c(&b, ' '); }
+  for (i = 0; i < ARRAY_LEN(w->tags); i++) if (x->def.tags >> i & 1u) { buf_add(&b, w->tags[i]->data, w->tags[i]->len); buf_add_c(&b, ' '); }
   buf_addf(&b, "\nBlocks\t%s%s\n", x->blocks & BLOCKS_MOVE ? "movement " : "", x->blocks & BLOCKS_ACTIONS ? "actions" : "");
   buf_add_z(&b, "Values\t");
   if (x->def.base) add_values(&b, x->def.base);

@@ -602,6 +602,7 @@ static void t_blobs(void)
     for (i = 0; i < 30000; i++) {
       size_t cut = test_below(4) ? 0 : (size_t)test_below(30), m = 1 + (size_t)test_below(4);
       err e;
+      if (cut > good[k].len - 13) cut = good[k].len - 13;  /* the header stays, and one byte to bend */
       buf_clear(&bad);
       buf_add(&bad, good[k].data, good[k].len - cut);
       while (m--) bad.data[12 + test_below(bad.len - 12)] = (char)(test_below(3) ? test_below(256) : test_below(2) * 255);

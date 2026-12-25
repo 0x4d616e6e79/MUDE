@@ -23,7 +23,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
   n -= 3;
   buf_init(&a, MEM_GENERAL, 1u << 22);
   buf_init(&b, MEM_GENERAL, 1u << 22);
-  out_render_wrapped(&a, &caps, p, n);
+  (void)out_render_wrapped(&a, &caps, p, n, 0);
   buf_clear(&a);
   text_wrap(&a, p, n, data[2] % 60u, data[1] % 20u);
   ASSERT(buf_err(&a) != ERR_OK || a.len <= n * 60 + 100);

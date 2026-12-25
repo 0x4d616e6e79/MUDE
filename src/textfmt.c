@@ -100,9 +100,8 @@ static void add_token(buffer *out, const char *p, const mk_token *t)
   else buf_add(out, p, t->bytes);
 }
 
-void text_wrap(buffer *out, const char *p, size_t n, size_t width, size_t indent)
+size_t text_wrap_from(buffer *out, const char *p, size_t n, size_t width, size_t indent, size_t col)
 {
-  size_t col = 0;
   mk_token t;
   width = clamp_width(width);
   if (indent >= width) indent = 0;
@@ -147,6 +146,12 @@ void text_wrap(buffer *out, const char *p, size_t n, size_t width, size_t indent
     n = left;
     if (n > 0 && *p == '\n') { buf_add_c(out, '\n'); p++; n--; col = 0; }
   }
+  return col;
+}
+
+void text_wrap(buffer *out, const char *p, size_t n, size_t width, size_t indent)
+{
+  (void)text_wrap_from(out, p, n, width, indent, 0);
 }
 
 static void add_padded(buffer *out, const char *p, size_t n, size_t have, size_t width, int align)

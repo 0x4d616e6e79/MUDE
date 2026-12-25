@@ -21,6 +21,9 @@ int border_parse(const char *p, size_t n);
 int align_parse(const char *p, size_t n);
 
 void text_wrap(buffer *out, const char *p, size_t n, size_t width, size_t indent);
+/* For text that goes on where a line stands already: at column col. Returns
+ * the column after it. */
+size_t text_wrap_from(buffer *out, const char *p, size_t n, size_t width, size_t indent, size_t col);
 void text_pad(buffer *out, const char *p, size_t n, size_t width, int align);
 void text_cut(buffer *out, const char *p, size_t n, size_t width);
 void text_styled(buffer *out, const char *p, size_t n, cell spec);

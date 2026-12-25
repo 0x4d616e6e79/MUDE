@@ -475,6 +475,15 @@ static err leave_spawner(world *w, ref *r)
   return set_spawn(w, r, r->spawned, 0, 0);
 }
 
+/* The same for r and everything inside it. */
+static err leave_spawners(world *w, ref *r)
+{
+  err e = leave_spawner(w, r);
+  ref *in = r->owns ? r->owns->first : NULL;
+  for (; in && e == ERR_OK; in = in->next) e = world_tired(w, 20) ? ERR_TIMEOUT : leave_spawners(w, in);
+  return e;
+}
+
 /* Deleting ----------------------------------------------------------------- */
 
 /* May all of it go? */
@@ -605,8 +614,8 @@ err ref_move(world *w, ref *r, container *to)
     if (level(to) + height(r->owns) > (unsigned)w->cfg->v[CFG_OBJ_NEST_MAX]) return ERR_DEPTH;
   }
   if (to->refs >= (uint32_t)w->cfg->v[CFG_OBJ_REFS_MAX]) return ERR_FULL;
-  if (r->spawner_id && container_root(to)->player) {
-    e = leave_spawner(w, r);
+  if ((r->spawner_id || r->owns) && container_root(to)->player) {
+    e = leave_spawners(w, r);
     if (e != ERR_OK) return e;
   }
   u = undo_push(&w->log, &ops, sizeof *u);

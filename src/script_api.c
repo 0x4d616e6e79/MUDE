@@ -980,7 +980,7 @@ static int ref_tags(lua_State *L)
   unsigned i;
   lua_Integer n = 0;
   lua_newtable(L);
-  for (i = 0; i < w->tag_count; i++) {
+  for (i = 0; i < ARRAY_LEN(w->tags); i++) {
     if (!(o->def.tags & (uint64_t)1 << i)) continue;
     lua_pushlstring(L, w->tags[i]->data, w->tags[i]->len);
     lua_rawseti(L, -2, ++n);
@@ -1431,7 +1431,7 @@ static int char_act(lua_State *L)
   world *w = need_world(L);
   request q;
   static const char *const names[] = { "action", "direction", "distance", "filter", "target", "data", NULL };
-  int opts = 2, allowed;
+  int opts = 2, allowed, nobody = 0;
   size_t n;
   const char *name;
   value data;
@@ -1467,9 +1467,10 @@ static int char_act(lua_State *L)
     memset(&f, 0, sizeof f);
     filter_names(L, lua_gettop(L), &f, 1);
     q.filter = f.tags;
-    if (f.impossible) q.activity = ACT_UNKNOWN;           /* nothing has such a tag */
+    nobody = f.impossible;                                /* nothing has such a tag */
   }
   if (lua_getfield(L, opts, "target") != LUA_TNIL) q.target = check_proxy(L, lua_gettop(L), K_REF | K_CHAR)->id;
+  if (nobody && !q.target) q.activity = ACT_UNKNOWN;      /* a target replaces the filter */
   (void)lua_getfield(L, opts, "data");
   e = to_value(L, lua_gettop(L), &data);
   if (e == ERR_OK) e = value_allowed(w, &data);
@@ -2201,7 +2202,7 @@ static int g_round(lua_State *L)
 }
 
 /* log("a", 5, ref): one line in the script log. */
-static int g_log(lua_State *L)
+static int to_log(lua_State *L, log_level level)
 {
   int i, n = lua_gettop(L);
   luaL_Buffer b;
@@ -2218,10 +2219,13 @@ static int g_log(lua_State *L)
   luaL_pushresult(&b);
   z = lua_tolstring(L, -1, &len);
   if (len > 4096) len = 4096;
-  if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "Sl", &ar)) log_script(LOG_INFO, ar.short_src, ar.currentline, z, len);
-  else log_script(LOG_INFO, "?", 0, z, len);
+  if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "Sl", &ar)) log_script(level, ar.short_src, ar.currentline, z, len);
+  else log_script(level, "?", 0, z, len);
   return 0;
 }
+
+static int g_log(lua_State *L) { return to_log(L, LOG_INFO); }
+static int g_warn(lua_State *L) { return to_log(L, LOG_WARN); }
 
 void open_api(lua_State *L)
 {
@@ -2235,7 +2239,7 @@ void open_api(lua_State *L)
   static const luaL_Reg global[] = {
     { "random", g_random }, { "chance", g_chance }, { "pick", g_pick }, { "pick_weighted", g_pick_weighted },
     { "shuffle", g_shuffle }, { "dice", g_dice }, { "clamp", g_clamp }, { "round", g_round },
-    { "log", g_log }, { "print", g_log }, { NULL, NULL }
+    { "log", g_log }, { "print", g_log }, { "warn", g_warn }, { NULL, NULL }
   };
   int k;
   for (k = P_REF; k < P_KINDS; k++) make_kind(L, k);
