@@ -330,7 +330,8 @@ int main(int argc, char **argv)
 
 /* The runner checks itself: each of these must be caught. */
 
-static void t_segfault(void) { *(volatile int *)8 = 1; }
+static volatile int *volatile nowhere;
+static void t_segfault(void) { *nowhere = 1; }
 static void t_hang(void) { for (;;) time_sleep_ms(1000); }
 static void t_leak(void) { CHECK(mem_alloc(MEM_GENERAL, 100) != NULL); }
 static void t_check(void) { CHECK(1 + 1 == 3); }
