@@ -105,7 +105,7 @@ size_t text_wrap_from(buffer *out, const char *p, size_t n, size_t width, size_t
 {
   mk_token t;
   width = clamp_width(width);
-  if (indent >= width) indent = 0;
+  if (indent + 2 > width) indent = 0;       /* a wide character must fit beside it */
   while (n > 0 && out->failed == ERR_OK) {
     const char *q = p;
     size_t left = n, spaces = 0, word = 0, word_len;
@@ -136,7 +136,11 @@ size_t text_wrap_from(buffer *out, const char *p, size_t n, size_t width, size_t
       while (at < word_len) {
         mk_next(p + at, word_len - at, &t);
         if (t.kind == MK_CHAR) {            /* breaks only a word longer than a line */
-          if (col > 0 && col + t.width > width) { buf_add_c(out, '\n'); col = 0; }
+          if (col > 0 && col + t.width > width) {
+            buf_add_c(out, '\n');
+            buf_add_repeat(out, ' ', indent);
+            col = indent;
+          }
           col += t.width;
         }
         add_token(out, p + at, &t);

@@ -21,7 +21,7 @@ typedef struct question {
   str *before;                  /* shown once, above the prompt; may be NULL */
   str *prompt;
   int secret;
-  size_t max;                   /* longest answer, 0 for any */
+  size_t max, max_chars;        /* longest answer in bytes and in characters, 0 for any */
   uint64_t deadline_ms;         /* 0 for none */
   ask_done done;
   void *ctx;

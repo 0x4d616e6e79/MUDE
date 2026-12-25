@@ -223,7 +223,12 @@ static int trace_error(lua_State *L)
 {
   lua_State *co = lua_touserdata(L, 1);
   const char *msg = lua_type(co, -1) == LUA_TSTRING ? lua_tostring(co, -1) : NULL;
-  if (!msg) msg = lua_pushfstring(L, "(the error is a %s value)", luaL_typename(co, -1));
+  if (!msg) {
+    if (!lua_checkstack(co, 1)) return 0;
+    lua_pushvalue(co, -1);
+    lua_xmove(co, L, 1);
+    msg = lua_pushfstring(L, "(the error is %s, not text)", shown(L, lua_gettop(L)));
+  }
   luaL_traceback(L, co, msg, 0);
   lua_setfield(L, LUA_REGISTRYINDEX, "mud.error");
   return 0;
@@ -880,12 +885,15 @@ static int char_run(lua_State *L)
   const char *z = luaL_checklstring(L, 2, &n);
   str *line;
   while (n > 0 && *z == ' ') { z++; n--; }
-  if (n > 0 && *z == '@') return luaL_error(L, "scripts cannot run administration commands");
+  while (n > 0 && z[n - 1] == ' ') n--;
+  if (n == 0) { lua_settop(L, 1); return 1; }
+  if (*z == '@') return luaL_error(L, "scripts cannot run administration commands");
   if (n > (size_t)script_of(L)->cfg->v[CFG_INPUT_LINE_MAX]) return luaL_error(L, "the line is too long");
   line = str_new(z, n);
   if (!line) return raise_err(L, ERR_NOMEM, "cannot run it");
   (void)later(L, TASK_LINE, c->by_id.id, term_of(c), LUA_NOREF, line);
-  return 0;
+  lua_settop(L, 1);
+  return 1;
 }
 
 static int w_commands(lua_State *L)

@@ -24,6 +24,14 @@ static const char *const kind_names[P_KINDS] = {
   "", "reference", "object", "character", "location", "event", "session"
 };
 
+const char *a_kind(const proxy *p)
+{
+  static const char *const kinds[P_KINDS] = {
+    "nothing", "a reference", "an object", "a character", "a location", "an event", "a session"
+  };
+  return kinds[p->kind < P_KINDS ? p->kind : 0];
+}
+
 /* nil has to be pushed: tostring(f()) fails when f returns no value at all. */
 static int nothing(lua_State *L) { lua_pushnil(L); return 1; }
 
@@ -116,6 +124,8 @@ void push_value(lua_State *L, const value *v)
  * is a million tables once copied. */
 typedef struct budget { size_t bytes; unsigned depth; } budget;
 
+#define NAME_TOO_LONG "the name of a value has at most 64 bytes"
+
 static budget one_value(const script *s)
 {
   budget b;
@@ -124,9 +134,28 @@ static budget one_value(const script *s)
   return b;
 }
 
-static err spend(budget *b, size_t n)
+static err refuse(script *s, err e, const char *why)
 {
-  if (n > b->bytes) return ERR_LIMIT;
+  (void)snprintf(s->why, sizeof s->why, "%s", why);
+  return e;
+}
+
+static err too_large(script *s)
+{
+  (void)snprintf(s->why, sizeof s->why, "a value has at most %lu bytes (value.bytes_max)", UL(s->cfg->v[CFG_VALUE_BYTES_MAX]));
+  return ERR_LIMIT;
+}
+
+int raise_value(lua_State *L, err e, const char *what)
+{
+  script *s = script_of(L);
+  if (!s->why[0] || e == ERR_NOMEM || e == ERR_TIMEOUT) return raise_err(L, e, what);
+  return luaL_error(L, "%s: %s", what, s->why);
+}
+
+static err spend(script *s, budget *b, size_t n)
+{
+  if (n > b->bytes) return too_large(s);
   b->bytes -= n;
   return ERR_OK;
 }
@@ -135,26 +164,27 @@ static err table_value(lua_State *L, int idx, vtable **out, budget *b, size_t en
 
 static err any_value(lua_State *L, int idx, value *out, budget *b)
 {
+  script *s = script_of(L);
   const proxy *p;
   size_t n;
   const char *z;
   err e;
   *out = val_nil();
   switch (lua_type(L, idx)) {
-    case LUA_TNIL: return spend(b, 1);
-    case LUA_TBOOLEAN: *out = val_bool(lua_toboolean(L, idx)); return spend(b, 1);
+    case LUA_TNIL: return spend(s, b, 1);
+    case LUA_TBOOLEAN: *out = val_bool(lua_toboolean(L, idx)); return spend(s, b, 1);
     case LUA_TNUMBER:
       if (lua_isinteger(L, idx)) *out = val_int((int64_t)lua_tointeger(L, idx));
       else {
         double v = lua_tonumber(L, idx);
-        if (v != v) return ERR_ARG;                        /* not a number */
+        if (v != v) return refuse(s, ERR_ARG, "the result of 0/0 is not a number");
         *out = val_num(v);
       }
-      return spend(b, 9);
+      return spend(s, b, 9);
     case LUA_TSTRING: {
       str *made;
       z = lua_tolstring(L, idx, &n);
-      e = spend(b, 5 + n);
+      e = spend(s, b, 5 + n);
       if (e != ERR_OK) return e;
       made = str_new(z, n);
       if (!made) return ERR_NOMEM;
@@ -163,13 +193,19 @@ static err any_value(lua_State *L, int idx, value *out, budget *b)
     }
     case LUA_TUSERDATA:
       p = to_proxy(L, idx);
-      if (!p || !((1 << p->kind) & (K_REF | K_CHAR | K_LOC))) return ERR_ARG;
+      if (!p || !((1 << p->kind) & (K_REF | K_CHAR | K_LOC))) {
+        (void)snprintf(s->why, sizeof s->why, "%s cannot be stored", p ? a_kind(p) : "this");
+        return ERR_ARG;
+      }
       *out = val_ref(p->id);
-      return spend(b, 9);
+      return spend(s, b, 9);
     case LUA_TTABLE: {
       vtable *t;
-      if (b->depth == 0) return ERR_DEPTH;
-      e = spend(b, 5);
+      if (b->depth == 0) {
+        (void)snprintf(s->why, sizeof s->why, "tables go at most %lu deep (value.depth_max)", UL(s->cfg->v[CFG_VALUE_DEPTH_MAX]));
+        return ERR_DEPTH;
+      }
+      e = spend(s, b, 5);
       if (e != ERR_OK) return e;
       b->depth--;
       e = table_value(L, idx, &t, b, b->bytes / 6);        /* no entry costs less than 6 */
@@ -177,7 +213,9 @@ static err any_value(lua_State *L, int idx, value *out, budget *b)
       if (e == ERR_OK) *out = val_table(t);
       return e;
     }
-    default: return ERR_ARG;
+    default:
+      (void)snprintf(s->why, sizeof s->why, "a %s cannot be stored", luaL_typename(L, idx));
+      return ERR_ARG;
   }
 }
 
@@ -195,7 +233,12 @@ static err table_value(lua_State *L, int idx, vtable **out, budget *b, size_t en
   inside = lua_gettop(L);
   lua_pushnil(L);
   while (count <= entries && lua_next(L, inside)) { count++; lua_pop(L, 1); }
-  if (count > entries) { lua_settop(L, inside - 1); return ERR_LIMIT; }
+  if (count > entries) {
+    lua_settop(L, inside - 1);
+    if (b) return too_large(s);
+    (void)snprintf(s->why, sizeof s->why, "there are more than %lu of them", UL(entries));
+    return ERR_LIMIT;
+  }
   if (script_work(s, count * 400)) { lua_settop(L, inside - 1); return ERR_TIMEOUT; }
   t = vtable_new(count);
   if (!t) { lua_settop(L, inside - 1); return ERR_NOMEM; }
@@ -205,9 +248,10 @@ static err table_value(lua_State *L, int idx, vtable **out, budget *b, size_t en
     budget own = one_value(s), name, *pays = b ? b : &own;
     name.bytes = 5 + VALUE_NAME_MAX;
     name.depth = 0;
-    if (type != LUA_TSTRING && !lua_isinteger(L, -2)) e = ERR_ARG;
+    if (type != LUA_TSTRING && !lua_isinteger(L, -2)) e = refuse(s, ERR_ARG, "the names in a table must be text or whole numbers");
     else {
       e = any_value(L, lua_gettop(L) - 1, &t->e[i].key, b ? b : &name);
+      if (e == ERR_LIMIT && !b) (void)refuse(s, e, NAME_TOO_LONG);
       if (e == ERR_OK) e = any_value(L, lua_gettop(L), &t->e[i].val, pays);
       i++;
     }
@@ -223,6 +267,7 @@ static err table_value(lua_State *L, int idx, vtable **out, budget *b, size_t en
 err to_value(lua_State *L, int idx, value *out)
 {
   budget b = one_value(script_of(L));
+  script_of(L)->why[0] = 0;
   if (lua_isnone(L, idx)) { *out = val_nil(); return ERR_OK; }       /* an argument left out */
   return any_value(L, lua_absindex(L, idx), out, &b);
 }
@@ -230,15 +275,19 @@ err to_value(lua_State *L, int idx, value *out)
 err to_values(lua_State *L, int idx, size_t entries, vtable **out)
 {
   uint32_t i;
+  script *s = script_of(L);
   err e;
   *out = NULL;
+  s->why[0] = 0;
   if (lua_isnoneornil(L, idx)) return ERR_OK;
-  if (!lua_istable(L, idx)) return ERR_ARG;
+  if (!lua_istable(L, idx)) return refuse(s, ERR_ARG, "they must be in a table, such as { value = 5 }");
   e = table_value(L, lua_absindex(L, idx), out, NULL, entries);
   if (e != ERR_OK) return e;
   for (i = 0; i < (*out)->count; i++) {
     const value *k = &(*out)->e[i].key;
     if (k->kind == VAL_STR && !reserved_name(L, k->as.s->data, k->as.s->len)) continue;
+    if (k->kind != VAL_STR) (void)refuse(s, ERR_ARG, "every value needs a name, such as { value = 5 }");
+    else (void)snprintf(s->why, sizeof s->why, "'%s' already means something on every reference", k->as.s->data);
     vtable_unref(*out);
     *out = NULL;
     return ERR_ARG;
@@ -408,7 +457,7 @@ static object *check_object(lua_State *L, int idx)
     z = luaL_checklstring(L, idx, &n);
     o = object_find(need_world(L), z, n);
   }
-  if (!o || !o->has_def) luaL_error(L, "there is no object '%s'", p ? "?" : lua_tostring(L, idx));
+  if (!o || !o->has_def) luaL_error(L, "there is no object '%s'", p && o ? o->name->data : shown(L, idx));
   return o;
 }
 
@@ -417,7 +466,7 @@ static int check_dir(lua_State *L, int idx)
   size_t n;
   const char *z = luaL_checklstring(L, idx, &n);
   int d = dir_parse(z, n);
-  if (d == DIR_NONE) luaL_error(L, "'%s' is not a direction", z);
+  if (d == DIR_NONE) luaL_error(L, "'%s' is not a direction", shown(L, idx));
   return d;
 }
 
@@ -458,7 +507,7 @@ static void filter_names(lua_State *L, int idx, filter *f, int is_tag)
     size_t len;
     const char *z;
     if (list) lua_geti(L, idx, i); else lua_pushvalue(L, idx);
-    if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "%s must be a name or a list of names", is_tag ? "tag" : "object");
+    need_option(L, lua_type(L, -1) == LUA_TSTRING, is_tag ? "tag" : "object", "a name or a list of names");
     z = lua_tolstring(L, -1, &len);
     if (is_tag) {
       uint64_t bit = tag_bit(w, z, len, 0, NULL);
@@ -482,6 +531,15 @@ static err to_values_here(lua_State *L, vtable **out)
   return table_value(L, lua_gettop(L), out, NULL, (size_t)script_of(L)->cfg->v[CFG_OBJ_MODS_MAX]);
 }
 
+/* The limit at the top of the stack. */
+static lua_Integer opt_limit(lua_State *L)
+{
+  int whole;
+  lua_Integer n = lua_tointegerx(L, -1, &whole);
+  need_option(L, whole, "limit", "a whole number");
+  return n;
+}
+
 static const char *const filter_words[] = { "tag", "object", "ref", "match", "where", "limit" };
 
 /* The options are at idx. What else they hold is kept in script.held. */
@@ -498,10 +556,15 @@ static void read_filter(lua_State *L, int idx, filter *f, int64_t limit)
   luaL_checktype(L, idx, LUA_TTABLE);
   if (lua_getfield(L, idx, "tag") != LUA_TNIL) filter_names(L, lua_gettop(L), f, 1);
   if (lua_getfield(L, idx, "object") != LUA_TNIL) filter_names(L, lua_gettop(L), f, 0);
-  if (lua_getfield(L, idx, "ref") != LUA_TNIL) f->id = check_proxy(L, lua_gettop(L), K_REF)->id;
-  if (lua_getfield(L, idx, "limit") != LUA_TNIL) f->limit = luaL_checkinteger(L, -1);
+  if (lua_getfield(L, idx, "ref") != LUA_TNIL) {
+    const proxy *p = to_proxy(L, lua_gettop(L));
+    need_option(L, p && p->kind == P_REF, "ref", "a reference");
+    f->id = p->id;
+  }
+  if (lua_getfield(L, idx, "limit") != LUA_TNIL) f->limit = opt_limit(L);
   if (lua_getfield(L, idx, "match") != LUA_TNIL) {
-    f->like = luaL_checklstring(L, -1, &f->like_len);
+    need_option(L, lua_type(L, -1) == LUA_TSTRING, "match", "text");
+    f->like = lua_tolstring(L, -1, &f->like_len);
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, "mud.match");       /* keeps it alive */
     if (f->like_len == 0 || f->like_len > LIKE_MAX) f->impossible = 1;
@@ -524,7 +587,7 @@ static void read_filter(lua_State *L, int idx, filter *f, int64_t limit)
   lua_pop(L, 1);
   e = to_values_here(L, &s->held);
   lua_pop(L, 1);
-  if (e != ERR_OK) raise_err(L, e, "cannot search for this");
+  if (e != ERR_OK) raise_value(L, e, "cannot search for this");
   for (i = 0; s->held && i < s->held->count; i++) {
     size_t bytes;
     unsigned depth;
@@ -604,7 +667,7 @@ static int collect(lua_State *L, int64_t limit)
   int where = 0;
   lua_settop(L, 2);
   if (lua_istable(L, 2) && lua_getfield(L, 2, "where") != LUA_TNIL) {
-    luaL_checktype(L, -1, LUA_TFUNCTION);
+    need_option(L, lua_isfunction(L, -1), "where", "a function");
     where = lua_gettop(L);
   }
   read_filter(L, 2, &f, where ? I64_MAX : limit);
@@ -644,7 +707,7 @@ static lua_Integer asked_limit(lua_State *L)
 {
   lua_Integer n = (lua_Integer)I64_MAX;
   if (lua_istable(L, 2)) {
-    if (lua_getfield(L, 2, "limit") != LUA_TNIL) n = luaL_checkinteger(L, -1);
+    if (lua_getfield(L, 2, "limit") != LUA_TNIL) n = opt_limit(L);
     lua_pop(L, 1);
   }
   return n;
@@ -722,9 +785,9 @@ static int make_in(lua_State *L, const char *what, int values, int count)
   ref *made = NULL;
   undo_mark m;
   err e;
-  if (n < 1) return luaL_argerror(L, count, "must be at least 1");
+  if (n < 1 || (uint64_t)n > UINT32_MAX) return luaL_argerror(L, count, "must be 1 to 4294967295");
   e = to_mods(L, values, &mods);
-  if (e != ERR_OK) return raise_err(L, e, "cannot use these values");
+  if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
   m = world_begin(w);
   e = real_container(w, c, &at, &c);
   if (e == ERR_OK) e = ref_create(w, c, o, mods, (uint64_t)n, &made);
@@ -753,7 +816,7 @@ static int emit_from(lua_State *L, uint64_t origin, uint8_t kind, uint64_t subje
   if (radius > w->cfg->v[CFG_ACT_DISTANCE_MAX]) radius = (lua_Integer)w->cfg->v[CFG_ACT_DISTANCE_MAX];
   e = to_value(L, 4, &data);
   if (e == ERR_OK) e = value_allowed(w, &data);
-  if (e != ERR_OK) { val_release(data); return raise_err(L, e, "cannot send this data"); }
+  if (e != ERR_OK) { val_release(data); return raise_value(L, e, "cannot send this data"); }
   event_init(&ev);
   ev.activity = a;
   ev.origin = origin;
@@ -763,7 +826,8 @@ static int emit_from(lua_State *L, uint64_t origin, uint8_t kind, uint64_t subje
   ev.data = data;
   m = world_begin(w);
   finish(L, w, m, fact_push(w, &ev), "cannot emit it");
-  return 0;
+  lua_settop(L, 1);
+  return 1;
 }
 
 static int cont_emit(lua_State *L)
@@ -805,6 +869,7 @@ static int put_value(lua_State *L, container *c, const cellpos *at, object *o, c
   undo_mark m;
   err e = ERR_OK;
   if (reserved_name(L, key, kn)) { val_release(v); return luaL_error(L, "'%s' cannot be set", key); }
+  if (kn > VALUE_NAME_MAX) { val_release(v); return luaL_error(L, NAME_TOO_LONG); }
   k = str_new(key, kn);
   if (!k) { val_release(v); return raise_err(L, ERR_NOMEM, "cannot set it"); }
   m = world_begin(w);
@@ -829,7 +894,7 @@ static int cont_set(lua_State *L)
   const char *key = luaL_optlstring(L, 4, "value", &kn);
   value v;
   err e = to_value(L, 3, &v);
-  if (e != ERR_OK) return raise_err(L, e, "cannot store this");
+  if (e != ERR_OK) return raise_value(L, e, "cannot store this");
   return put_value(L, c, &at, o, key, kn, v);
 }
 
@@ -845,9 +910,11 @@ static int cont_add(lua_State *L)
   luaL_checknumber(L, 3);
   if (r) push_value(L, ref_get(r, key, kn)); else lua_pushinteger(L, 0);
   if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushinteger(L, 0); }
-  if (lua_type(L, -1) != LUA_TNUMBER) return luaL_error(L, "'%s' is not a number", key);
-  lua_pushvalue(L, 3);
-  lua_arith(L, LUA_OPADD);
+  if (lua_type(L, -1) != LUA_TNUMBER) return luaL_error(L, "'%s' holds %s, not a number", kn > VALUE_NAME_MAX ? "it" : key, shown(L, lua_gettop(L)));
+  if (lua_isinteger(L, -1) && lua_isinteger(L, 3)) {       /* riches never turn into debts */
+    lua_Integer a = lua_tointeger(L, -1), b = lua_tointeger(L, 3);
+    lua_pushinteger(L, (lua_Integer)(b > 0 && a > I64_MAX - b ? I64_MAX : b < 0 && a < I64_MIN - b ? I64_MIN : a + b));
+  } else { lua_pushvalue(L, 3); lua_arith(L, LUA_OPADD); }
   if (max && (max->kind == VAL_INT || max->kind == VAL_NUM) && kn == 5 && memcmp(key, "value", 5) == 0) {
     push_value(L, max);
     if (lua_compare(L, -1, -2, LUA_OPLT)) lua_remove(L, -2); else lua_pop(L, 1);
@@ -855,7 +922,7 @@ static int cont_add(lua_State *L)
   {
     value v;
     err e = to_value(L, -1, &v);
-    if (e != ERR_OK) return raise_err(L, e, "cannot store this");
+    if (e != ERR_OK) return raise_value(L, e, "cannot store this");
     lua_insert(L, 1);                                      /* the answer, kept below */
     (void)put_value(L, c, &at, o, key, kn, v);
   }
@@ -1033,6 +1100,12 @@ static int ref_split_off(lua_State *L)
   return 1;
 }
 
+/* What lies on the map as its ground or its region stays there. */
+static void need_loose(lua_State *L, const view *v)
+{
+  if (!v->r || v->r->terrain) luaL_error(L, "this is part of the map: change it with set_terrain or set_region");
+}
+
 static int ref_move_to(lua_State *L)
 {
   world *w = need_world(L);
@@ -1042,9 +1115,10 @@ static int ref_move_to(lua_State *L)
   undo_mark m;
   err e;
   need_view(L, 1, &v);
+  need_loose(L, &v);
   to = need_container(L, 2, &at);
   m = world_begin(w);
-  e = v.r ? real_container(w, to, &at, &to) : ERR_ARG;
+  e = real_container(w, to, &at, &to);
   if (e == ERR_OK) e = ref_move(w, v.r, to);
   finish(L, w, m, e, "cannot move it");
   lua_settop(L, 1);
@@ -1062,7 +1136,7 @@ static int ref_replace_with(lua_State *L)
   err e;
   need_view(L, 1, &v);
   e = to_mods(L, 3, &mods);
-  if (e != ERR_OK) return raise_err(L, e, "cannot use these values");
+  if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
   m = world_begin(w);
   e = stored(w, v.id, &r);
   if (e == ERR_OK) e = ref_replace(w, r, o, mods, &made);
@@ -1079,8 +1153,9 @@ static int ref_delete_it(lua_State *L)
   view v;
   undo_mark m;
   need_view(L, 1, &v);
+  need_loose(L, &v);
   m = world_begin(w);
-  finish(L, w, m, v.r ? ref_delete(w, v.r) : ERR_ARG, "cannot delete it");
+  finish(L, w, m, ref_delete(w, v.r), "cannot delete it");
   return 0;
 }
 
@@ -1130,7 +1205,7 @@ static int ref_spawn_one(lua_State *L)
   err e;
   need_view(L, 1, &v);
   e = to_mods(L, 3, &mods);
-  if (e != ERR_OK) return raise_err(L, e, "cannot use these values");
+  if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
   m = world_begin(w);
   e = stored(w, v.id, &r);
   if (e == ERR_OK && r->count > 1) {                      /* the one that spawns is one copy */
@@ -1158,8 +1233,9 @@ static void set_one(lua_State *L, world *w, int key, int val)
   undo_mark m;
   err e;
   if (reserved_name(L, z, n)) luaL_error(L, "'%s' cannot be set", z);
+  if (n > VALUE_NAME_MAX) luaL_error(L, "cannot set '%s': " NAME_TOO_LONG, shown(L, key));
   e = to_value(L, val, &v);
-  if (e != ERR_OK) { lua_pushfstring(L, "cannot store '%s'", z); raise_err(L, e, lua_tostring(L, -1)); }
+  if (e != ERR_OK) { lua_pushfstring(L, "cannot store '%s'", shown(L, key)); raise_value(L, e, lua_tostring(L, -1)); }
   k = str_new(z, n);
   m = world_begin(w);
   if (!k) e = ERR_NOMEM;
@@ -1170,7 +1246,7 @@ static void set_one(lua_State *L, world *w, int key, int val)
   }
   str_unref(k);
   val_release(v);
-  if (e != ERR_OK) lua_pushfstring(L, "cannot set '%s'", z);
+  if (e != ERR_OK) lua_pushfstring(L, "cannot set '%s'", shown(L, key));
   finish(L, w, m, e, e == ERR_OK ? "" : lua_tostring(L, -1));
   if (r) p->id = r->by_id.id;                             /* one copy left its stack */
 }
@@ -1178,17 +1254,25 @@ static void set_one(lua_State *L, world *w, int key, int val)
 static int ref_set_many(lua_State *L)
 {
   world *w = need_world(L);
-  check_proxy(L, 1, K_REF | K_BASE);
+  proxy *p = check_proxy(L, 1, K_REF | K_BASE);
+  vtable *mods;
+  ref *r = NULL;
+  undo_mark m;
+  size_t i;
+  err e;
   (void)object_of(L);
   luaL_checktype(L, 2, LUA_TTABLE);
-  lua_settop(L, 2);
-  table_inside(L, 2);
-  lua_pushnil(L);
-  while (lua_next(L, 3)) {
-    if (lua_type(L, 4) != LUA_TSTRING) return luaL_error(L, "values need names");
-    set_one(L, w, 4, 5);
-    lua_settop(L, 4);
+  e = to_mods(L, 2, &mods);                               /* all of them are good, or none is set */
+  if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
+  m = world_begin(w);
+  if (p->kind == P_REF) e = stored(w, p->id, &r);
+  for (i = 0; mods && i < mods->count && e == ERR_OK; i++) {
+    if (p->kind == P_BASE) e = object_set_base(w, object_by_id(w, (uint32_t)p->id), mods->e[i].key.as.s, &mods->e[i].val);
+    else e = ref_set(w, &r, mods->e[i].key.as.s, &mods->e[i].val);
   }
+  vtable_unref(mods);
+  finish(L, w, m, e, "cannot set these values");
+  if (r) p->id = r->by_id.id;
   lua_settop(L, 1);
   return 1;
 }
@@ -1245,7 +1329,7 @@ static int loc_set_terrain(lua_State *L)
   need_cell(L, &at);
   o = check_object(L, 2);
   e = to_mods(L, 3, &mods);
-  if (e != ERR_OK) return raise_err(L, e, "cannot use these values");
+  if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
   m = world_begin(w);
   e = cell_set_terrain(w, &at, o, mods);
   vtable_unref(mods);
@@ -1454,11 +1538,15 @@ static int char_act(lua_State *L)
   if (q.activity != ACT_UNKNOWN && q.activity < ACT_BUILT_IN) return luaL_error(L, "'%s' is emitted by the server itself", name);
   q.dir = DIR_ALL;
   if (lua_getfield(L, opts, "direction") != LUA_TNIL) {
-    const char *z = luaL_checklstring(L, -1, &n);
+    const char *z;
+    need_option(L, lua_type(L, -1) == LUA_TSTRING, "direction", "text, such as \"north\" or \"all\"");
+    z = lua_tolstring(L, -1, &n);
     q.dir = n == 3 && memcmp(z, "all", 3) == 0 ? DIR_ALL : check_dir(L, lua_gettop(L));
   }
   if (lua_getfield(L, opts, "distance") != LUA_TNIL) {
-    lua_Integer d = luaL_checkinteger(L, -1);
+    int whole;
+    lua_Integer d = lua_tointegerx(L, -1, &whole);
+    need_option(L, whole, "distance", "a whole number");
     if (d < 0) return luaL_error(L, "distance must not be negative");
     q.distance = d > w->cfg->v[CFG_ACT_DISTANCE_MAX] ? (unsigned)w->cfg->v[CFG_ACT_DISTANCE_MAX] : (unsigned)d;
   }
@@ -1470,12 +1558,16 @@ static int char_act(lua_State *L)
     q.filter = f.tags;
     nobody = f.impossible;                                /* nothing has such a tag */
   }
-  if (lua_getfield(L, opts, "target") != LUA_TNIL) q.target = check_proxy(L, lua_gettop(L), K_REF | K_CHAR)->id;
+  if (lua_getfield(L, opts, "target") != LUA_TNIL) {
+    const proxy *p = to_proxy(L, lua_gettop(L));
+    need_option(L, p && ((1 << p->kind) & (K_REF | K_CHAR)), "target", "a reference or a character");
+    q.target = p->id;
+  }
   if (nobody && !q.target) q.activity = ACT_UNKNOWN;      /* a target replaces the filter */
   (void)lua_getfield(L, opts, "data");
   e = to_value(L, lua_gettop(L), &data);
   if (e == ERR_OK) e = value_allowed(w, &data);
-  if (e != ERR_OK) { val_release(data); return raise_err(L, e, "cannot send this data"); }
+  if (e != ERR_OK) { val_release(data); return raise_value(L, e, "cannot send this data"); }
   q.data = data;
   e = request_run(w, &q, &allowed);
   val_release(data);
@@ -1724,7 +1816,7 @@ static int proxy_index(lua_State *L)
     lua_pop(L, 1);
     return members[i].fn(L);
   }
-  if (lua_type(L, 2) != LUA_TSTRING) return luaL_error(L, "a %s is not a list; it has no [%s]", kind_names[p->kind], luaL_tolstring(L, 2, NULL));
+  if (lua_type(L, 2) != LUA_TSTRING) return luaL_error(L, "%s is not a list; it has no [%s]", a_kind(p), shown(L, 2));
   z = lua_tolstring(L, 2, &n);
   if (p->kind == P_REF) {
     view v;
@@ -1736,7 +1828,7 @@ static int proxy_index(lua_State *L)
     push_value(L, vtable_get(check_object(L, 1)->def.base, z, n));
     return 1;
   }
-  return luaL_error(L, "a %s has no '%s'", kind_names[p->kind], z);
+  return luaL_error(L, "%s has no '%s'", a_kind(p), shown(L, 2));
 }
 
 static int proxy_newindex(lua_State *L)
@@ -1744,7 +1836,7 @@ static int proxy_newindex(lua_State *L)
   const proxy *p = to_proxy(L, 1);
   if (!p) return luaL_error(L, "bad proxy");
   if (p->kind != P_REF && p->kind != P_BASE)
-    return luaL_error(L, "nothing can be stored in a %s; put a reference in it instead", kind_names[p->kind]);
+    return luaL_error(L, "nothing can be stored in %s; put a reference in it instead", a_kind(p));
   if (lua_type(L, 2) != LUA_TSTRING) return luaL_error(L, "values need names");
   set_one(L, need_world(L), 2, 3);
   return 0;
@@ -1867,10 +1959,10 @@ static int w_find(lua_State *L)
   lua_Integer limit = 100;
   int where = 0;
   lua_settop(L, 1);
-  if (lua_istable(L, 1) && lua_getfield(L, 1, "limit") != LUA_TNIL) limit = luaL_checkinteger(L, -1);
+  if (lua_istable(L, 1) && lua_getfield(L, 1, "limit") != LUA_TNIL) limit = opt_limit(L);
   lua_settop(L, 1);
   if (lua_istable(L, 1) && lua_getfield(L, 1, "where") != LUA_TNIL) {
-    luaL_checktype(L, -1, LUA_TFUNCTION);
+    need_option(L, lua_isfunction(L, -1), "where", "a function");
     where = lua_gettop(L);
   }
   read_filter(L, 1, &f, limit);
@@ -2149,7 +2241,8 @@ static int g_shuffle(lua_State *L)
 /* "2d6+1", "d20", "3d4+2d6-1" */
 static int g_dice(lua_State *L)
 {
-  const char *text = luaL_checkstring(L, 1), *z = text;
+  size_t len;
+  const char *text = luaL_checklstring(L, 1, &len), *z = text;
   lua_Integer total = 0;
   int sign = 1, terms = 0;
   for (;;) {
@@ -2168,11 +2261,11 @@ static int g_dice(lua_State *L)
       total += sign * n;
     }
     while (*z == ' ') z++;
-    if (!*z) { lua_pushinteger(L, total); return 1; }
+    if (z == text + len) { lua_pushinteger(L, total); return 1; }
     if ((*z != '+' && *z != '-') || ++terms > 20) break;
     sign = *z++ == '-' ? -1 : 1;
   }
-  return luaL_error(L, "'%s' is not a dice roll such as \"2d6+1\"", text);
+  return luaL_error(L, "'%s' is not a dice roll such as \"2d6+1\"", shown(L, 1));
 }
 
 static int g_clamp(lua_State *L)

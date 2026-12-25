@@ -137,6 +137,7 @@ struct script {
   buffer out, tmp;               /* scratch, kept so that a Lua error cannot leak it */
   chargen_result made;           /* being read from Lua */
   vtable *held;                  /* the values a search compares */
+  char why[128];                 /* why a value was refused, if one was */
   seen_list seen;
   size_t said;                   /* bytes of output in this command */
 
@@ -173,6 +174,11 @@ void only_options(lua_State *L, int idx, const char *const *names, const char *w
 int safe_next(lua_State *L);
 void open_sandbox(lua_State *L);
 int raise_err(lua_State *L, err e, const char *what);
+/* What a script gave, short enough for a message: the start of a text, a number,
+ * or "a table". It stays on the stack. */
+const char *shown(lua_State *L, int idx);
+/* For the option at the top of the stack: raises "key must be what" unless ok. */
+void need_option(lua_State *L, int ok, const char *key, const char *what);
 
 /* script_api.c */
 void open_api(lua_State *L);
@@ -180,11 +186,14 @@ void push_proxy(lua_State *L, int kind, uint64_t id);
 void push_named(lua_State *L, uint64_t id);            /* whatever has this ID, or nil */
 void push_container(lua_State *L, const container *c);
 void push_value(lua_State *L, const value *v);
+const char *a_kind(const proxy *p);                    /* "a character", "an object" */
 /* Never raises. On ERR_OK the value is the caller's to release. */
 err to_value(lua_State *L, int idx, value *out);
 err to_mods(lua_State *L, int idx, vtable **out);      /* nil gives NULL */
 err to_values(lua_State *L, int idx, size_t entries, vtable **out);  /* the same with a limit of its own */
 proxy *to_proxy(lua_State *L, int idx);                /* NULL if it is none */
+/* raise_err for what one of these three returned; it knows why. */
+int raise_value(lua_State *L, err e, const char *what);
 int reserved_name(lua_State *L, const char *p, size_t n);
 world *need_world(lua_State *L);                       /* raises outside commands */
 container *check_character(lua_State *L, int idx);

@@ -146,7 +146,7 @@ static cell opt_text(lua_State *L, int opts, const char *key)
   luaL_checkstack(L, 4, NULL);
   if (!lua_istable(L, opts)) return c;
   if (lua_getfield(L, opts, key) == LUA_TNIL) return c;
-  if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER) luaL_error(L, "%s must be text", key);
+  if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER) need_option(L, 0, key, "text");
   c.p = lua_tolstring(L, -1, &c.n);
   check_text(L, c.n);
   return c;
@@ -156,7 +156,7 @@ static cell opt_style(lua_State *L, int opts)
 {
   cell c = opt_text(L, opts, "color");
   style_change st;
-  if (c.n && !style_parse(c.p, c.n, &st)) luaL_error(L, "'%s' is not a color or style", c.p);
+  if (c.n && !style_parse(c.p, c.n, &st)) luaL_error(L, "'%s' is not a color or style", shown(L, lua_gettop(L)));
   return c;
 }
 
@@ -165,7 +165,7 @@ static size_t opt_size(lua_State *L, int opts, const char *key, size_t def)
   lua_Integer v;
   if (!lua_istable(L, opts)) return def;
   if (lua_getfield(L, opts, key) == LUA_TNIL) { lua_pop(L, 1); return def; }
-  if (!lua_isnumber(L, -1)) luaL_error(L, "%s must be a number", key);
+  if (!lua_isnumber(L, -1)) need_option(L, 0, key, "a number");
   v = fitted(lua_tonumber(L, -1), 1, (lua_Integer)TEXT_WIDTH_MAX);
   lua_pop(L, 1);
   return (size_t)v;
@@ -179,7 +179,7 @@ static int opt_border(lua_State *L, int opts, const term_caps *caps, int def)
     else {
       cell c = opt_text(L, opts, "border");
       if (c.n) b = border_parse(c.p, c.n);
-      if (b < 0) luaL_error(L, "'%s' is not a border, only: none, line, double, round, heavy, ascii, true, false", c.p);
+      if (b < 0) luaL_error(L, "'%s' is not a border, only: none, line, double, round, heavy, ascii, true, false", shown(L, lua_gettop(L)));
     }
   }
   return caps->reader ? BORDER_NONE : b;
@@ -202,7 +202,7 @@ static void check_opts(lua_State *L, int idx, const char *const *names, const ch
 static int opt_align(lua_State *L, cell c)
 {
   int a = align_parse(c.p, c.n);
-  if (a < 0) luaL_error(L, "'%s' is not an alignment, only: left, right, center", c.p);
+  if (a < 0) luaL_error(L, "'%s' is not an alignment, only: left, right, center", c.n > 60 ? "this" : c.p);
   return a;
 }
 
@@ -256,6 +256,14 @@ static void take_cell(lua_State *L, int anchor, cell *c, size_t *sum)     /* pop
 
 #define CELLS_MAX 100000
 
+/* __len may say anything, and something else every time: ask once, and trust it
+ * for nothing but how often to look. */
+static lua_Integer list_len(lua_State *L, int idx)
+{
+  lua_Integer n = luaL_len(L, idx);
+  return n > 0 ? n : 0;
+}
+
 static void build_table(lua_State *L, int arg, const term_caps *caps)
 {
   table_opts o;
@@ -270,18 +278,18 @@ static void build_table(lua_State *L, int arg, const term_caps *caps)
   lua_settop(L, opts);
   memset(&o, 0, sizeof o);
   if (lua_istable(L, opts)) {
-    if (lua_getfield(L, opts, "headers") != LUA_TNIL) { headers = lua_gettop(L); luaL_checktype(L, headers, LUA_TTABLE); cols = luaL_len(L, headers); }
+    if (lua_getfield(L, opts, "headers") != LUA_TNIL) { headers = lua_gettop(L); luaL_checktype(L, headers, LUA_TTABLE); cols = list_len(L, headers); }
     if (lua_getfield(L, opts, "align") != LUA_TNIL) {
       aligns = lua_gettop(L);
       if (!lua_istable(L, aligns)) luaL_error(L, "align must be a list, such as { \"left\", \"right\" }");
     }
   }
-  rows = luaL_len(L, arg);
+  rows = list_len(L, arg);
   if (rows > CELLS_MAX) luaL_error(L, "the table is too large");
   for (r = 1; r <= rows; r++) {
     lua_Integer n;
     if (lua_geti(L, arg, r) != LUA_TTABLE) luaL_error(L, "row %d of the table is not a list", (int)r);
-    n = luaL_len(L, -1);
+    n = list_len(L, -1);
     if (n > cols) cols = n;
     lua_pop(L, 1);
   }
@@ -332,9 +340,8 @@ static cell *list_cells(lua_State *L, int arg, size_t *count)
   lua_Integer i, n;
   size_t sum = 0;
   luaL_checktype(L, arg, LUA_TTABLE);
-  n = luaL_len(L, arg);
+  n = list_len(L, arg);
   if (n > CELLS_MAX) luaL_error(L, "the list is too long");
-  if (n < 0) n = 0;
   c = cells_of(L, (size_t)n, &anchor);
   for (i = 1; i <= n; i++) { (void)lua_geti(L, arg, i); take_cell(L, anchor, &c[i - 1], &sum); }
   *count = (size_t)n;
@@ -365,6 +372,7 @@ static void build_bar(lua_State *L, int arg, const term_caps *caps)
   width = opt_size(L, arg + 2, "width", 20);
   label = opt_text(L, arg + 2, "label");
   spec = opt_style(L, arg + 2);
+  if (v != v || max != max) luaL_error(L, "a bar needs numbers, not 0/0");
   text_bar(scratch(L), v, max, width, label, spec);
   push_buffer(L, &script_of(L)->tmp);
 }
@@ -438,7 +446,7 @@ static int tx_pad(lua_State *L)
   size_t n, an, width = arg_width(L, 2, 0);
   const char *p = need_text(L, 1, &n), *a = luaL_optlstring(L, 3, "left", &an);
   int align = align_parse(a, an);
-  if (align < 0) return luaL_error(L, "'%s' is not an alignment", a);
+  if (align < 0) return luaL_error(L, "'%s' is not an alignment, only: left, right, center", shown(L, 3));
   text_pad(scratch(L), p, n, width, align);
   push_buffer(L, &script_of(L)->tmp);
   return 1;
@@ -482,7 +490,7 @@ static int tx_style(lua_State *L)
   cell spec;
   style_change st;
   spec.p = need_text(L, 2, &spec.n);
-  if (!style_parse(spec.p, spec.n, &st)) return luaL_error(L, "'%s' is not a color or style", spec.p);
+  if (!style_parse(spec.p, spec.n, &st)) return luaL_error(L, "'%s' is not a color or style", shown(L, 2));
   text_styled(scratch(L), p, n, spec);
   push_buffer(L, &script_of(L)->tmp);
   return 1;
@@ -493,7 +501,7 @@ static int32_t arg_color(lua_State *L, int idx)
   size_t n;
   const char *p = luaL_checklstring(L, idx, &n);
   int32_t c = 0;
-  if (!color_parse(p, n, &c)) luaL_error(L, "'%s' is not a color", p);
+  if (!color_parse(p, n, &c)) luaL_error(L, "'%s' is not a color", shown(L, idx));
   return c;
 }
 
@@ -614,7 +622,7 @@ static int term_set_screen(lua_State *L)
       lua_Number v = lua_tonumber(L, -1);
       c.v[i] = v >= 1000 ? 1000 : v >= 10 ? (int)v : 10;
     } else if (i > 0 && i < 4 && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1);
-    else if (t != LUA_TNIL) return luaL_error(L, "bad value for %s", names[i]);
+    else if (t != LUA_TNIL) need_option(L, 0, names[i], i == 0 ? "a number, true, false or \"auto\"" : i == 4 ? "a number or \"auto\"" : "true, false or \"auto\"");
   }
   lua_settop(L, 1);
   if (!whom) return 1;
@@ -649,7 +657,7 @@ static int ask(lua_State *L, const char *prompt, size_t n, str *before, int opts
       q->deadline_ms = time_mono_ms() + (uint64_t)((sec < 86400 ? sec : 86400) * 1000.0) + 1;
     }
     /* For a number, max is about the number and not the length of the line. */
-    if (lua_getfield(L, opts, "max") == LUA_TNUMBER && k == asked && lua_tonumber(L, -1) >= 1) q->max = (size_t)fitted(lua_tonumber(L, -1), 1, 1000000);
+    if (lua_getfield(L, opts, "max") == LUA_TNUMBER && k == asked && lua_tonumber(L, -1) >= 1) q->max_chars = (size_t)fitted(lua_tonumber(L, -1), 1, 1000000);
     (void)lua_getfield(L, opts, "secret");
     q->secret = lua_toboolean(L, -1);
     lua_pop(L, 3);
@@ -668,6 +676,28 @@ static int nobody(lua_State *L)
   need_wait(L);
   script_of(L)->ask_whom = whom;
   return 0;
+}
+
+/* The options of a question are looked at before it is asked, not when the
+ * answer comes. number: they are about a number, not a line. */
+static void check_question(lua_State *L, int opts, int number)
+{
+  static const char *const all[] = { "timeout", "max", "min", "default", "secret" };
+  int i, top = lua_gettop(L);
+  if (!lua_istable(L, opts)) return;
+  luaL_checkstack(L, 10, NULL);
+  for (i = 0; i < 5; i++) {
+    int t = lua_getfield(L, opts, all[i]);
+    if (t == LUA_TNIL) continue;
+    if (i == 4) need_option(L, t == LUA_TBOOLEAN, all[i], "true or false");
+    else if (i == 3 && !number) need_option(L, lua_isstring(L, -1), all[i], "text");
+    else need_option(L, lua_isnumber(L, -1) && lua_tonumber(L, -1) == lua_tonumber(L, -1), all[i], "a number");
+  }
+  if (!lua_isnil(L, top + 1) && !(lua_tonumber(L, top + 1) > 0)) luaL_error(L, "timeout must be more than 0 seconds");
+  if (!number && !lua_isnil(L, top + 2) && lua_tonumber(L, top + 2) < 1) luaL_error(L, "max must be at least 1");
+  if (number && !lua_isnil(L, top + 2) && !lua_isnil(L, top + 3) && lua_tonumber(L, top + 3) > lua_tonumber(L, top + 2))
+    luaL_error(L, "min must not be larger than max");
+  lua_settop(L, top);
 }
 
 /* "How much? " with a default of 10 becomes "How much? [10] ". */
@@ -697,6 +727,7 @@ static int term_ask(lua_State *L)
   const char *p = luaL_checklstring(L, 2, &n);
   static const char *const names[] = { "default", "max", "timeout", "secret", NULL };
   check_opts(L, 3, names, "ask");
+  check_question(L, 3, 0);
   lua_settop(L, 3);
   if (nobody(L)) return nothing(L);
   if (lua_istable(L, 3) && lua_getfield(L, 3, "default") != LUA_TNIL) p = with_default(L, p, &n, luaL_tolstring(L, -1, NULL));
@@ -749,6 +780,7 @@ static int term_ask_number(lua_State *L)
   static const char *const names[] = { "default", "min", "max", "timeout", "secret", NULL };
   (void)luaL_checkstring(L, 2);
   check_opts(L, 3, names, "ask_number");
+  check_question(L, 3, 1);
   lua_settop(L, 3);
   return ask_number_again(L, NULL);
 }
@@ -768,15 +800,26 @@ static int ask_confirm(lua_State *L)
   return ask(L, p, n, NULL, 0, asked_confirm);
 }
 
+/* "y", "ye" or "yes", in any case; or the same for "no". */
+static int begins(const char *word, const char *z, size_t n)
+{
+  size_t i;
+  while (n > 0 && *z == ' ') { z++; n--; }
+  while (n > 0 && z[n - 1] == ' ') n--;
+  for (i = 0; i < n; i++) if (!word[i] || (z[i] | 32) != word[i]) return 0;
+  return n > 0;
+}
+
 static int asked_confirm(lua_State *L, int status, lua_KContext ctx)
 {
-  const char *z = lua_tostring(L, -1);
+  size_t n = 0;
+  const char *z = lua_tolstring(L, -1, &n);
   (void)status;
   (void)ctx;
   if (!z || !*z) {
-    if (!z || !lua_isnil(L, 3)) { lua_pushvalue(L, 3); return 1; }
-  } else if (*z == 'y' || *z == 'Y') { lua_pushboolean(L, 1); return 1; }
-  else if (*z == 'n' || *z == 'N') { lua_pushboolean(L, 0); return 1; }
+    if (!z || !lua_isnil(L, 3)) { lua_pushboolean(L, lua_toboolean(L, 3)); return 1; }
+  } else if (begins("yes", z, n)) { lua_pushboolean(L, 1); return 1; }
+  else if (begins("no", z, n)) { lua_pushboolean(L, 0); return 1; }
   {
     err e = tell_later(script_of(L), check_term(L), SAY_LINE, "Please answer yes or no.", 24);
     if (e != ERR_OK) return raise_err(L, e, "cannot ask");
@@ -792,61 +835,29 @@ static int term_confirm(lua_State *L)
   return ask_confirm(L);
 }
 
-/* menu(title, choices, { cancel = "Nothing", timeout = 30 }) */
-
-static int choice_part(lua_State *L, lua_Integer i, int part)   /* pushes the label (1) or the value (2) */
-{
-  int t = lua_geti(L, 3, i);
-  if (t == LUA_TTABLE) {
-    (void)lua_geti(L, -1, part);
-    if (part == 2 && lua_isnil(L, -1)) { lua_pop(L, 1); (void)lua_geti(L, -1, 1); }
-    lua_remove(L, -2);
-  }
-  if (part == 1) { (void)luaL_tolstring(L, -1, NULL); lua_remove(L, -2); }
-  return lua_gettop(L);
-}
-
-/* The line after the choices, which answers nil. Pushes its text, or returns 0. */
-static int push_cancel(lua_State *L)
-{
-  if (!lua_istable(L, 4)) return 0;
-  (void)lua_getfield(L, 4, "cancel");
-  if (!lua_toboolean(L, -1)) { lua_pop(L, 1); return 0; }
-  if (lua_isboolean(L, -1)) lua_pushliteral(L, "Nothing"); else (void)luaL_tolstring(L, -1, NULL);
-  lua_remove(L, -2);
-  return 1;
-}
-
-static lua_Integer menu_lines(lua_State *L)
-{
-  lua_Integer n = luaL_len(L, 3);
-  if (push_cancel(L)) { lua_pop(L, 1); n++; }
-  return n;
-}
-
-/* Pushes the text of line i, of which there are n. */
-static void push_line(lua_State *L, lua_Integer i, lua_Integer n)
-{
-  if (i < n || !push_cancel(L)) (void)choice_part(L, i, 1);
-}
+/* menu(title, choices, { cancel = "Nothing", timeout = 30 })
+ *
+ * The choices are read once, before the first question: the script may change
+ * its list while it waits, and a metamethod says something else every time.
+ * On the stack: the options at 3, the labels at 4 and the values at 5. The line
+ * that cancels has a label but no value. */
+#define MENU_MAX 500
 
 static int asked_menu(lua_State *L, int status, lua_KContext ctx);
 
 static int ask_menu(lua_State *L, int whole)
 {
-  script *s = script_of(L);
-  lua_Integer i, n = menu_lines(L);
+  lua_Integer i, n = (lua_Integer)lua_rawlen(L, 4);
   char prompt[64];
-  buffer *b = &s->out;
+  buffer *b = scratch(L);
   str *before = NULL;
   if (nobody(L)) return nothing(L);
-  buf_clear(b);
   if (whole) {
     size_t len;
-    const char *p = luaL_optlstring(L, 2, "", &len);
+    const char *p = lua_tolstring(L, 2, &len);
     if (len) { buf_add(b, p, len); buf_add_c(b, '\n'); }
     for (i = 1; i <= n; i++) {
-      push_line(L, i, n);
+      (void)lua_rawgeti(L, 4, i);
       p = lua_tolstring(L, -1, &len);
       buf_addf(b, "%s%2d{/}) ", "{bold}", (int)i);
       buf_add(b, p, len);
@@ -859,7 +870,7 @@ static int ask_menu(lua_State *L, int whole)
     if (!before) return raise_err(L, ERR_NOMEM, "cannot ask");
   }
   (void)snprintf(prompt, sizeof prompt, "Choose 1-%d: ", (int)n);
-  return ask(L, prompt, strlen(prompt), before, 4, asked_menu);
+  return ask(L, prompt, strlen(prompt), before, 3, asked_menu);
 }
 
 static int same_start(const char *p, size_t n, const char *label, size_t len)
@@ -885,8 +896,8 @@ static int asked_menu(lua_State *L, int status, lua_KContext ctx)
   (void)ctx;
   if (lua_isnil(L, answer)) return 1;
   p = lua_tolstring(L, answer, &len);
-  n = menu_lines(L);
-  cancel = n > luaL_len(L, 3);
+  n = (lua_Integer)lua_rawlen(L, 4);
+  cancel = n > (lua_Integer)lua_rawlen(L, 5);
   if (len == 0 && cancel) return nothing(L);
   if (lua_stringtonumber(L, p)) {
     lua_Number v = lua_tonumber(L, -1);
@@ -897,9 +908,8 @@ static int asked_menu(lua_State *L, int status, lua_KContext ctx)
       size_t ln;
       const char *label;
       buffer *b;
-      push_line(L, i, n);
+      (void)lua_rawgeti(L, 4, i);
       label = lua_tolstring(L, -1, &ln);
-      check_text(L, ln);
       b = scratch(L);
       text_strip(b, label, ln);
       if (buf_err(b) == ERR_OK && same_start(p, len, b->data ? b->data : "", b->len)) {
@@ -913,25 +923,51 @@ static int asked_menu(lua_State *L, int status, lua_KContext ctx)
   if (!chosen || several) {
     err e = tell_later(script_of(L), check_term(L), SAY_LINE, "Please choose one of the numbers.", 33);
     if (e != ERR_OK) return raise_err(L, e, "cannot ask");
-    lua_settop(L, 4);
+    lua_settop(L, 5);
     return ask_menu(L, 0);
   }
   if (cancel && chosen == n) return nothing(L);
-  (void)choice_part(L, chosen, 2);
+  (void)lua_rawgeti(L, 5, chosen);
   lua_pushinteger(L, chosen);
   return 2;
 }
 
 static int term_menu(lua_State *L)
 {
-  lua_Integer n;
+  lua_Integer i, n;
+  size_t sum = 0, len;
   static const char *const names[] = { "cancel", "timeout", NULL };
+  lua_pushstring(L, luaL_optstring(L, 2, ""));
+  if (lua_isnoneornil(L, 2)) lua_replace(L, 2); else lua_pop(L, 1);
   luaL_checktype(L, 3, LUA_TTABLE);
   check_opts(L, 4, names, "menu");
+  check_question(L, 4, 0);
   lua_settop(L, 4);
   n = luaL_len(L, 3);
-  if (n > 500) return luaL_error(L, "a menu can have at most 500 choices");
-  if (n < 1) return nothing(L);
+  if (n > MENU_MAX) return luaL_error(L, "a menu can have at most %d choices", MENU_MAX);
+  if (n < 1 || nobody(L)) return nothing(L);
+  luaL_checkstack(L, 10, NULL);
+  lua_newtable(L);
+  lua_newtable(L);
+  for (i = 1; i <= n; i++) {
+    int list = lua_geti(L, 3, i) == LUA_TTABLE;
+    if (list) (void)lua_geti(L, 7, 1); else lua_pushvalue(L, 7);
+    if (lua_isnil(L, 8)) return luaL_error(L, "choice %d has no text", (int)i);
+    if (!list || lua_geti(L, 7, 2) == LUA_TNIL) lua_pushvalue(L, 8);
+    lua_rawseti(L, 6, i);
+    (void)luaL_tolstring(L, 8, &len);
+    if (len > TEXT_MAX || (sum += len) > TEXT_MAX) return raise_err(L, ERR_LIMIT, "the menu is too long");
+    lua_rawseti(L, 5, i);
+    lua_settop(L, 6);
+    (void)script_work(script_of(L), 1000);
+  }
+  if (lua_istable(L, 4) && lua_getfield(L, 4, "cancel") != LUA_TNIL && lua_toboolean(L, -1)) {
+    if (lua_isboolean(L, -1)) lua_pushliteral(L, "Nothing"); else need_option(L, lua_isstring(L, -1), "cancel", "text or true");
+    (void)lua_tostring(L, -1);
+    lua_rawseti(L, 5, n + 1);
+  }
+  lua_settop(L, 6);
+  lua_remove(L, 3);
   return ask_menu(L, 1);
 }
 
@@ -975,6 +1011,7 @@ static int term_ask_lines(lua_State *L)
   str *before;
   static const char *const names[] = { "max", NULL };
   check_opts(L, 3, names, "ask_lines");
+  check_question(L, 3, 0);
   lua_settop(L, 3);
   lua_newtable(L);
   if (nobody(L)) return nothing(L);

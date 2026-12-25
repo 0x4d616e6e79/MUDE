@@ -299,7 +299,7 @@ Loading the path of a file that is gone takes it out of the game, unless another
 
 The whole API is available in every script: commands, handlers, timers, tasks, libraries, the prompt and character generation. The only exceptions are stated where they apply.
 
-Anything that changes the character, location or reference returns it, so calls can be chained, unless it has something else to return (`add`, `create`, `split`, `spawn`). Two proxies for the same thing are equal with `==`, but as a table key use `ref.id`. A table read from a reference is a copy: to change it, store it again.
+Anything done with a character, location or reference returns it, so calls can be chained, unless there is something else to return (`add`, `create`, `split`, `spawn`) or nothing left (`delete`). A call that fails has changed nothing, also when a `pcall` catches the error. Two proxies for the same thing are equal with `==`, but as a table key use `ref.id`. A table read from a reference is a copy: to change it, store it again.
 
 **Containers.** Characters and locations are both containers.
 
@@ -307,7 +307,7 @@ Anything that changes the character, location or reference returns it, so calls 
 | --- | --- |
 | `find{ }`, `find_one{ }`, `count{ }`, `each()` | Search the contents. A list, the first match, the number of copies, an iterator |
 | `create(object, mods, n)` | Make `n` copies (default 1) and return the reference |
-| `get(object)`, `set(object, value)`, `add(object, n)` | The short way to a stat: the `value` of the first such object here. `get` gives nil without one, `set` creates it, `add` stays at or below its `max` and returns the new value |
+| `get(object)`, `set(object, value)`, `add(object, n)` | The short way to a stat: the `value` of the first such object here. `get` gives nil without one, `set` creates it, `add` stays at or below its `max` and returns the new value. A whole number that grows too large stays at the largest one; it never turns negative |
 | `owner` | The reference that owns this container, or nil |
 | `emit(name, distance, data)` | Emit a fact here |
 | `tell(text, except)` | Write to every player here |
@@ -343,7 +343,7 @@ Anything that changes the character, location or reference returns it, so calls 
 | `id`, `object`, `count`, `base`, `spawned` | The ID as text, the object's name, the size of the stack, the shared values, live copies it spawned |
 | `container`, `contents`, `location`, `holder` | What it is in; the container it owns; the location it is ultimately in; the character carrying it, or nil |
 | `has_tag(tag)`, `tags()`, `values()` | Look at it. `values` is a table of everything, own and shared |
-| `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()`, `set{ }` | Change it. `set` stores several values at once. `replace` keeps what is inside when both objects own the same kind of container |
+| `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()`, `set{ }` | Change it. `set` stores several values at once, either all of them or none. `replace` keeps what is inside when both objects own the same kind of container |
 | `after(seconds)`, `cancel_timer()`, `timer` | Its one timer; `after` replaces it. `timer` is the seconds left, or nil |
 | `emit(name, distance, data)` | Emit a fact about this reference |
 | `spawn(object, mods)` | Create beside it and count it in `spawned` |
@@ -371,7 +371,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 
 | Function | Does |
 | --- | --- |
-| `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance |
+| `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance. `pick` returns the item and its number, `shuffle` a new list |
 | `clamp(n, low, high)`, `round(n, digits)` | Numbers. `digits` is 0 by default, and at most 15 either way: `round(1234, -2)` is 1200. Halves go up: `round(-2.5)` is -2 |
 | `use(path)`, `log(text)`, `print(...)`, `warn(...)` | A shared library; a line in the script log, or a warning there |
 | `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
@@ -455,13 +455,15 @@ A `color` is what may stand in braces: `"gold"`, `"#ff8800"`, `"bold white on_re
 
 | Member | Returns |
 | --- | --- |
-| `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. `secret` hides typing |
+| `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. A line of more than `max` characters is asked for again. `secret` hides typing |
 | `ask_number(prompt, { min, max, default, timeout, secret })` | A number; asks again until it is one |
-| `confirm(prompt, default)` | true or false |
+| `confirm(prompt, default)` | true or false. The player types `yes`, `no` or the start of it |
 | `menu(title, choices, { cancel, timeout })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` that is an extra line at the end, which returns nil, and so does an empty line |
 | `ask_name(prompt)` | A name that is valid and free (character generation only checks it for real when the character is made) |
 | `ask_lines(prompt, { max })` | Several lines, ended by a line with a single dot |
 | `pause(prompt)` | Nothing; waits for Enter |
+
+The options are looked at before the question is asked: `min` above `max`, or a `timeout` of 0, is an error at once and not a question without an answer. The choices of a menu are read once, so a script may change its list meanwhile.
 
 ```lua
 function cmd_sell(pc, args)
@@ -485,7 +487,7 @@ A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`.
 2. Handlers, the prompt and code called from them cannot wait, because their caller needs a result now. They use `start(fn, ...)`, which runs `fn` as a task as soon as the current command has committed. If the command is rolled back, the task never starts.
 3. A task may do everything a command may. Its time is charged to the player whose command started it.
 4. Two scripts asking one player at once take turns.
-5. Nothing can wait inside a function that C code calls back: a `sort` comparison, a `gsub` replacement, a `where` filter, or a metamethod.
+5. Nothing can wait inside a function that C code calls back: a `sort` comparison, a `gsub` replacement, a `where` filter, or a metamethod that such a function runs, like the `__len` of a list given to `text.table`.
 6. When a player leaves the world, every script that waits for them or was started by their commands ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
 7. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
 
@@ -1333,7 +1335,9 @@ On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubu
 
 Tests exist to break the code. For every test that confirms normal behavior, write at least three that attack it.
 
-**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them; `--repeat n` runs each test n times, every time with the next seed.
+**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them; `--repeat n` runs each test n times, every time with the next seed. A test may have a table: then every row is a test of its own, `api.hostile.1551`.
+
+**The script API** has three suites that no new function may be missing from. `results` holds what each function answers, exactly. `api.hostile` gives each function every kind of wrong value in every argument and option: it must come back soon, leave the world whole, change nothing if it fails, and explain itself in a sentence that a script author understands. `api.inside` calls each function from everywhere a script can run: filters, comparisons, metamethods, loops, handlers, timers, the prompt.
 
 **Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
 

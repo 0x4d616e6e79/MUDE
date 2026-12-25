@@ -167,13 +167,45 @@ void note_error(script *s, const char *path, const char *what, const char *text,
 int message_handler(lua_State *L)
 {
   const char *msg = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
-  if (!msg) msg = lua_pushfstring(L, "(the error is a %s value)", luaL_typename(L, 1));
+  if (!msg) msg = lua_pushfstring(L, "(the error is %s, not text)", shown(L, 1));
   if (script_of(L)->tripped == 0) luaL_traceback(L, L, msg, 1);
   else lua_pushstring(L, msg);
   return 1;
 }
 
 int raise_err(lua_State *L, err e, const char *what) { return luaL_error(L, "%s: %s", what, err_text(e)); }
+
+#define SHOWN_MAX 60u
+
+/* It must not run any script code, so nothing calls __tostring. */
+const char *shown(lua_State *L, int idx)
+{
+  const proxy *p = to_proxy(L, idx);
+  size_t n, cut = SHOWN_MAX - 3;
+  const char *z;
+  if (p) return lua_pushstring(L, a_kind(p));
+  switch (lua_type(L, idx)) {
+    case LUA_TNIL: case LUA_TNONE: return lua_pushliteral(L, "nil");
+    case LUA_TBOOLEAN: return lua_pushstring(L, lua_toboolean(L, idx) ? "true" : "false");
+    case LUA_TNUMBER: return luaL_tolstring(L, idx, NULL);
+    case LUA_TSTRING: break;
+    default: return lua_pushfstring(L, "a %s", luaL_typename(L, idx));
+  }
+  z = lua_tolstring(L, idx, &n);
+  if (n <= SHOWN_MAX) { lua_pushvalue(L, idx); return z; }
+  while (cut > SHOWN_MAX - 7 && ((unsigned char)z[cut] & 0xC0) == 0x80) cut--;      /* not inside a character */
+  lua_pushlstring(L, z, cut);
+  lua_pushliteral(L, "...");
+  lua_concat(L, 2);
+  return lua_tostring(L, -1);
+}
+
+void need_option(lua_State *L, int ok, const char *key, const char *what)
+{
+  int top = lua_gettop(L);
+  const char *quote = lua_type(L, top) == LUA_TSTRING ? "'" : "";
+  if (!ok) luaL_error(L, "%s must be %s, not %s%s%s", key, what, quote, shown(L, top), quote);
+}
 
 typedef struct call { lua_CFunction fn; void *arg; } call;
 
@@ -293,8 +325,7 @@ void only_options(lua_State *L, int idx, const char *const *names, const char *w
     if (names[i]) continue;
     lua_pushliteral(L, "");
     for (i = 0; names[i]; i++) { lua_pushfstring(L, "%s%s%s", lua_tostring(L, -1), i ? ", " : "", names[i]); lua_remove(L, -2); }
-    (void)luaL_tolstring(L, -2, NULL);
-    luaL_error(L, "%s has no '%s', only: %s", what, lua_tostring(L, -1), lua_tostring(L, -2));
+    luaL_error(L, "%s has no '%s', only: %s", what, shown(L, lua_gettop(L) - 1), lua_tostring(L, -2));
   }
   lua_pop(L, 1);
 }
@@ -358,7 +389,7 @@ static int safe_setmetatable(lua_State *L)
 static int frozen_write(lua_State *L)
 {
   if (lua_type(L, 2) == LUA_TSTRING)
-    return luaL_error(L, "'%s' is read-only after loading; keep what must be remembered in a reference", lua_tostring(L, 2));
+    return luaL_error(L, "'%s' is read-only after loading; keep what must be remembered in a reference", shown(L, 2));
   return luaL_error(L, "this table is read-only after loading; keep what must be remembered in a reference");
 }
 

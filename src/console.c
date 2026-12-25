@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "utf8.h"
 #include "textfmt.h"
 
 question *question_new(const char *prompt, size_t n)
@@ -113,6 +114,14 @@ void console_close_pages(session *s)
   open_first(s);
 }
 
+static size_t characters(const char *p, size_t n)
+{
+  size_t k = 0, used;
+  uint32_t cp;
+  for (; n > 0; p += used, n -= used, k++) used = utf8_next(p, n, &cp, NULL);
+  return k;
+}
+
 int console_line(session *s, const char *p, size_t n)
 {
   question *q = s->asking;
@@ -127,7 +136,7 @@ int console_line(session *s, const char *p, size_t n)
     open_first(s);
     return 1;
   }
-  if (q->max && n > q->max) {
+  if ((q->max && n > q->max) || (q->max_chars && characters(p, n) > q->max_chars)) {
     session_tell_z(s, "That is too long.");
     return 1;
   }

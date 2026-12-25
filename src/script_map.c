@@ -399,7 +399,11 @@ int term_draw_map(lua_State *L)
   if (radius > 8) radius = 8;
   if (!container_where(c, &at)) return luaL_error(L, "this character is not on the map");
   if (!lua_isnil(L, 2)) {
-    if (lua_getfield(L, 2, "distance") != LUA_TNIL) radius = luaL_checkinteger(L, -1);
+    if (lua_getfield(L, 2, "distance") != LUA_TNIL) {
+      int whole;
+      radius = lua_tointegerx(L, -1, &whole);
+      need_option(L, whole, "distance", "a whole number");
+    }
     if (radius < 1) return luaL_error(L, "distance must be above 0");
     if (radius > s->cfg->v[CFG_ACT_DISTANCE_MAX]) radius = (lua_Integer)s->cfg->v[CFG_ACT_DISTANCE_MAX];
     if (lua_getfield(L, 2, "at") != LUA_TNIL) {
