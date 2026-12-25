@@ -1,0 +1,354 @@
+#include "test.h"
+
+#include "output.h"
+#include "textfmt.h"
+#include "utf8.h"
+
+static term_caps caps(int32_t colors, int utf8)
+{
+  term_caps c;
+  caps_default(&c);
+  c.colors = colors;
+  c.utf8 = (uint8_t)utf8;
+  return c;
+}
+
+static void expect_render(int32_t colors, int utf8, const char *in, const char *want)
+{
+  buffer b;
+  term_caps c = caps(colors, utf8);
+  buf_init(&b, MEM_GENERAL, 0);
+  out_render(&b, &c, in, strlen(in));
+  buf_add_c(&b, 0);
+  if (strcmp(b.data, want) != 0) {
+    size_t i;
+    fprintf(stderr, "  in:   %s\n  got:  ", in);
+    for (i = 0; i + 1 < b.len; i++) fprintf(stderr, b.data[i] < 32 ? "\\%o" : "%c", b.data[i]);
+    fprintf(stderr, "\n");
+  }
+  CHECK(strcmp(b.data, want) == 0);
+  buf_free(&b);
+}
+
+static void t_render(void)
+{
+  expect_render(0, 0, "{red}hi{reset} {{x}", "hi {x}");
+  expect_render(16, 0, "{red}hi{/} yo", "\x1b[0;31mhi\x1b[0m yo");
+  expect_render(16, 0, "{bright_green bold}a", "\x1b[0;1;92ma\x1b[0m");
+  expect_render(16, 0, "{bold}{red}a{/}b{/}c", "\x1b[0;1;31ma\x1b[0;1mb\x1b[0mc");
+  expect_render(16777216, 0, "{#ff8800 on_#000}a", "\x1b[0;38;2;255;136;0;48;2;0;0;0ma\x1b[0m");
+  expect_render(256, 0, "{#ff0000}a{208}b", "\x1b[0;38;5;196ma\x1b[0;38;5;208mb\x1b[0m");
+  expect_render(16, 0, "{#ff5555}a", "\x1b[0;91ma\x1b[0m");
+  expect_render(16, 0, "{red}{blue}{/}{/}plain", "plain");
+  expect_render(16, 0, "{nonsense} {} { {red", "{nonsense} {} { {red");
+  expect_render(16, 0, "{/}{/}{/}a{reset}{/}", "a");
+  expect_render(0, 0, "a\nb", "a\r\nb");
+  expect_render(16, 0, "{on_red}a\nb", "\x1b[0;41ma\x1b[0m\r\n\x1b[0;41mb\x1b[0m");
+  expect_render(16, 0, "a\x1b[2Jb\x07\x08\x7f\r", "a [2Jb    ");      /* nothing gets through */
+  expect_render(0, 1, "\xc2\x9b" "31m", " 31m");                       /* nor the 8-bit form */
+  expect_render(0, 1, "caf\xc3\xa9 \xe2\x94\x80", "caf\xc3\xa9 \xe2\x94\x80");
+  expect_render(0, 0, "caf\xc3\xa9 \xe2\x94\x80\xe2\x94\x82\xe4\xb8\xad", "cafe -|??");
+  expect_render(0, 1, "\xff\xfe\xfb", "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd");
+  expect_render(0, 0, "\xff", "?");
+}
+
+static void t_deep_styles(void)
+{
+  buffer in, out;
+  term_caps c = caps(256, 1);
+  int i;
+  buf_init(&in, MEM_GENERAL, 0);
+  buf_init(&out, MEM_GENERAL, 0);
+  for (i = 0; i < 10000; i++) buf_add_z(&in, "{red}{bold}");
+  buf_add_c(&in, 'x');
+  for (i = 0; i < 30000; i++) buf_add_z(&in, "{/}");
+  buf_add_c(&in, 'y');
+  out_render(&out, &c, in.data, in.len);
+  CHECK(out.data[out.len - 1] == 'y' && out.len < 60);
+  buf_free(&in);
+  buf_free(&out);
+}
+
+typedef void (*make_fn)(buffer *out, const char *in, size_t n);
+
+static void expect(const char *what, buffer *b, const char *want)
+{
+  buffer plain;
+  buf_init(&plain, MEM_GENERAL, 0);
+  text_strip(&plain, b->data, b->len);
+  buf_add_c(&plain, 0);
+  if (strcmp(plain.data, want) != 0) fprintf(stderr, "  %s\n  want:\n%s\n  got:\n%s\n", what, want, plain.data);
+  CHECK(strcmp(plain.data, want) == 0);
+  buf_free(&plain);
+  buf_clear(b);
+}
+
+#define S(z) (z), strlen(z)
+
+static cell cl(const char *z) { cell c; c.p = z; c.n = strlen(z); return c; }
+
+static void t_wrap(void)
+{
+  buffer b;
+  buf_init(&b, MEM_GENERAL, 0);
+  text_wrap(&b, S("the quick brown fox"), 10, 0);
+  expect("wrap", &b, "the quick\nbrown fox");
+  text_wrap(&b, S("the {red}quick{/} brown fox"), 10, 2);
+  CHECK_MEM(b.data, b.len, "the {red}quick{/}\n  brown\n  fox");
+  buf_clear(&b);
+  text_wrap(&b, S("abcdefghij klm"), 4, 0);
+  expect("long word", &b, "abcd\nefgh\nij\nklm");
+  text_wrap(&b, S("  keep  inner  \n\nx "), 20, 0);
+  expect("spaces", &b, "  keep  inner\n\nx");
+  text_wrap(&b, S("abc"), 0, 5);
+  expect("width 0", &b, "a\nb\nc");
+  text_wrap(&b, S("\xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad"), 5, 0);
+  CHECK(text_width(b.data, b.len) == 4);
+  buf_clear(&b);
+  text_wrap(&b, S(""), 10, 0);
+  CHECK(b.len == 0);
+  buf_free(&b);
+}
+
+static void t_layout(void)
+{
+  buffer b;
+  box_opts o;
+  table_opts t;
+  cell cells[6], heads[2], items[5];
+  buf_init(&b, MEM_GENERAL, 0);
+  memset(&o, 0, sizeof o);
+  o.border = BORDER_ASCII;
+  o.title = cl("Hi");
+  o.spec = cl("red");
+  text_box(&b, S("one {bold}two\nthree{/} x"), &o);
+  expect("box", &b, "+- Hi ----+\n| one two |\n| three x |\n+---------+");
+  o.width = 9;
+  text_box(&b, S("one two three"), &o);
+  expect("box width", &b, "+- Hi --+\n| one   |\n| two   |\n| three |\n+-------+");
+  o.width = 1;
+  text_box(&b, S("ab"), &o);
+  expect("tiny box", &b, "+---+\n| a |\n| b |\n+---+");
+  o.width = 0;
+  text_box(&b, S(""), &o);
+  expect("empty box", &b, "+- Hi -+\n|      |\n+------+");
+  memset(&t, 0, sizeof t);
+  heads[0] = cl("Name");
+  heads[1] = cl("HP");
+  cells[0] = cl("goblin");
+  cells[1] = cl("8");
+  cells[2] = cl("{green}troll{/}");
+  cells[3] = cl("120");
+  t.headers = heads;
+  t.cols = 2;
+  t.align[1] = ALIGN_RIGHT;
+  t.border = BORDER_ASCII;
+  text_table(&b, cells, 2, &t);
+  expect("table", &b, "+--------+-----+\n| Name   |  HP |\n+--------+-----+\n| goblin |   8 |\n| troll  | 120 |\n+--------+-----+");
+  t.border = BORDER_NONE;
+  t.max_width = 8;
+  text_table(&b, cells, 2, &t);
+  CHECK(text_width(b.data, b.len) <= 8);
+  buf_clear(&b);
+  t.border = BORDER_ASCII;
+  t.max_width = 1;                       /* cannot fit: as narrow as possible, no loop */
+  text_table(&b, cells, 2, &t);
+  CHECK(text_width(b.data, b.len) == 9);
+  buf_clear(&b);
+  items[0] = cl("a");
+  items[1] = cl("bb");
+  items[2] = cl("ccc");
+  items[3] = cl("d");
+  items[4] = cl("e");
+  text_columns(&b, items, 5, 13);
+  expect("columns", &b, "a    ccc  e\nbb   d");
+  text_columns(&b, items, 5, 1);
+  expect("one column", &b, "a\nb\nc\nd\ne");
+  text_list(&b, items, 3);
+  expect("list", &b, "a, bb and ccc");
+  text_bar(&b, 12, 20, 10, cl("HP"), cl("red"));
+  CHECK(text_width(b.data, b.len) == 21);
+  buf_clear(&b);
+  text_rule(&b, 12, cl("Go"), cl(""));
+  CHECK(text_width(b.data, b.len) == 12);
+  buf_clear(&b);
+  text_cut(&b, S("{red}abcdef{/}"), 4);
+  CHECK(text_width(b.data, b.len) == 4);
+  buf_clear(&b);
+  text_pad(&b, S("{red}ab{/}"), 5, ALIGN_CENTER);
+  expect("pad", &b, " ab  ");
+  text_gradient(&b, S("abc"), COLOR_RGB, COLOR_RGB | 0x0000ff);
+  CHECK_MEM(b.data, b.len, "{#000000}a{/}{#000080}b{/}{#0000ff}c{/}");
+  buf_free(&b);
+}
+
+static void t_english(void)
+{
+  static const char *const plurals[][2] = {
+    { "goblin", "goblins" }, { "wolf", "wolves" }, { "Wolf", "Wolves" }, { "torch", "torches" },
+    { "ruby", "rubies" }, { "key", "keys" }, { "human", "humans" }, { "old man", "old men" }, { "box", "boxes" }, { "", "" }
+  };
+  static const char *const articles[][2] = {
+    { "apple", "an apple" }, { "sword", "a sword" }, { "unicorn", "a unicorn" }, { "hour", "an hour" },
+    { "{red}axe{/}", "an axe" }, { "uninspired rat", "an uninspired rat" }, { "", "a " }
+  };
+  size_t i;
+  buffer b;
+  buf_init(&b, MEM_GENERAL, 0);
+  for (i = 0; i < ARRAY_LEN(plurals); i++) {
+    text_plural(&b, S(plurals[i][0]));
+    expect(plurals[i][0], &b, plurals[i][1]);
+  }
+  for (i = 0; i < ARRAY_LEN(articles); i++) {
+    text_article(&b, S(articles[i][0]));
+    expect(articles[i][0], &b, articles[i][1]);
+  }
+  text_capital(&b, S("{red}rat"));
+  CHECK_MEM(b.data, b.len, "{red}Rat");
+  buf_free(&b);
+}
+
+static void t_escape(void)
+{
+  buffer a, b, c;
+  int i, k;
+  term_caps caps1 = caps(16, 0);
+  buf_init(&a, MEM_GENERAL, 0);
+  buf_init(&b, MEM_GENERAL, 0);
+  buf_init(&c, MEM_GENERAL, 0);
+  for (i = 0; i < 2000; i++) {      /* whatever a player types comes back unchanged */
+    static const char *const bits[] = { "{", "}", "red", "{red}", "{{", "/", "{/}", "reset", " ", "x", "#", "on_" };
+    buf_clear(&a);
+    buf_clear(&b);
+    buf_clear(&c);
+    for (k = 0; k < 12; k++) buf_add_z(&a, bits[test_below(ARRAY_LEN(bits))]);
+    text_escape(&b, a.data, a.len);
+    out_render(&c, &caps1, b.data, b.len);
+    CHECK(c.len == a.len && memcmp(c.data, a.data, a.len) == 0);
+  }
+  buf_free(&a);
+  buf_free(&b);
+  buf_free(&c);
+}
+
+/* Random text through every function: no crash, balanced styles, right widths. */
+static void t_layout_random(void)
+{
+  static const char *const bits[] = {
+    "{red}", "{/}", "{bold on_blue}", "{reset}", "word", " ", "  ", "\n", "{{", "{", "}",
+    "\xe4\xb8\xad", "e\xcc\x81", "\xff", "longerwordhere", "\xf0\x9f\x98\x80", "{#12f}", "a", "\x1b"
+  };
+  buffer in, out, r;
+  int i, k;
+  buf_init(&in, MEM_GENERAL, 0);
+  buf_init(&out, MEM_GENERAL, 0);
+  buf_init(&r, MEM_GENERAL, 0);
+  for (i = 0; i < 4000; i++) {
+    size_t width = test_below(30);
+    box_opts o;
+    table_opts t;
+    cell cells[4];
+    term_caps c = caps(test_below(2) ? 256 : 0, (int)test_below(2));
+    buf_clear(&in);
+    for (k = (int)test_below(25); k > 0; k--) buf_add_z(&in, bits[test_below(ARRAY_LEN(bits))]);
+    if (!in.data) continue;
+    buf_clear(&out);
+    text_wrap(&out, in.data, in.len, width, test_below(4));
+    if (text_width(out.data, out.len) > (width < 2 ? 2 : width))
+      fprintf(stderr, "  width %d\n--\n%.*s\n--\n%.*s\n--\n", (int)width, (int)in.len, in.data, (int)out.len, out.data);
+    CHECK(text_width(out.data, out.len) <= (width < 2 ? 2 : width));
+    memset(&o, 0, sizeof o);
+    o.border = (int)test_below(6);
+    o.width = width;
+    o.align = (int)test_below(3);
+    o.title.p = in.data;
+    o.title.n = memchr(in.data, '\n', in.len) ? 0 : in.len;
+    buf_clear(&out);
+    text_box(&out, in.data, in.len, &o);
+    if (o.border && width >= 8) {       /* every line exactly as wide as asked */
+      const char *p = out.data, *end = out.data + out.len;
+      while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        size_t n = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        CHECK_U(text_width(p, n), width);
+        p += n + 1;
+      }
+    }
+    memset(&t, 0, sizeof t);
+    for (k = 0; k < 4; k++) { cells[k].p = in.data; cells[k].n = test_below(in.len + 1); }
+    t.cols = 2;
+    t.border = (int)test_below(6);
+    t.max_width = width;
+    buf_clear(&out);
+    text_table(&out, cells, 2, &t);
+    buf_clear(&r);
+    out_render_wrapped(&r, &c, out.data, out.len);
+    CHECK(c.colors || !memchr(r.data ? r.data : "", 27, r.len));
+    buf_clear(&out);
+    text_cut(&out, in.data, in.len, width);
+    text_columns(&out, cells, 4, width);
+    text_gradient(&out, in.data, in.len, 1, COLOR_RGB | 0x123456);
+    text_plural(&out, in.data, in.len);
+    text_article(&out, in.data, in.len);
+    text_capital(&out, in.data, in.len);
+    text_pad(&out, in.data, in.len, width, (int)test_below(3));
+    CHECK(buf_err(&out) == ERR_OK);
+  }
+  buf_free(&in);
+  buf_free(&out);
+  buf_free(&r);
+}
+
+static void t_layout_sweep(void)
+{
+  buffer out;
+  box_opts o;
+  table_opts t;
+  cell cells[2];
+  term_caps c = caps(16, 1);
+  memset(&o, 0, sizeof o);
+  memset(&t, 0, sizeof t);
+  buf_init(&out, MEM_GENERAL, 0);
+  o.border = BORDER_LINE;
+  o.title = cl("t");
+  text_box(&out, S("some text that is long enough to wrap around the box"), &o);
+  t.cols = 2;
+  cells[0] = cl("a");
+  cells[1] = cl("some more text");
+  text_table(&out, cells, 1, &t);
+  text_columns(&out, cells, 2, 40);
+  text_rule(&out, 20, cl("t"), cl("red"));
+  out_render_wrapped(&out, &c, "x", 1);
+  CHECK(buf_err(&out) == ERR_OK || test_sweeping());
+  buf_free(&out);
+}
+
+static void t_colors(void)
+{
+  int i;
+  int32_t c;
+  style_change s;
+  CHECK(color_to_16(1) == 1 && color_to_16(COLOR_RGB | 0xffffff) == 15 && color_to_16(COLOR_RGB) == 0);
+  for (i = 0; i < 256; i++) CHECK(color_to_256(i) == i && color_to_16(i) >= 0 && color_to_16(i) < 16);
+  for (i = 0; i < 20000; i++) {
+    int k = color_to_256(COLOR_RGB | (int32_t)test_below(0x1000000));
+    CHECK(k >= 16 && k < 256);
+  }
+  CHECK(color_parse("#f80", 4, &c) && c == (COLOR_RGB | 0xff8800));
+  CHECK(!color_parse("#f8", 3, &c) && !color_parse("#ggg", 4, &c) && !color_parse("256", 3, &c));
+  CHECK(!color_parse("", 0, &c) && !color_parse("1000", 4, &c) && color_parse("255", 3, &c) && c == 255);
+  CHECK(!style_parse("", 0, &s) && !style_parse("  ", 2, &s) && !style_parse("on_", 3, &s) && !style_parse("red on_bold", 11, &s));
+}
+
+const test_case suite_output[] = {
+  { "render", t_render, T_PLAIN },
+  { "deep_styles", t_deep_styles, T_PLAIN },
+  { "wrap", t_wrap, T_PLAIN },
+  { "layout", t_layout, T_PLAIN },
+  { "english", t_english, T_PLAIN },
+  { "escape", t_escape, T_PLAIN },
+  { "layout_random", t_layout_random, T_PLAIN },
+  { "layout_sweep", t_layout_sweep, T_SWEEP },
+  { "colors", t_colors, T_PLAIN },
+  { NULL, NULL, 0 }
+};
