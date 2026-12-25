@@ -445,7 +445,7 @@ static void t_random_range(void)
   }
   for (i = 0; i < 6; i++) CHECK(seen[i] > 700 && seen[i] < 1300);
   CHECK(random_between(5, 5) == 5 && random_between(9, 1) == 9);
-  for (i = 0; i < 100; i++) (void)random_between(INT64_MIN, INT64_MAX);
+  for (i = 0; i < 100; i++) (void)random_between(I64_MIN, I64_MAX);
   for (i = 0; i < 100; i++) CHECK(random_between(-3, -1) < 0);
 }
 

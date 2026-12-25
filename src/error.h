@@ -42,4 +42,9 @@ void assert_failed(const char *what, const char *file, int line);
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define UL(x) ((unsigned long)(x))
 
+/* Those of <stdint.h> are long long on macOS, which C90 does not have. */
+#define U64_MAX (~(uint64_t)0)
+#define I64_MAX ((int64_t)(U64_MAX >> 1))
+#define I64_MIN (-I64_MAX - 1)
+
 #endif

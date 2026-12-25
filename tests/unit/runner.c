@@ -4,6 +4,7 @@
  *
  *   mudtest [--filter text] [--seed n] [--sweep] [--fault n] [--jobs n] [--list] [--repeat n]
  */
+#define _DARWIN_C_SOURCE   /* macOS hides _SC_NPROCESSORS_ONLN from strict POSIX */
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>

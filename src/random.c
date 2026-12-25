@@ -49,7 +49,7 @@ int64_t random_between(int64_t low, int64_t high)
   if (high <= low) return low;
   if (span == 0) return (int64_t)random_u64();
   /* Reject the uneven tail, so every number is equally likely. */
-  limit = UINT64_MAX - (UINT64_MAX % span + 1) % span;
+  limit = U64_MAX - (U64_MAX % span + 1) % span;
   do r = random_u64(); while (r > limit);
   return (int64_t)((uint64_t)low + r % span);
 }

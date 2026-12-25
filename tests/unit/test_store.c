@@ -1,4 +1,5 @@
 /* Saving and loading the world: what is damaged, late, full or killed. */
+#define _DARWIN_C_SOURCE   /* macOS hides MAP_ANONYMOUS from strict POSIX */
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/mman.h>
