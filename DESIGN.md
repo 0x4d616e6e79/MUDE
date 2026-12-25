@@ -90,6 +90,7 @@ mud/
   tests/                 unit/  fuzz/  corpus/  scripts/  fixtures/
   third_party/           lua/  sqlite/  argon2/
   content/               objects/  commands/  lib/  maps/  chargen.lua  prompt.lua
+  setup/                 stunnel, systemd and launchd files, and how to run a server
   var/                   database, logs, backups (not in version control)
 ```
 
@@ -102,7 +103,7 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
 | World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
 | People | `auth`, `common_passwords.h`, `audit`, `account`, `character`, `signin` | Who players are. `auth` checks and hashes passwords on its own thread; `character` brings characters into the world and out of it; `signin` is the dialogue from the first question to the account menu. Character generation itself is a script task |
-| Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration, main loop |
+| Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `admin_server`, `admin_people`, `admin_net`, `admin_world`, `admin_script`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration: `admin` is the dispatcher with all its checks, the others hold the commands. Main loop |
 
 A file must not be called `limits.h`: it would hide the system header that Lua needs.
 
@@ -701,6 +702,7 @@ map {
 
 - `net.port` accepts plain telnet. `net.proxy_port` accepts connections only from loopback, from the TLS proxy.
 - The proxy port expects a PROXY protocol version 1 line first, which stunnel sends with `protocol = proxy`. It supplies the player's real address. Close the connection if the line is missing, malformed or late. Never accept one on the plain port.
+- `setup/stunnel.conf` is a complete setup for stunnel.
 - A connection is **secure** if it came through the proxy port or from loopback.
 - Per-address limits on new and concurrent connections, and address bans, apply before a session is created.
 
@@ -832,7 +834,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 4. A player who types an `@` command gets the same "Unknown command." as for any other mistake, and the attempt is written to the audit log.
 5. Admin commands require a secure connection while `admin.require_tls` is on.
 6. Lua can read a character's level but can never change it, run an `@` command, or define a command starting with `@`.
-7. An admin cannot demote, lock, ban or delete their own account, and the last unlocked admin account cannot be demoted, locked or deleted by anyone.
+7. An admin cannot demote, lock, ban or delete their own account, and the last unlocked admin account cannot be demoted, locked or deleted by anyone. The second half is part of the SQL statements themselves, so two admins who go for each other at the same moment cannot both succeed.
 8. The first admin is created on the host, with the server stopped: `mud --make-admin <account>` creates or promotes an account. A new one gets a one-time password, which it prints.
 
 ### 12.2 How commands behave
@@ -841,8 +843,10 @@ Administration is part of the C core, so it still works when the scripts are bro
 - They work from the account menu and during play. Those marked *play* need a character in the world.
 - Names are matched exactly, never by prefix. `here` and `me` work where a place or character is expected.
 - **C** in the table means the command first shows exactly what it will affect and asks for `yes`.
-- **P** means it also asks for the admin's password, unless given in the last 5 minutes on this session.
-- Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done.
+- **P** means it also asks for the admin's password, unless given in the last 5 minutes on this session. Signing in counts as giving it. Wrong answers count as failed sign-ins.
+- Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done. Three exceptions need Lua or the whole world, which only the game thread may touch: `@script check`, `@script reload` and `@map`. They take as long as the files take to load.
+- While an answer is awaited, anything but `yes` calls the command off. What the command affects is looked up again after the answer; if it changed in the meantime, the question comes again with the new text, and a change at the very last moment refuses the command.
+- While the last save has failed and waits to be tried again, commands that change something are refused.
 - Durations are `30m`, `12h`, `7d` or `forever`.
 
 ### 12.3 Commands
@@ -858,17 +862,17 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@db check` | Check database integrity on a helper thread | |
 | `@config list [prefix]` / `@config get <key>` | Show settings, their defaults and what needs a restart | |
 | `@config set <key> <value>` | Change a setting until the next reload or restart | C |
-| `@config reload` | Read the file again; all of it applies or none | C |
+| `@config reload` | Read the file again; all of it applies or none. Keys marked R keep their value, and the command names them | C |
 | `@maintenance on [message]` / `off` | Refuse sign-in to everyone but admins | C |
-| `@motd show` / `set <text>` / `clear` | The message shown at sign-in | |
-| `@shutdown <minutes> [reason]` / `cancel` | Warn players, count down, save, stop | C P |
-| `@restart <minutes> [reason]` / `cancel` | The same, but exit with a code that tells the supervisor to start again | C P |
+| `@motd show` / `set <text>` / `clear` | The message shown at sign-in. It may use markup, and `\n` for a new line | |
+| `@shutdown <minutes> [reason]` / `cancel` | Warn players, count down, save, stop. `cancel` asks for nothing | C P |
+| `@restart <minutes> [reason]` / `cancel` | The same, but exit with code 75, which tells the supervisor to start again | C P |
 
 **Accounts**
 
 | Command | Does | |
 | --- | --- | --- |
-| `@account list [filter]` | Search by name, level, locked, or last seen | |
+| `@account list [part of a name] [admin] [locked] [unseen <duration>]` | Search by name, level, locked, or last seen | |
 | `@account show <account>` | Level, state, characters, created, last seen, recent failed sign-ins | |
 | `@account create <account>` | Create with a one-time password | P |
 | `@account lock <account> <duration> [reason]` / `unlock` | Block sign-in and disconnect | C |
@@ -876,14 +880,14 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@account password <account>` | Set a one-time password, shown once; it must be changed at sign-in | C P |
 | `@account level <account> <player\|admin>` | Change the level | C P |
 | `@account rename <account> <new>` | Rename | C |
-| `@account delete <account>` | Delete it and all its characters | C P |
+| `@account delete <account>` | Delete it and all its characters. It is locked first, in a transaction of its own, so nobody can sign in meanwhile | C P |
 | `@account note <account> [text]` | Read or add dated staff notes | |
 
 **Characters**
 
 | Command | Does | |
 | --- | --- | --- |
-| `@char list [filter]` | Search all characters, online or not | |
+| `@char list [part of a name]` | Search all characters, online or not | |
 | `@char show <char>` | Account, position, last played, and full contents | |
 | `@char rename <char> <new>` | Rename | C |
 | `@char transfer <char> <account>` | Move to another account | C P |
@@ -900,7 +904,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@session show <id>` | One session in detail, including terminal options and buffers | |
 | `@session kick <id\|char> [reason]` | Disconnect | |
 | `@session hold <id\|char> <duration>` / `release` | Start or end a hold | |
-| `@session watch <id\|char>` / `stop` | See what that player sees. Never shows password prompts | P |
+| `@session watch <id\|char>` / `stop` | See what that player sees and types. Never shows what is typed at a password prompt. Ends when the admin signs out or is no longer one | P |
 | `@ban add <address or range> <duration> [reason]` | Refuse connections | C |
 | `@ban list` / `@ban remove <address or range>` | Show or lift bans | |
 | `@say <text>` | Send a server message to everyone | |
@@ -935,14 +939,14 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@script reload <file\|all>` | Switch to the new version, only if all of it loads | |
 | `@script errors [file]` | Recent errors with file, line and the activity that caused them | |
 | `@script disable <file>` / `enable` | Stop a file's listeners or command from running | C |
-| `@script trace <char\|ref> <seconds>` | Show each activity, which listeners matched and what they did | |
+| `@script trace <char\|ref> <seconds>` | Show each activity, which listeners matched and what they did, or that nobody listens. Ends like `@session watch` | |
 
 **Logs**
 
 | Command | Does | |
 | --- | --- | --- |
 | `@log server [n] [filter]` / `@log script [n] [filter]` | Recent log lines | |
-| `@audit [account] [action] [since]` | Search the audit log | |
+| `@audit [account] [action] [since]` | Search the audit log: `*` is any account, the action may be a part of it, and `7d` means the last seven days | |
 
 World changes made by these commands use the same operations as scripts: they emit the same facts, can be rolled back, and are saved the same way.
 
@@ -950,7 +954,8 @@ World changes made by these commands use the same operations as scripts: they em
 
 - Every admin command except plain viewing writes an entry: time, admin, address, command with its arguments, what it affected, and whether it succeeded, failed or was refused. `@session watch`, `@char show` and `@audit` are recorded although they only view.
 - Passwords are never included.
-- The entry and the change are saved in one transaction. If the entry cannot be written, the change does not happen.
+- The entry is saved before the command runs, with the outcome `started`. If that fails, nothing happens. The outcome is then saved in one transaction with the change, so an entry never claims more or less than what was stored. One that still says `started` belongs to a command that a crash interrupted.
+- What was mistyped, or not confirmed, leaves no entry: nothing was attempted.
 - No command edits or deletes audit entries, and the server never removes them by itself.
 - New accounts, sign-ins, failed sign-ins, changed passwords, deleted characters, level changes and refused `@` commands are recorded for every account.
 - Of a refused `@` command only the first word is recorded, and of a sign-in under an unknown name only that it was unknown: what was typed might be a password.
@@ -1099,7 +1104,7 @@ CREATE INDEX audit_account ON audit (account, at);
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
-**Backups** use SQLite's backup API daily and on request, keep the last 14, and are opened and checked after writing.
+**Backups** use SQLite's backup API daily and on request, keep the last `db.backup_keep`, and are opened and checked after writing. They are `var/backups/mud-YYYYMMDD-HHMMSS.db` (UTC), written under another name until they are good. The first is due a minute after the start if the last is a day old.
 
 ## 15. Errors and recovery
 
@@ -1118,14 +1123,14 @@ Logs: the server log and the script log are separate files with time, level, sou
 1. Read and check configuration.
 2. Start logging.
 3. Open the database, take the lock, check it, migrate.
-4. Load every script; give new objects permanent IDs. Any script error stops startup. A new database gets its world from the map files, and only then.
+4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script. A new database gets its world from the map files, and only then.
 5. Start helper threads, open ports, enter the loop.
 
 **Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
 
 **Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order.
 
-**After a crash**, a supervisor (systemd or launchd) restarts the server and the world resumes from the last committed batch.
+**After a crash** or `@restart`, a supervisor (`setup/mud.service` for systemd, `setup/mud.plist` for launchd) restarts the server and the world resumes from the last committed batch.
 
 `--make-admin` and `--check-db` take the same lock as the server, so they refuse while it runs.
 
@@ -1277,6 +1282,7 @@ clean:
 | `make test` | Build and run all tests |
 | `make test ARGS="--filter telnet --seed 42"` | Run some tests, or replay a failure |
 | `make test ARGS=--sweep` | Fault sweep (section 18) |
+| `make test ARGS="--filter t --seed n --fault k"` | One run of a sweep again, with the fault at call *k*. Threads can move it by a few calls |
 | `make test SAN=thread` | ThreadSanitizer, in its own build directory |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
 

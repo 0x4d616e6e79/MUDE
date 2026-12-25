@@ -131,7 +131,10 @@ void sign_up(game *g, client *c, const char *name)
 
 void sign_in(game *g, client *c, const char *name)
 {
+  int i;
   arrive(g, c);
+  /* That somebody was here before is stored on its own, and may still be on its way. */
+  for (i = 0; i < 2000 && db_on_its_way(server_admin(g->v)->d); i++) server_round(g->v, 2);
   expect(g, c, name, "Password: ");
   expect(g, c, PASS, "Welcome back, ");
 }
@@ -169,3 +172,72 @@ int64_t count_rows(game *g, const char *table)
   (void)snprintf(sql, sizeof sql, "SELECT count(*) FROM %s", table);
   return ask_db(g, sql);
 }
+
+/* A small world with things to carry, where characters choose their names. */
+void write_file(const game *g, const char *name, const char *text)
+{
+  char full[700];
+  (void)snprintf(full, sizeof full, "%s/content/%s", g->cfg.base_dir, name);
+  if (test_sweeping() && file_write_all(full, text, strlen(text)) == ERR_OK) return;
+  CHECK_OK(file_write_all(full, text, strlen(text)));
+}
+
+void bag_content(game *g)
+{
+  game_config(g);
+  small_content(g);
+  write_file(g, "objects/coin.lua", "object { id = 'coin' }");
+  write_file(g, "objects/purse.lua", "object { id = 'purse', value = 0 }");
+  write_file(g, "objects/bag.lua", "object { id = 'bag', holds = { { 'coin', count = 7 }, 'purse' } }");
+  write_file(g, "commands/more.lua", "command {} function cmd_more(pc) pc:create('coin', {}, 5) pc:tell('Now ' .. pc:add('purse', 1)) end");
+  write_file(g, "commands/count.lua", "command {} function cmd_count(pc) pc:tell('coins ' .. pc:count{ object = 'coin' } .. ' purse ' .. pc:get('purse') .. ' bag ' .. "
+                                      "pc:find_one{ object = 'bag' }.contents:count{ object = 'coin' } .. '.') end");
+  write_file(g, "commands/quit.lua", "command {} function cmd_quit(pc) pc:leave_game() end");
+  write_file(g, "commands/away.lua", "command {} function cmd_away(pc) pc:move_to(world.location(1, 0, 0)) pc:tell('Moved.') end");
+  write_file(g, "commands/where.lua", "command {} function cmd_where(pc) pc:tell('At ' .. pc.location.x .. '.') end");
+  write_file(g, "chargen.lua", CHARGEN);
+}
+
+void enter_new(game *g, client *c, const char *name)
+{
+  expect(g, c, "delete", "Please type one of the numbers");
+  CHECK(visitor_of(server_net(g->v)->sessions[server_net(g->v)->count - 1]) != NULL);
+  expect(g, c, "1", "Your name? ");
+  expect(g, c, name, "Here you are.\r\n> ");
+}
+
+uint64_t total_of(const game *g, const char *object)
+{
+  const struct object *o = object_find(server_world(g->v), object, strlen(object));
+  return o ? o->ref_total : 0;
+}
+
+int wait_either(game *g, client *c, const char *a, const char *b)
+{
+  int i;
+  for (i = 0; i < 1500; i++) {
+    client_read(c);
+    if (client_saw(c, a) || client_saw(c, b)) return 1;
+    if (c->eof) return 0;
+    server_round(g->v, 2);
+  }
+  return 0;
+}
+
+/* Until what was changed is stored and nobody rests in memory any more. */
+void settle(game *g)
+{
+  store *s = server_store(g->v);
+  int i;
+  for (i = 0; i < 2000 && (store_is_dirty(s) || s->in_flight || s->failed); i++) {
+    if (!s->in_flight) { store_hurry(s); time_test_advance_ms(100); }
+    server_round(g->v, 2);
+  }
+  if (i == 2000) fprintf(stderr, "  dirty %d, in flight %d, failed %d\n", store_is_dirty(s), s->in_flight, s->failed != NULL);
+  CHECK(i < 2000);
+  seconds(g, 1);
+  /* Entries of the audit log go their own way. */
+  for (i = 0; i < 2000 && (server_admin(g->v)->log->next || server_admin(g->v)->log->in_flight); i++) server_round(g->v, 2);
+}
+
+session *newest(const game *g) { const network *n = server_net(g->v); return n->count ? n->sessions[n->count - 1] : NULL; }

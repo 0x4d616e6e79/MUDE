@@ -562,6 +562,13 @@ static err load_everything(script *s)
     if (e == ERR_NOMEM) return e;
     if (e != ERR_OK && l.first == ERR_OK) l.first = e;
   }
+  /* More likely a mistyped directory than a game without anything in it, and a
+   * new database would get an empty world for good. */
+  if (l.first == ERR_OK && s->staged.count == 0) {
+    config_path(s->cfg, s->cfg->content_dir, NULL, full, sizeof full);
+    add_problem(s, full, "there is not one script here; is dir.content right?");
+    return ERR_NOT_FOUND;
+  }
   return l.first;
 }
 

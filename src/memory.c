@@ -31,7 +31,7 @@ static int account(mem_area area, size_t n)
     (void)atomic_sub(&used[area], n);
     return 0;
   }
-  if (now > peak[area]) peak[area] = now;   /* a statistic; a lost race is harmless */
+  atomic_raise(&peak[area], now);
   return 1;
 }
 

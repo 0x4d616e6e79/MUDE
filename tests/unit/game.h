@@ -30,6 +30,18 @@ void sign_in(game *g, client *c, const char *name);      /* what follows depends
 /* Makes an account and a character of the same name, and plays it. */
 void join(game *g, client *c, const char *people, const char *name);
 pc *player(game *g, const char *name);
+#define CHARGEN "function chargen(session) local name = session:ask_name('Your name? ') return { name = name, start = { x = 0, y = 0, z = 0 }, " \
+                "carries = { { 'coin', count = 3 }, 'bag', { 'purse', { value = 1 } } } } end"
+
+/* A small world with things to carry, where characters choose their names. */
+void bag_content(game *g);
+void write_file(const game *g, const char *name, const char *text);     /* below content */
+void enter_new(game *g, client *c, const char *name);                    /* from the menu */
+uint64_t total_of(const game *g, const char *object);
+int wait_either(game *g, client *c, const char *a, const char *b);
+/* Until what was changed is stored and nobody rests in memory any more. */
+void settle(game *g);
+session *newest(const game *g);
 int64_t count_rows(game *g, const char *table);
 int64_t ask_db(game *g, const char *sql);
 

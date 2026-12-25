@@ -35,7 +35,7 @@ static err open_again(place *p)
   place_close(p);
   buf_clear(&why);
   e = place_open_stored(p, dir, &why);
-  if (e != ERR_OK && !test_sweeping()) fprintf(stderr, "  %.*s\n", (int)why.len, why.data ? why.data : "");
+  if (e != ERR_OK && !test_sweeping()) fprintf(stderr, "  %s: %.*s\n", err_text(e), (int)why.len, why.data ? why.data : "");
   return e;
 }
 

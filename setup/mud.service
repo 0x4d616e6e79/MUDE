@@ -1,0 +1,25 @@
+# systemd: copy to /etc/systemd/system/mud.service, then
+#   systemctl daemon-reload && systemctl enable --now mud
+[Unit]
+Description=MUD server
+After=network.target
+
+[Service]
+User=mud
+WorkingDirectory=/srv/mud
+ExecStart=/srv/mud/mud --config /srv/mud/mud.conf.lua
+# After a crash, and after @restart (exit code 75). Not after @shutdown (0).
+Restart=on-failure
+RestartSec=2
+# A stop saves everything first.
+TimeoutStopSec=60
+LimitNOFILE=8192
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/mud/var
+
+[Install]
+WantedBy=multi-user.target

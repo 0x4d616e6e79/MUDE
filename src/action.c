@@ -59,8 +59,8 @@ static err doomed(world *w, err e) { if (w->doom == ERR_OK) w->doom = e; return 
 err fact_push(world *w, event *e)
 {
   static const undo_ops ops = { fact_back, NULL };
-  if (!may_be_heard(w, e)) { event_free(e); return ERR_OK; }
   e->actor = w->actor;
+  if (!may_be_heard(w, e)) { if (w->unheard) w->unheard(w->script, e); event_free(e); return ERR_OK; }
   e->depth = w->depth + 1;
   if (e->timer_by == 0) e->timer_by = w->charge_to;
   if (e->depth > (uint32_t)w->cfg->v[CFG_ACT_DEPTH_MAX]) { event_free(e); return doomed(w, ERR_DEPTH); }
@@ -214,6 +214,7 @@ static err run_matches(world *w, matches *m, event *e)
   size_t i;
   uint64_t actor = w->actor, charge = w->charge_to;
   uint32_t depth = w->depth;
+  if (m->count == 0 && w->unheard) w->unheard(w->script, e);
   if (m->count) qsort(m->v, m->count, sizeof *m->v, order);
   for (i = 0; i < m->count && w->doom == ERR_OK; i++) {
     const match *x = &m->v[i];

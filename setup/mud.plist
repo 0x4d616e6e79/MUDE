@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd: copy to /Library/LaunchDaemons/mud.plist, then
+     sudo launchctl bootstrap system /Library/LaunchDaemons/mud.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>mud</string>
+  <key>UserName</key><string>_mud</string>
+  <key>WorkingDirectory</key><string>/usr/local/mud</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/mud/mud</string>
+    <string>--config</string>
+    <string>/usr/local/mud/mud.conf.lua</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <!-- After a crash, and after @restart (exit code 75). Not after @shutdown (0). -->
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ExitTimeOut</key><integer>60</integer>
+  <key>SoftResourceLimits</key>
+  <dict><key>NumberOfFiles</key><integer>8192</integer></dict>
+</dict>
+</plist>

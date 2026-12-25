@@ -80,3 +80,13 @@ void cond_broadcast(cond *c) { (void)pthread_cond_broadcast(&c->c); }
 uint64_t atomic_add(volatile uint64_t *p, uint64_t n) { return __sync_add_and_fetch(p, n); }
 uint64_t atomic_sub(volatile uint64_t *p, uint64_t n) { return __sync_sub_and_fetch(p, n); }
 uint64_t atomic_get(volatile uint64_t *p) { return __sync_add_and_fetch(p, (uint64_t)0); }
+
+void atomic_raise(volatile uint64_t *p, uint64_t n)
+{
+  uint64_t old = atomic_get(p);
+  while (old < n) {
+    uint64_t seen = __sync_val_compare_and_swap(p, old, n);
+    if (seen == old) return;
+    old = seen;
+  }
+}

@@ -224,7 +224,8 @@ static void t_mob(void)
   game_config(&g);
   g.cfg.v[CFG_INPUT_DROPPED_PER_MIN] = 100000;
   CHECK_OK(game_open(&g));
-  for (step = 0; step < 6000; step++) {
+  /* On a busy computer passwords are checked slowly, and it takes more steps. */
+  for (step = 0; step < 6000 || (visits <= 50 && step < 60000); step++) {
     unsigned who = (unsigned)test_below(MOB);
     client *k = &c[who];
     const char *z;

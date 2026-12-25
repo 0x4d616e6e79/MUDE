@@ -47,10 +47,56 @@ static void leave_prompt(session *s)
   }
 }
 
+/* A watcher sees each line with a mark in front of it. What is said while
+ * typing is hidden stays hidden, and a watcher who is watched passes on only
+ * what is their own. */
+static int copying;
+
+static void copy_for_watcher(session *s, const char *p, size_t n)
+{
+  buffer b;
+  size_t i = 0;
+  if (!s->watcher || copying || s->tn.echo) return;
+  buf_init(&b, MEM_SESSION, 0);
+  while (n > 0 && p[n - 1] == '\n') n--;
+  while (i < n) {
+    size_t from = i;
+    while (i < n && p[i] != '\n') i++;
+    if (b.len) buf_add_c(&b, '\n');
+    buf_add_z(&b, "{reset}{cyan}|{/} ");
+    buf_add(&b, p + from, i - from);
+    i++;
+  }
+  copying = 1;
+  if (b.len && buf_err(&b) == ERR_OK) session_tell(s->watcher, b.data, b.len);
+  copying = 0;
+  buf_free(&b);
+}
+
+void session_tell_private(session *s, const char *p, size_t n)
+{
+  int was = copying;
+  copying = 1;
+  session_tell(s, p, n);
+  copying = was;
+}
+
+void session_watched_line(session *s, const char *p, size_t n)
+{
+  buffer b;
+  if (!s->watcher || s->tn.echo) return;
+  buf_init(&b, MEM_SESSION, 0);
+  buf_add_z(&b, "{cyan}<{/} ");
+  text_escape(&b, p, n);
+  if (buf_err(&b) == ERR_OK) session_tell_private(s->watcher, b.data, b.len);
+  buf_free(&b);
+}
+
 void session_write(session *s, const char *p, size_t n)
 {
   size_t spaces = 0;
   if (s->dead || n == 0) return;
+  copy_for_watcher(s, p, n);
   leave_prompt(s);
   out_render_wrapped(&s->out, &s->caps, p, n);
   /* Wrapping drops them, but here more text may follow. */
@@ -64,6 +110,7 @@ void session_write(session *s, const char *p, size_t n)
 void session_tell(session *s, const char *p, size_t n)
 {
   if (s->dead) return;
+  copy_for_watcher(s, p, n);
   leave_prompt(s);
   out_render_wrapped(&s->out, &s->caps, p, n);
   buf_add(&s->out, "\r\n", 2);
@@ -77,6 +124,7 @@ void session_tell_z(session *s, const char *z) { session_tell(s, z, strlen(z)); 
 void session_prompt(session *s, const char *p, size_t n)
 {
   if (s->dead) return;
+  copy_for_watcher(s, p, n);
   if (s->midline || s->at_prompt) buf_add(&s->out, "\r\n", 2);
   out_render(&s->out, &s->caps, p, n);
   s->midline = 0;

@@ -193,6 +193,7 @@ void drop_task(script *s, task *t);
 void answered(void *ctx, uint64_t tag, session *se, ask_outcome how, const char *p, size_t n);
 /* May the running function wait? Raises if not. */
 void need_wait(lua_State *L);
+void trace_unheard(void *ctx, const event *e);
 err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e);
 
 /* script_load.c */

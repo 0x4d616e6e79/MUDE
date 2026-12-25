@@ -53,13 +53,32 @@ err character_play(characters *cs, const account *owner, uint64_t char_id, sessi
 void character_leave(characters *cs, character *c);
 /* Deletes one that is not in the world, with everything it has. It is over
  * when character_is_gone says so. */
-err character_delete(characters *cs, const account *owner, uint64_t char_id);
+err character_delete(characters *cs, uint64_t account_id, uint64_t char_id);
 int character_is_gone(characters *cs, uint64_t char_id);
 
 /* The one of this account that is in the world, or NULL. */
 character *character_playing(const characters *cs, uint64_t account_id);
 /* 1 when nobody has the name. When that cannot be found out: 0. */
 int character_name_free(const characters *cs, const char *p, size_t n);
+
+/* For administration ------------------------------------------------------- */
+
+typedef struct character_info {
+  uint64_t id, account_id;
+  char name[PLAYER_NAME_MAX + 1];
+  cellpos at;
+  int64_t played_at;
+  int online;
+} character_info;
+/* By name, stored or not. ERR_NOT_FOUND when there is none. */
+err character_named(const characters *cs, const char *p, size_t n, character_info *out);
+/* One that is in the world, or resting, or stored: it then rests. */
+err character_fetch(characters *cs, uint64_t account_id, uint64_t char_id, character **out);
+/* These are stored with the next batch. The caller has checked that the name
+ * is free, that the account exists and that the place is one. */
+err character_rename(characters *cs, character *c, const char *p, size_t n);
+void character_give_to(characters *cs, character *c, uint64_t account_id);     /* one that rests */
+void character_put_at(characters *cs, character *c, const cellpos *at);        /* one that rests */
 
 typedef struct character_row { uint64_t id; char name[PLAYER_NAME_MAX + 1]; int64_t played_at; } character_row;
 /* All of an account, stored or not, at most max. */

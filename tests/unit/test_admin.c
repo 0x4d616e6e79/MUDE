@@ -1,0 +1,1491 @@
+/* Administration: by those who may, and mostly by those who may not. */
+#include <stdlib.h>
+
+#include "game.h"
+
+#include "sqlite3.h"
+
+#include "account.h"
+#include "admin_int.h"
+#include "db.h"
+#include "fault.h"
+#include "log.h"
+#include "platform_file.h"
+#include "platform_time.h"
+#include "signin.h"
+
+static const admin_command *const all[] = { help_commands, server_commands, people_commands, net_commands, world_commands, script_commands };
+
+/* A line for each command, with words that fit it. */
+static const admin_command *command_line(size_t i, char out[300])
+{
+  size_t t;
+  for (t = 0; t < ARRAY_LEN(all); t++) {
+    const admin_command *c;
+    for (c = all[t]; c->noun; c++) {
+      if (i-- > 0) continue;
+      if (c->example) strcpy(out, c->example);
+      else (void)snprintf(out, 300, "@%s%s%s", c->noun, c->verb ? " " : "", c->verb ? c->verb : "");
+      return c;
+    }
+  }
+  return NULL;
+}
+
+static void make_admin(game *g, const char *name)
+{
+  char sql[120];
+  (void)snprintf(sql, sizeof sql, "UPDATE accounts SET level = 100 WHERE name = '%s' COLLATE NOCASE", name);
+  (void)ask_db(g, sql);
+}
+
+/* An admin at the account menu. */
+static void boss(game *g, client *c, const char *name)
+{
+  sign_up(g, c, name);
+  client_close(c);
+  rounds(g, 3);
+  make_admin(g, name);
+  sign_in(g, c, name);
+  CHECK(wait_for(g, c, "Choose 1-5: "));
+}
+
+/* The same in the world, with the character of the same name. */
+static void boss_plays(game *g, client *c, const char *name)
+{
+  boss(g, c, name);
+  enter_new(g, c, name);
+}
+
+static void plays(game *g, client *c, const char *name)
+{
+  sign_up(g, c, name);
+  enter_new(g, c, name);
+}
+
+/* A line that asks nothing: everything is over when the answer is there. */
+static void say_yes(game *g, client *c, const char *line, const char *effect, const char *then)
+{
+  expect(g, c, line, "Type yes to do it: ");
+  if (!client_saw(c, effect)) { fprintf(stderr, "  %s: %.*s\n", line, (int)c->in.len, c->in.data); CHECK(0); }
+  expect(g, c, "yes", then);
+}
+
+/* The password was given so long ago that it does not count any more. */
+static void forget(game *g)
+{
+  size_t i;
+  for (i = 0; i < server_net(g->v)->count; i++) if (visitor_of(server_net(g->v)->sessions[i])) visitor_of(server_net(g->v)->sessions[i])->proven_ms = 0;
+}
+
+/* Turns pages until the text is there. */
+static void leaf(game *g, client *c, const char *line, const char *z)
+{
+  int i;
+  expect(g, c, line, "");
+  for (i = 0; i < 60; i++) {
+    if (wait_either(g, c, z, "q to stop -- ") && client_saw(c, z)) return;
+    expect(g, c, "", "");
+  }
+  fprintf(stderr, "  %s: %s is not on any page\n", line, z);
+  CHECK(0);
+}
+
+static size_t running(const game *g)
+{
+  const admin *a = server_admin(g->v);
+  const link *l;
+  size_t n = 0;
+  for (l = a->ops.next; l != &a->ops; l = l->next) n++;
+  return n;
+}
+
+/* Until no command is on its way. */
+static void finish(game *g)
+{
+  int i;
+  for (i = 0; i < 2000 && running(g); i++) server_round(g->v, 2);
+  CHECK(i < 2000);
+}
+
+static int64_t audited(game *g, const char *action, const char *outcome)
+{
+  char sql[200];
+  settle(g);
+  (void)snprintf(sql, sizeof sql, "SELECT count(*) FROM audit WHERE action LIKE '%s' AND outcome LIKE '%s'", action, outcome);
+  return ask_db(g, sql);
+}
+
+static session *of(game *g, const char *name) { pc *p = player(g, name); CHECK(p != NULL && p->user != NULL); return p->user; }
+
+/* What it is for ----------------------------------------------------------- */
+
+static void t_server(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  leaf(&g, &a, "@help", "@audit [account] [action] [since]");
+  leaf(&g, &a, "@help motd", "Market day!");
+  expect(&g, &a, "@help nonsense", "no help about that");
+  expect(&g, &a, "@status", "Last backup  never");
+  leaf(&g, &a, "@stats", "Batches saved");
+  expect(&g, &a, "@stats time", "Main loop, since the start");
+  expect(&g, &a, "@save", "Everything is saved.");
+  CHECK(!store_is_dirty(server_store(g.v)));
+  expect(&g, &a, "@db check", "The database is good.");
+  expect(&g, &a, "@motd set {bold}Market day!{/}\\nCome {{ all.", "Come { all.");
+  expect(&g, &a, "@motd show", "Market day!\r\nCome { all.");
+  sign_up(&g, &b, "bob");
+  client_close(&b);
+  arrive(&g, &b);
+  expect(&g, &b, "bob", "Password: ");
+  expect(&g, &b, PASS, "Choose 1-4: ");
+  CHECK(client_saw(&b, "Market day!\r\nCome { all."));
+  expect(&g, &a, "@motd clear", "is gone");
+  expect(&g, &a, "@motd show", "There is no message");
+  expect(&g, &a, "@say Hello {red}you{/}.", "[Server] Hello you.");
+  CHECK(wait_for(&g, &b, "[Server] Hello you."));
+  expect(&g, &a, "@who", "Time used");
+  CHECK(client_saw(&a, "account_menu") && client_saw(&a, "Bob"));
+  CHECK(audited(&g, "@%", "succeeded") == 4 && audited(&g, "@%", "started") == 0);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+static void t_people(void)
+{
+  game g;
+  client a, b;
+  char password[PASSWORD_MADE_MAX + 1], line[200];
+  const char *p;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  forget(&g);
+  /* A new account, with a password for one sign-in. */
+  expect(&g, &a, "@account create alice", "Your password: ");
+  expect(&g, &a, PASS, "sign-in:");
+  CHECK(wait_for(&g, &a, "Choose 1-5: "));
+  buf_add_c(&a.in, 0);
+  p = strstr(a.in.data, "sign-in:");
+  CHECK(p != NULL);
+  for (p += 8; *p == ' ' || *p == '\r' || *p == '\n'; p++) { }
+  CHECK(strlen(p) > 17);
+  memcpy(password, p, 17);
+  password[17] = 0;
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE name = 'Alice' AND level = 0 AND must_change = 1"), 1);
+  (void)snprintf(line, sizeof line, "SELECT count(*) FROM audit WHERE target LIKE '%%%.5s%%'", password);
+  CHECK_U(ask_db(&g, line), 0);
+  arrive(&g, &b);
+  expect(&g, &b, "alice", "Password: ");
+  expect(&g, &b, password, "Your password was for one use only.");
+  expect(&g, &b, PASS, "again: ");
+  expect(&g, &b, PASS, "Choose 1-4: ");
+  enter_new(&g, &b, "zara");
+  expect(&g, &a, "@account show alice", "Characters");
+  if (!client_saw(&a, "Zara") || !client_saw(&a, "signed in now")) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  /* No password now: it was given a moment ago. */
+  say_yes(&g, &a, "@account level alice admin", "becomes an admin", "Done.");
+  expect(&g, &b, "@status", "Running for");
+  say_yes(&g, &a, "@account level alice player", "no longer an admin", "Done.");
+  expect(&g, &b, "@status", "Unknown command.");
+  say_yes(&g, &a, "@account rename alice carol", "is called Carol", "Done.");
+  CHECK(wait_for(&g, &b, "Sign in as Carol"));
+  expect(&g, &a, "@account note carol She likes {bold}tea.", "Done.");
+  expect(&g, &a, "@account note carol", "She likes {bold}tea.");
+  expect(&g, &a, "@account mute carol 2h Too loud", "Done.");
+  CHECK(wait_for(&g, &b, "Reason: Too loud") && player(&g, "zara")->muted_until > time_wall_sec());
+  expect(&g, &a, "@account show carol", "muted until");
+  expect(&g, &a, "@account unmute carol", "Done.");
+  CHECK(player(&g, "zara")->muted_until == 0);
+  say_yes(&g, &a, "@account lock carol forever Spam", "its character leaves the world", "Done.");
+  CHECK(wait_for(&g, &b, "has been locked"));
+  client_close(&b);
+  CHECK(player(&g, "zara") == NULL);
+  expect(&g, &a, "@account list locked", "locked forever");
+  CHECK(!client_saw(&a, "Boss"));
+  say_yes(&g, &a, "@account unlock carol", "can sign in again", "Done.");
+  expect(&g, &a, "@account unlock carol", "is not locked");
+  expect(&g, &a, "@char list ara", "Zara");
+  expect(&g, &a, "@char show zara", "#");
+  CHECK(client_saw(&a, "coin x3") && client_saw(&a, "coin x7") && client_saw(&a, "purse"));
+  say_yes(&g, &a, "@char rename zara yara", "is called Yara", "Done.");
+  expect(&g, &a, "@char move yara 1 0 0", "Done.");
+  sign_in(&g, &b, "carol");
+  expect(&g, &b, "1", "Here you are.");
+  expect(&g, &b, "where", "At 1.");
+  expect(&g, &a, "@char move yara 0 0 0", "Done.");
+  expect(&g, &b, "where", "At 0.");
+  expect(&g, &a, "@char give yara coin 4", "Done.");
+  expect(&g, &b, "count", "coins 7 ");
+  (void)snprintf(line, sizeof line, "@char take yara #%lu", UL(player(&g, "yara")->body->first->by_id.id));
+  say_yes(&g, &a, line, "Yara loses ", "Done.");
+  say_yes(&g, &a, "@char transfer yara boss", "from the account Carol to the account Boss", "Done.");
+  if (!wait_for(&g, &b, "given this character to another account") || !wait_for(&g, &b, "Choose 1-4: ")) { fprintf(stderr, "  %.*s\n", (int)b.in.len, b.in.data); CHECK(0); }
+  expect(&g, &a, "@account show boss", "Yara");
+  settle(&g);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM characters c JOIN accounts a ON a.account_id = c.account_id WHERE c.name = 'Yara' AND a.name = 'Boss'"), 1);
+  say_yes(&g, &a, "@account delete carol", "with no characters", "Done.");
+  CHECK(wait_for(&g, &b, "has been deleted"));
+  client_close(&b);
+  say_yes(&g, &a, "@char delete yara", "deleted for good", "Done.");
+  settle(&g);
+  CHECK(count_rows(&g, "accounts") == 1 && count_rows(&g, "characters") == 0 && count_rows(&g, "account_notes") == 0);
+  CHECK(audited(&g, "@%", "started") == 0 && audited(&g, "@account delete", "succeeded") == 1);
+  client_close(&a);
+  game_close(&g);
+}
+
+/* An account goes with everything in it, also when its character is far from any memory. */
+static void t_delete_full(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "anna");
+  expect(&g, &b, "quit", "Choose 1-5: ");
+  expect(&g, &b, "2", "Your name? ");
+  expect(&g, &b, "berta", "Here you are.\r\n> ");
+  boss(&g, &a, "boss");
+  CHECK_U(total_of(&g, "coin"), 20);
+  forget(&g);
+  expect(&g, &a, "@account delete anna", "with Anna and Berta and");
+  expect(&g, &a, "yes", "Your password: ");
+  expect(&g, &a, PASS, "Done.");
+  CHECK(wait_for(&g, &b, "has been deleted"));
+  settle(&g);
+  CHECK(total_of(&g, "coin") == 0 && count_rows(&g, "characters") == 0 && count_rows(&g, "accounts") == 1);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+static void t_world(void)
+{
+  game g;
+  client a, b;
+  char line[200];
+  uint64_t id;
+  ref *r;
+  bag_content(&g);
+  write_file(&g, "objects/grass.lua", "object { id = 'grass', glyph = ',' }");
+  write_file(&g, "objects/meadow.lua", "object { id = 'meadow' }");
+  CHECK_OK(game_open(&g));
+  write_file(&g, "maps/n.lua", "map { origin = { x = 0, y = 5 }, legend = { [','] = 'grass' }, rows = { ',,' } }");
+  plays(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@look", "Terrain");
+  CHECK(client_saw(&a, "floor") && client_saw(&a, "Bob #"));
+  expect(&g, &a, "@map list", "n");
+  expect(&g, &a, "@map check n", "terrain to change: 2");
+  say_yes(&g, &a, "@map import n", "terrain to change: 2", "terrain");
+  expect(&g, &a, "@goto 1 5 0", "Done.");
+  CHECK(player(&g, "boss")->at.y == 5);
+  expect(&g, &a, "@summon bob", "Done.");
+  CHECK(player(&g, "bob")->at.y == 5);
+  expect(&g, &a, "@goto 0 0 0", "Done.");
+  expect(&g, &a, "@goto bob", "Done.");
+  expect(&g, &a, "@spawn coin 5 1 5 0", "Done.");
+  expect(&g, &a, "@spawn coin 1 5 0", "Done.");
+  expect(&g, &a, "@spawn purse here", "Done.");
+  expect(&g, &a, "@look here", "coin x6");
+  r = chunk_loaded(server_world(g.v), &player(&g, "boss")->at)->at[chunk_index(&player(&g, "boss")->at)]->first;
+  while (r->obj != object_find(server_world(g.v), "purse", 5)) r = r->next;
+  id = r->by_id.id;
+  (void)snprintf(line, sizeof line, "@ref show #%lu", UL(id));
+  expect(&g, &a, line, "Values of the object");
+  (void)snprintf(line, sizeof line, "@ref set #%lu value 12", UL(id));
+  expect(&g, &a, line, "purse { value = 12 }");
+  (void)snprintf(line, sizeof line, "@ref set #%lu label \"a {red} one\"", UL(id));
+  expect(&g, &a, line, "label = \"a {red} one\"");
+  (void)snprintf(line, sizeof line, "@ref unset %lu label", UL(id));
+  expect(&g, &a, line, "purse { value = 12 }\r\n");
+  (void)snprintf(line, sizeof line, "@ref move #%lu bob", UL(id));
+  expect(&g, &a, line, "Done.");
+  expect(&g, &b, "count", "purse 1");                      /* its own is asked first, or this one */
+  CHECK(container_root(world_ref(server_world(g.v), id)->in) == player(&g, "bob")->body);
+  (void)snprintf(line, sizeof line, "@ref move #%lu 0 0 0", UL(id));
+  expect(&g, &a, line, "Done.");
+  (void)snprintf(line, sizeof line, "@ref delete #%lu", UL(id));
+  say_yes(&g, &a, line, "This is deleted: ", "Done.");
+  CHECK(world_ref(server_world(g.v), id) == NULL);
+  expect(&g, &a, "@terrain set grass 0 0 0", "Done.");
+  expect(&g, &a, "@region set meadow 0 0 0", "Done.");
+  expect(&g, &a, "@look 0 0 0", "meadow");
+  CHECK(client_saw(&a, "grass"));
+  expect(&g, &a, "@object list co", "coin");
+  expect(&g, &a, "@object show bag", "what it holds: 7 coin");
+  expect(&g, &a, "@object find coin", "In the whole world: 26");
+  expect(&g, &a, "@object delete coin", "Its script is loaded");
+  expect(&g, &a, "@chunk list", "Cells with things");
+  expect(&g, &a, "@chunk show 0 0 0", "Fullest cells");
+  settle(&g);
+  /* All of it is there after a new start. */
+  client_close(&a);
+  client_close(&b);
+  server_close(g.v);
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "@look 0 0 0", "meadow");
+  CHECK(client_saw(&a, "grass"));
+  client_close(&a);
+  game_close(&g);
+}
+
+/* An object whose script is gone: found, emptied, forgotten, and its name is free again. */
+static void t_forget_object(void)
+{
+  game g;
+  client a;
+  char path[600];
+  bag_content(&g);
+  write_file(&g, "objects/toy.lua", "object { id = 'toy' }");
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@char give me toy 2", "Done.");
+  (void)snprintf(path, sizeof path, "%s/content/objects/toy.lua", g.cfg.base_dir);
+  CHECK_OK(file_remove(path));
+  expect(&g, &a, "@script reload all", "The new version is running");
+  expect(&g, &a, "@char show me", "(script missing)");
+  expect(&g, &a, "@char give me toy", "script of that object is missing");
+  expect(&g, &a, "@object delete toy", "still 2 copies");
+  { char line[80]; ref *r = player(&g, "boss")->body->first; while (r->obj->has_def) r = r->next;
+    (void)snprintf(line, sizeof line, "@char take me %lu", UL(r->by_id.id)); say_yes(&g, &a, line, "Boss loses", "Done."); }
+  say_yes(&g, &a, "@object delete toy", "forgets the object toy", "Done.");
+  CHECK(object_find(server_world(g.v), "toy", 3) == NULL);
+  settle(&g);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM objects WHERE name = 'toy'"), 0);
+  expect(&g, &a, "@object show toy", "no object toy");
+  write_file(&g, "objects/toy.lua", "object { id = 'toy' }");
+  expect(&g, &a, "@script reload all", "The new version is running");
+  expect(&g, &a, "@char give me toy 2", "Done.");
+  client_close(&a);
+  game_close(&g);
+}
+
+/* The check of this step: a broken script is found and mended while everybody plays on. */
+static void t_broken_script(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  /* It loads, but fails when it runs. */
+  write_file(&g, "commands/count.lua", "command {}\nfunction cmd_count(pc)\n  pc:tell('coins ' .. nothing.at_all)\nend");
+  expect(&g, &a, "@script check commands/count.lua", "No problems");
+  expect(&g, &b, "count", "coins 3");
+  expect(&g, &a, "@script reload commands/count.lua", "The new version is running");
+  buf_clear(&b.in);
+  SEND(&b, "count\r\n");
+  rounds(&g, 20);
+  client_read(&b);
+  CHECK(!client_saw(&b, "nothing") && !client_saw(&b, "count.lua"));
+  /* The admin finds it, */
+  expect(&g, &a, "@status", "1 errors");
+  expect(&g, &a, "@script list count", "commands/count.lua");
+  expect(&g, &a, "@script errors commands/count.lua", "commands/count.lua:3:");
+  expect(&g, &a, "@log script 5 count.lua", "count.lua:3:");
+  /* takes it away, */
+  say_yes(&g, &a, "@script disable commands/count.lua", "until it is enabled", "Done.");
+  expect(&g, &b, "count", ">");
+  expect(&g, &a, "@script list count", "disabled");
+  /* makes a mistake, which changes nothing, */
+  write_file(&g, "commands/count.lua", "command {}\nfunction cmd_count(pc)\n  pc:tell('coins')\n");
+  expect(&g, &a, "@script check commands/count.lua", "It has problems:");
+  expect(&g, &a, "@script reload commands/count.lua", "Nothing was changed.");
+  expect(&g, &a, "@script reload all", "commands/count.lua");
+  CHECK(client_saw(&a, "Nothing was changed."));
+  expect(&g, &b, "more", "Now 2");
+  /* and mends it. Nobody was disconnected. */
+  write_file(&g, "commands/count.lua", "command {}\nfunction cmd_count(pc)\n  pc:tell('Everything is good.')\nend");
+  expect(&g, &a, "@script reload commands/count.lua", "The new version is running");
+  expect(&g, &b, "count", "Everything is good.");
+  expect(&g, &a, "@audit boss script", "@script reload");
+  expect(&g, &a, "@script trace bob 60", "For 60 seconds");
+  expect(&g, &b, "away", "Moved.");
+  if (!wait_for(&g, &a, "* fact enter of #") || !client_saw(&a, "nobody listens")) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  CHECK(server_net(g.v)->count == 2 && !a.eof && !b.eof);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Those who may not -------------------------------------------------------- */
+
+static int stops, stop_code;
+static void count_stop(void *ctx, int code) { (void)ctx; stops++; stop_code = code; }
+
+/* Neither a command nor an entry of one, whatever was typed. */
+static void nothing_happened(game *g)
+{
+  settle(g);
+  CHECK(running(g) == 0 && !server_admin(g->v)->stopping && stops == 0);
+  CHECK_U(ask_db(g, "SELECT count(*) FROM audit WHERE action LIKE '@%'"), 0);
+}
+
+/* Every command, typed by a player at every step of the way in. */
+static void t_outsiders(void)
+{
+  static const char *const names[] = { "login", "sign_up", "password", "menu", "delete", "chargen", "playing", "question" };
+  game g;
+  client c;
+  char line[300];
+  int64_t accounts;
+  size_t i, step;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &c, "alice");                                  /* whom the examples are about */
+  client_close(&c);
+  plays(&g, &c, "bob");
+  expect(&g, &c, "quit", "Choose 1-5: ");
+  settle(&g);
+  accounts = count_rows(&g, "accounts");
+  for (step = 0; step < ARRAY_LEN(names); step++) {
+    for (i = 0; command_line(i, line); i++) {
+      const char *answer = "Unknown command.";
+      time_test_advance_ms(step < 3 ? 3600000 : 1000);
+      if (step < 3) {
+        client_close(&c);
+        arrive(&g, &c);
+        if (step == 0) answer = ": ";
+        if (step == 1) { expect(&g, &c, "new", "Name for"); answer = "Name for your account"; }
+        if (step == 2) { expect(&g, &c, "bob", "Password: "); answer = "do not belong together"; }
+      } else if (i == 0) {
+        if (step == 3) { client_close(&c); time_test_advance_ms(7200001); sign_in(&g, &c, "bob"); }
+        if (step == 4) expect(&g, &c, "3", "keep them all: ");
+        if (step == 5) { expect(&g, &c, "", "Choose 1-5: "); expect(&g, &c, "2", "Your name? "); }
+        if (step == 6) { client_close(&c); rounds(&g, 20); sign_in(&g, &c, "bob"); expect(&g, &c, "1", "Here you are."); }
+        if (step == 7) { expect(&g, &c, "later", ">"); seconds(&g, 3); CHECK(wait_for(&g, &c, "Who? ")); }
+      }
+      if (step == 5) answer = "Your name? ";
+      buf_clear(&c.in);
+      client_send(&c, line, strlen(line));
+      SEND(&c, "\r\n");
+      if (!wait_for(&g, &c, answer)) { fprintf(stderr, "  %s: %s: %.*s\n", names[step], line, (int)c.in.len, c.in.data); CHECK(0); }
+      CHECK(!client_saw(&c, "Usage") && !client_saw(&c, "admin"));
+      CHECK(running(&g) == 0);
+      if (step >= 3) CHECK(!c.eof);
+    }
+    CHECK(i > 70);
+    nothing_happened(&g);
+  }
+  CHECK(player(&g, "bob") != NULL && count_rows(&g, "accounts") == accounts);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level <> 0 OR locked_until <> 0 OR muted_until <> 0"), 0);
+  /* Each try in the menu and during play is on record, without the words behind it. */
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action = 'command' AND outcome = 'refused' AND account = 'Bob' AND target LIKE '@%'"), (step - 4) * i);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE target LIKE '%Alice%' OR target LIKE '% %' AND action = 'command'"), 0);
+  client_close(&c);
+  game_close(&g);
+}
+
+/* An admin on a line that others can read. */
+static void t_insecure(void)
+{
+  game g;
+  client a, b;
+  char line[300];
+  size_t i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  of(&g, "boss")->secure = 0;
+  for (i = 0; command_line(i, line); i++) { time_test_advance_ms(1000); expect(&g, &a, line, "need a secure"); CHECK(!client_saw(&a, "Usage")); }
+  expect(&g, &a, "quit", "Choose 1-6: ");
+  for (i = 0; command_line(i, line); i += 7) { time_test_advance_ms(1000); expect(&g, &a, line, "need a secure"); }
+  nothing_happened(&g);
+  CHECK(audited(&g, "admin command", "refused") > 70);
+  /* The setting decides, at once. */
+  server_admin(g.v)->cfg->v[CFG_ADMIN_REQUIRE_TLS] = 0;
+  expect(&g, &a, "@status", "Running for");
+  expect(&g, &a, "@account lock bob 1h", "Type yes");
+  server_admin(g.v)->cfg->v[CFG_ADMIN_REQUIRE_TLS] = 1;        /* while it asks */
+  expect(&g, &a, "yes", "need a secure");
+  CHECK(player(&g, "bob") != NULL);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE locked_until <> 0"), 0);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Somebody stops being an admin at every point of a command. */
+static void t_demoted(void)
+{
+  game g;
+  client a, b, c;
+  int step;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  plays(&g, &c, "anna");
+  boss_plays(&g, &b, "bob");
+  forget(&g);
+  expect(&g, &a, "@account create dora", "Your password: ");
+  expect(&g, &a, PASS, "sign-in:");
+  for (step = 0; step < 6; step++) {
+    if (step == 0) { expect(&g, &b, "@session watch anna", "Your password: "); expect(&g, &b, PASS, "You see what"); expect(&g, &c, "more", "Now "); CHECK(wait_for(&g, &b, "| Now ")); }
+    if (step == 1) expect(&g, &b, "@account lock anna 1h", "Type yes");
+    if (step == 2) { visitor_of(of(&g, "bob"))->proven_ms = 0; expect(&g, &b, "@account create eve", "Your password: "); }
+    if (step == 3) { visitor_of(of(&g, "bob"))->proven_ms = 0; expect(&g, &b, "@account delete anna", "Type yes"); expect(&g, &b, "yes", "Your password: "); }
+    if (step == 4) expect(&g, &b, "@script trace anna 600", "you see every activity");
+    say_yes(&g, &a, "@account level bob player", "no longer an admin", "Done.");
+    CHECK(player(&g, "bob")->level == 0);
+    buf_clear(&b.in);
+    if (step == 0 || step == 4) { expect(&g, &c, "away", "Moved."); expect(&g, &c, "more", "Now "); rounds(&g, 10); client_read(&b); CHECK(!client_saw(&b, "Now ") && !client_saw(&b, "*")); }
+    if (step == 1) expect(&g, &b, "yes", "Unknown command.");
+    if (step == 2 || step == 3) expect(&g, &b, PASS, "Unknown command.");
+    if (step == 5) expect(&g, &b, "@who", "Unknown command.");
+    finish(&g);
+    CHECK(!client_saw(&b, "sign-in:"));
+    expect(&g, &b, "@status", "Unknown command.");
+    say_yes(&g, &a, "@account level bob admin", "becomes an admin", "Done.");
+    CHECK(server_net(g.v)->count == 3 && of(&g, "anna")->watcher == NULL);
+  }
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE name = 'Eve' OR locked_until <> 0"), 0);
+  /* Signing out ends it, too: the connection stays, the rights do not. */
+  expect(&g, &b, "@session watch anna", "You see what");
+  expect(&g, &b, "quit", "Choose 1-6: ");
+  expect(&g, &b, "5", "signed out.");
+  time_test_advance_ms(200);
+  rounds(&g, 5);
+  expect(&g, &c, "more", "Now ");
+  rounds(&g, 5);
+  client_read(&b);
+  CHECK(!client_saw(&b, "| Now ") && of(&g, "anna")->watcher == NULL);
+  client_close(&a);
+  client_close(&b);
+  client_close(&c);
+  game_close(&g);
+}
+
+/* There is always somebody who can sign in and administer. */
+static void t_last_admin(void)
+{
+  static const char *const lines[] = { "@account level boss player", "@account lock boss 7d", "@account lock boss forever", "@account delete boss" };
+  static const char *const other[] = { "@account level bob player", "@account lock bob 1h", "@account delete bob" };
+  game g;
+  client a, b;
+  size_t i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  boss(&g, &b, "bob");
+  /* Not oneself, not even while there are others. */
+  for (i = 0; i < ARRAY_LEN(lines); i++) expect(&g, &a, lines[i], "to your own account");
+  CHECK(audited(&g, "@account%", "refused") == (int64_t)ARRAY_LEN(lines));
+  /* Two who go for each other at one moment: whoever comes second is refused. Both ways round. */
+  for (i = 0; i < 2 * ARRAY_LEN(other) - 1; i++) {
+    int bob_first = (int)(i % 2);
+    visitor_of(session_of_account(server_admin(g.v), 1))->proven_ms = visitor_of(session_of_account(server_admin(g.v), 2))->proven_ms = time_mono_ms();
+    expect(&g, &a, other[i / 2], "Type yes");
+    expect(&g, &b, lines[i == 4 ? 3 : i / 2], "Type yes");
+    buf_clear(&a.in);
+    buf_clear(&b.in);
+    SEND(&a, "yes\r\n");
+    SEND(&b, "yes\r\n");
+    CHECK(server_net(g.v)->count == 2);
+    server_net(g.v)->turn = (size_t)(server_net(g.v)->sessions[0] == session_of_account(server_admin(g.v), 1) ? bob_first : !bob_first);
+    rounds(&g, 40);
+    finish(&g);
+    client_read(&a);
+    client_read(&b);
+    CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100 AND locked_until = 0"), 1);
+    CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100 AND locked_until = 0 AND name = 'Bob'"), bob_first);
+    CHECK(client_saw(bob_first ? &b : &a, "Done."));
+    CHECK(!client_saw(bob_first ? &a : &b, "Done."));
+    /* Everything as before. */
+    (void)ask_db(&g, "UPDATE accounts SET level = 100, locked_until = 0");
+    if (i == 4) break;
+    client_close(&a);
+    client_close(&b);
+    rounds(&g, 5);
+    sign_in(&g, &a, "boss");
+    CHECK(wait_for(&g, &a, "Choose 1-5: "));
+    sign_in(&g, &b, "bob");
+    CHECK(wait_for(&g, &b, "Choose 1-5: "));
+  }
+  /* The one who is left. A locked admin does not count. */
+  client_close(&b);
+  sign_up(&g, &b, "carl");
+  client_close(&b);
+  (void)ask_db(&g, "UPDATE accounts SET level = 100, locked_until = -1 WHERE name = 'Carl'");
+  for (i = 0; i < ARRAY_LEN(lines); i++) expect(&g, &a, lines[i], "to your own account");
+  expect(&g, &a, "@account level carl player", "Type yes");
+  expect(&g, &a, "yes", "Done.");
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100"), 1);
+  client_close(&a);
+  game_close(&g);
+}
+
+/* The password check cannot be left out. */
+static void t_password(void)
+{
+  static const char *const asks[] = { "@account create eve", "@account password anna", "@account level anna admin", "@account delete anna", "@char transfer anna boss",
+    "@char delete anna", "@session watch anna", "@shutdown 0", "@restart 0", "@object delete coin" };
+  static const char *const wrong[] = { "", "yes", "@status", "seven green teapots sin", "SEVEN GREEN TEAPOTS SING" };
+  game g;
+  client a, b;
+  size_t i, k;
+  bag_content(&g);
+  g.cfg.v[CFG_SESSION_IDLE_SEC] = 100000000;
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &b, "anna");
+  write_file(&g, "objects/coin.lua", "object { id = 'coin' }");
+  boss_plays(&g, &a, "boss");
+  for (i = 0; i < ARRAY_LEN(asks); i++) {
+    int asked = 0;
+    time_test_advance_ms(7200001);
+    for (k = 0; k < ARRAY_LEN(wrong); k++) {
+      time_test_advance_ms(400000);
+      buf_clear(&a.in);
+      client_send(&a, asks[i], strlen(asks[i]));
+      SEND(&a, "\r\n");
+      if (!wait_either(&g, &a, ": ", "Its script is loaded")) { fprintf(stderr, "  %s: %.*s\n", asks[i], (int)a.in.len, a.in.data); CHECK(0); }
+      if (client_saw(&a, "Its script")) break;
+      if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", "Your password: ");
+      CHECK(client_saw(&a, "Your password: "));
+      expect(&g, &a, wrong[k], "Nothing was done.");
+      asked = 1;
+    }
+    CHECK(asked || i == ARRAY_LEN(asks) - 1);
+  }
+  finish(&g);
+  CHECK(stops == 0 && !server_admin(g.v)->stopping && player(&g, "anna") != NULL && of(&g, "anna")->watcher == NULL);
+  CHECK(count_rows(&g, "accounts") == 2 && ask_db(&g, "SELECT count(*) FROM accounts WHERE level > 0") == 1);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE must_change <> 0"), 0);
+  CHECK(audited(&g, "@%", "refused") >= 40 && audited(&g, "@%", "succeeded") == 0);
+  /* Right, for five minutes, on this session only. */
+  time_test_advance_ms(7200001);
+  expect(&g, &a, "@account create eve", "Your password: ");
+  expect(&g, &a, PASS, "sign-in:");
+  time_test_advance_ms(290000);
+  rounds(&g, 2);
+  expect(&g, &a, "@account create fay", "sign-in:");
+  client_close(&a);
+  rounds(&g, 5);
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "@account create gus", "sign-in:");       /* signing in is giving it */
+  time_test_advance_ms(300001);
+  rounds(&g, 2);
+  expect(&g, &a, "@account create hal", "Your password: ");
+  client_close(&a);
+  finish(&g);
+  CHECK_U(count_rows(&g, "accounts"), 5);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* What is not on record does not happen, and what cannot be recorded as done is not done. */
+static void t_no_audit(void)
+{
+  static const char *const lines[] = {
+    "@account mute anna 1h", "@account note anna Something", "@account rename anna eve", "@account lock anna 1h", "@account level anna admin", "@account create gus",
+    "@motd set Hello", "@maintenance on", "@ban add 192.0.2.0/24 1h", "@char move anna 1 0 0", "@char give anna coin", "@char rename anna eve", "@char delete anna",
+    "@terrain set coin 0 0 0", "@spawn coin 5 0 0 0", "@goto 1 0 0", "@say Hello", "@session kick anna", "@script reload all", "@config set rate.cmd_per_sec 3", "@char show anna",
+    "@save", "@backup now", "@shutdown 0", "@account delete anna", "@session watch anna"
+  };
+  game g;
+  client a, b;
+  size_t i;
+  int which;
+  int64_t accounts;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  accounts = count_rows(&g, "accounts");
+  settle(&g);
+  for (which = 0; which < 2; which++) {
+    if (which == 0) (void)ask_db(&g, "CREATE TRIGGER no_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'full'); END");
+    else {
+      (void)ask_db(&g, "DROP TRIGGER no_audit");
+      settle(&g);
+      (void)ask_db(&g, "CREATE TRIGGER no_audit BEFORE UPDATE ON audit WHEN NEW.outcome = 'succeeded' BEGIN SELECT RAISE(ABORT, 'full'); END");
+    }
+    for (i = 0; i < ARRAY_LEN(lines); i++) {
+      if (which == 1 && i == 9) break;                     /* the rest changes more than the database */
+      time_test_advance_ms(1000);
+      visitor_of(of(&g, "boss"))->proven_ms = time_mono_ms();
+      buf_clear(&a.in);
+      client_send(&a, lines[i], strlen(lines[i]));
+      SEND(&a, "\r\n");
+      CHECK(wait_either(&g, &a, "Type yes to do it: ", which ? "Nothing was changed" : "so nothing was done"));
+      if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", which ? "Nothing was changed" : "so nothing was done");
+      finish(&g);
+      CHECK(!client_saw(&a, "sign-in:"));
+    }
+    CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE muted_until <> 0 OR locked_until <> 0 OR must_change <> 0 OR name NOT IN ('Anna', 'Boss')"), 0);
+    CHECK(ask_db(&g, "SELECT count(*) FROM accounts WHERE level > 0") == 1 && count_rows(&g, "accounts") == accounts && count_rows(&g, "account_notes") == 0 && count_rows(&g, "bans") == 0);
+    CHECK_U(ask_db(&g, "SELECT count(*) FROM settings"), 0);
+    CHECK(player(&g, "anna") && player(&g, "anna")->at.x == 0 && player(&g, "anna")->muted_until == 0 && of(&g, "anna")->watcher == NULL && stops == 0);
+    CHECK(!server_admin(g.v)->sn->closed && server_admin(g.v)->sn->motd[0] == 0 && server_net(g.v)->lim.ban_count == 0 && !server_admin(g.v)->stopping);
+    CHECK_U(total_of(&g, "coin"), 20);
+    CHECK(visitor_of(of(&g, "anna"))->acc->level == 0 && strcmp(visitor_of(of(&g, "anna"))->acc->name, "Anna") == 0);
+    /* Players notice nothing. */
+    expect(&g, &b, "count", "coins 3");
+  }
+  /* A change of the world is made in memory first. It is not lost, and the next one waits. */
+  expect(&g, &a, "@char give anna coin", "cannot be stored at the moment");
+  CHECK_U(total_of(&g, "coin"), 21);
+  expect(&g, &a, "@char give anna coin", "so nothing was changed");
+  expect(&g, &a, "@char delete anna", "Type yes");
+  expect(&g, &a, "yes", "so nothing was changed");
+  expect(&g, &b, "more", "Now 2");
+  (void)ask_db(&g, "DROP TRIGGER no_audit");
+  settle(&g);
+  expect(&g, &a, "@char give anna coin", "Done.");
+  CHECK(audited(&g, "@char give", "succeeded") == 2 && total_of(&g, "coin") == 27);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Scripts have no way in. */
+static void t_from_lua(void)
+{
+  static const char *const files[][2] = {
+    { "commands/@status.lua", "command {} function cmd_status(pc) pc:tell('mine') end" },
+    { "commands/hack.lua", "command { aliases = { '@who' } } function cmd_hack(pc) pc:tell('mine') end" },
+    { "commands/hack.lua", "command { name = '@who' } function cmd_hack(pc) pc:tell('mine') end" }
+  };
+  game g;
+  client a, b;
+  size_t i;
+  bag_content(&g);
+  write_file(&g, "commands/cheat.lua", "command {} function cmd_cheat(pc) local n = 0\n"
+    "  local function try(f) if pcall(f) then n = n + 1 end end\n"
+    "  try(function() pc.level = 100 end) try(function() pc:set('level', 100) assert(pc.level == 100) end) try(function() rawset(pc, 'level', 100) end)\n"
+    "  try(function() getmetatable(pc).level = 100 end) try(function() pc.is_muted = false end) try(function() pc.name = 'Boss' end)\n"
+    "  pc:tell('worked ' .. n .. ', level ' .. pc.level .. '.') end");
+  write_file(&g, "commands/cheat2.lua", "command {} function cmd_cheat2(pc) local n = 0\n"
+    "  pc:act('@shutdown 0') for _, f in ipairs{ 'run', 'command', 'do_command', 'execute', 'input' } do if pcall(function() pc[f](pc, '@shutdown 0') end) then n = n + 1 end end\n"
+    "  pc:tell('@shutdown 0') pc:tell('\\r\\n@shutdown 0\\r\\n') pc:tell('worked ' .. n .. '.') end");
+  write_file(&g, "commands/quiz.lua", "command {} function cmd_quiz(pc) pc:tell('Got ' .. pc:ask('Say: ', {})) end");
+  write_file(&g, "commands/hide.lua", "command {} function cmd_hide(pc) pc:tell('Got ' .. #pc:ask('Secret: ', { secret = true })) end");
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &b, "cheat", "worked 0, level 0.");
+  expect(&g, &a, "cheat", "worked 0, level 100.");
+  expect(&g, &b, "cheat2", "worked 0.");
+  expect(&g, &a, "cheat2", "worked 0.");
+  CHECK(player(&g, "bob")->level == 0);
+  /* A script that asks an admin gets its answer, and a command stays a command. */
+  expect(&g, &a, "quiz", "Say: ");
+  expect(&g, &a, "@status", "Running for");
+  expect(&g, &a, "well", "Got well");
+  expect(&g, &a, "hide", "Secret: ");
+  expect(&g, &a, "@shutdown 0", "Got 11");
+  for (i = 0; i < ARRAY_LEN(files); i++) {
+    char path[600];
+    write_file(&g, files[i][0], files[i][1]);
+    expect(&g, &a, "@script reload all", "Nothing was changed.");
+    expect(&g, &b, "@status", "Unknown command.");
+    expect(&g, &a, "@who", "Time used");
+    (void)snprintf(path, sizeof path, "%s/content/%s", g.cfg.base_dir, files[i][0]);
+    CHECK_OK(file_remove(path));
+  }
+  settle(&g);
+  CHECK(stops == 0 && !server_admin(g.v)->stopping);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action LIKE '@shutdown%'"), 0);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Watching ----------------------------------------------------------------- */
+
+static void t_watch(void)
+{
+  game g;
+  client a, b, c;
+  bag_content(&g);
+  write_file(&g, "commands/hide.lua", "command {} function cmd_hide(pc) local s = pc:ask('Secret: ', { secret = true }) pc:tell('Got ' .. #s) end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@session watch boss", "That is your own session.");
+  expect(&g, &a, "@session watch nobody", "Nobody called nobody is playing.");
+  expect(&g, &a, "@session watch 99", "There is no session 99.");
+  forget(&g);
+  expect(&g, &a, "@session watch 1", "Your password: ");
+  expect(&g, &a, PASS, "You see what session 1 sees");
+  /* What is typed and what is seen, but nothing that is hidden. */
+  buf_clear(&a.in);
+  expect(&g, &b, "3", "password now: ");
+  expect(&g, &b, PASS, "New password: ");
+  expect(&g, &b, "a brand new password", "again: ");
+  expect(&g, &b, "a brand new password", "is changed.");
+  expect(&g, &b, "1", "Your name? ");
+  expect(&g, &b, "bob", "Here you are.");
+  expect(&g, &b, "hide", "Secret: ");
+  expect(&g, &b, "hunter2 hunter2", "Got 15");
+  expect(&g, &b, "say {bold}hey", ">");
+  rounds(&g, 5);
+  client_read(&a);
+  CHECK(client_saw(&a, "< 3\r\n") && client_saw(&a, "< bob\r\n") && client_saw(&a, "| Here you are.") && client_saw(&a, "| Got 15") && client_saw(&a, "< say {bold}hey"));
+  CHECK(!client_saw(&a, "teapots") && !client_saw(&a, "brand") && !client_saw(&a, "hunter2"));
+  CHECK(audited(&g, "@session watch", "succeeded") == 1);
+  /* A second admin watches the first; nothing goes in circles. */
+  boss(&g, &c, "carl");
+  forget(&g);
+  expect(&g, &c, "@session watch bob", "Your password: ");
+  expect(&g, &c, PASS, "Boss is watching this session.");
+  expect(&g, &c, "@session watch boss", "You see what");
+    { char line[60]; (void)snprintf(line, sizeof line, "@session watch %lu", UL(newest(&g)->id)); expect(&g, &a, line, "Your password: "); expect(&g, &a, PASS, "You see what"); }
+  CHECK(of(&g, "bob")->watcher == NULL);
+  buf_clear(&c.in);
+  buf_clear(&a.in);
+  expect(&g, &a, "look", "Here you are.");
+  expect(&g, &c, "@who", "Time used");
+  rounds(&g, 20);
+  client_read(&a);
+  client_read(&c);
+  CHECK(a.in.len < 6000 && c.in.len < 6000);
+  /* A one-time password is for one pair of eyes. */
+  buf_clear(&c.in);
+  expect(&g, &a, "@account create dora", "sign-in:");
+  rounds(&g, 5);
+  client_read(&c);
+  CHECK(client_saw(&c, "< @account create dora") && !client_saw(&c, "good for one sign-in"));
+  /* Either end may go at any time. */
+  client_close(&c);
+  rounds(&g, 10);
+  CHECK(of(&g, "boss")->watcher == NULL);
+  expect(&g, &a, "@session stop", "You are watching nobody.");
+  expect(&g, &a, "@session watch bob", "You see what");
+  expect(&g, &a, "@session stop", "Done.");
+  expect(&g, &a, "@session watch bob", "You see what");
+  client_close(&b);
+  rounds(&g, 10);
+  expect(&g, &a, "@session stop", "You are watching nobody.");
+  sign_up(&g, &b, "eve");
+  { char line[60]; (void)snprintf(line, sizeof line, "@session watch %lu", UL(newest(&g)->id)); expect(&g, &a, line, "You see what"); }
+  client_close(&a);
+  rounds(&g, 10);
+  expect(&g, &b, "x", "Please type one of the numbers");
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Sessions and bans -------------------------------------------------------- */
+
+static void t_sessions(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "bob");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@session show bob", "Terminal");
+  expect(&g, &a, "@session show me", "Boss");
+  expect(&g, &a, "@tell bob Come {bold}here{/}.", "Done.");
+  CHECK(wait_for(&g, &b, "[Staff] Boss tells you: Come here."));
+  expect(&g, &a, "@tell 1 hello", "Give the name of a character.");
+  expect(&g, &a, "@session hold bob 1m", "Done.");
+  buf_clear(&b.in);
+  SEND(&b, "more\r\n");
+  seconds(&g, 30);
+  client_read(&b);
+  CHECK(!client_saw(&b, "Now "));
+  expect(&g, &a, "@session release bob", "Done.");
+  CHECK(wait_for(&g, &b, "Now 2"));
+  expect(&g, &a, "@session release bob", "not on hold");
+  expect(&g, &a, "@session hold bob forever", "Done.");
+  expect(&g, &a, "@session hold boss 1h", "That is your own session.");
+  expect(&g, &a, "@session kick boss", "That is your own session.");
+  expect(&g, &a, "@session kick bob {red}Enough{/}", "Done.");
+  CHECK(wait_for(&g, &b, "Reason: {red}Enough{/}"));
+  rounds(&g, 5);
+  client_read(&b);
+  CHECK(b.eof && player(&g, "bob") != NULL);               /* as after any lost connection */
+  client_close(&b);
+  /* Bans. Everybody here comes from one address, so none can be about that. */
+  expect(&g, &a, "@ban add 127.0.0.1 1h", "Your own address");
+  expect(&g, &a, "@ban add 0.0.0.0/0 1h", "Your own address");
+  expect(&g, &a, "@ban add 127.0.0.0/8 forever", "Your own address");
+  expect(&g, &a, "@ban add 300.1.1.1 1h", "That is no address");
+  expect(&g, &a, "@ban add 192.0.2.0/33 1h", "That is no address");
+  expect(&g, &a, "@ban add 192.0.2.7/24 soon", "is not a duration");
+  expect(&g, &a, "@ban list", "Nobody is banned.");
+  /* The admin sits somewhere else, and the others are thrown out. */
+  sign_in(&g, &b, "bob");
+  CHECK(net_addr_parse("192.0.2.9", 9, &of(&g, "boss")->addr));
+  say_yes(&g, &a, "@ban add 127.0.0.1/8 1h Too {many} of you", "Nobody can connect from 127.0.0.0/8", "Done. 1 session disconnected.");
+  CHECK(wait_for(&g, &b, "Your address has been banned."));
+  client_close(&b);
+  expect(&g, &a, "@ban list", "Too {many} of you");
+  CHECK_OK(client_open(&b, server_port(g.v)));
+  rounds(&g, 10);
+  client_read(&b);
+  CHECK(b.eof);
+  client_close(&b);
+  /* It outlives the server, and ends with the hour. */
+  settle(&g);
+  client_close(&a);
+  server_close(g.v);
+  CHECK_OK(game_open(&g));
+  CHECK_OK(client_open(&b, server_port(g.v)));
+  rounds(&g, 10);
+  client_read(&b);
+  CHECK(b.eof);
+  client_close(&b);
+  (void)ask_db(&g, "UPDATE bans SET until = 1000");
+  server_close(g.v);
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "@ban list", "Nobody is banned.");
+  expect(&g, &a, "@ban remove 192.0.2.0/24", "is not banned");
+  say_yes(&g, &a, "@ban add 192.0.2.77/24 forever", "192.0.2.0/24", "Done. 0 sessions disconnected.");
+  say_yes(&g, &a, "@ban add 2001:db8::/32 7d", "2001:db8::/32", "Done.");
+  expect(&g, &a, "@ban remove 192.0.2.1/24", "Done.");
+  expect(&g, &a, "@ban list", "2001:db8::/32");
+  CHECK(!client_saw(&a, "192.0.2") && count_rows(&g, "bans") == 2);
+  client_close(&a);
+  game_close(&g);
+}
+
+/* Maintenance, settings and the countdown ---------------------------------- */
+
+static void t_maintenance(void)
+{
+  game g;
+  client a, b, c;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "bob");
+  boss(&g, &a, "boss");
+  say_yes(&g, &a, "@maintenance on Back at {bold}eight{/}.", "only admins can sign in", "Done.");
+  expect(&g, &b, "more", "Now 2");                         /* who plays goes on playing */
+  arrive(&g, &c);
+  expect(&g, &c, "new", "No new accounts can be made at the moment.");
+  client_close(&c);
+  client_close(&a);
+  client_close(&b);
+  settle(&g);
+  server_close(g.v);
+  CHECK_OK(game_open(&g));                                 /* it outlives the server */
+  arrive(&g, &b);
+  expect(&g, &b, "bob", "Password: ");
+  expect(&g, &b, "a wrong password", "do not belong together");
+  CHECK(!client_saw(&b, "eight"));
+  expect(&g, &b, "bob", "Password: ");
+  expect(&g, &b, PASS, "Back at eight.");
+  CHECK(!client_saw(&b, "Welcome back"));
+  client_close(&b);
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "@status", "only admins can sign in");
+  say_yes(&g, &a, "@maintenance off", "Everybody can sign in", "Done.");
+  sign_in(&g, &b, "bob");
+  client_close(&a);
+  client_close(&b);
+  CHECK_U(count_rows(&g, "settings"), 0);
+  game_close(&g);
+}
+
+static void t_settings(void)
+{
+  static const char *const bad[][2] = {
+    { "@config set nothing.here 5", "There is no such setting." }, { "@config set rate.cmd_per_sec", "Usage: " }, { "@config set rate.cmd_per_sec 0", "rate.cmd_per_sec" },
+    { "@config set rate.cmd_per_sec 99999999999999999999", "rate.cmd_per_sec" }, { "@config set rate.cmd_per_sec 5x", "rate.cmd_per_sec" },
+    { "@config set net.port 4000", "cannot change while the server runs" }, { "@config set admin.require_tls maybe", "admin.require_tls" }
+  };
+  game g;
+  client a;
+  char path[600];
+  size_t i;
+  bag_content(&g);
+  (void)snprintf(path, sizeof path, "%s/mud.conf.lua", g.cfg.base_dir);
+  CHECK_OK(file_write_all(path, "return { rate = { cmd_per_sec = 7 }, net = { port = 4000 } }", sizeof "return { rate = { cmd_per_sec = 7 }, net = { port = 4000 } }" - 1));
+  strcpy(g.cfg.path, path);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    expect(&g, &a, bad[i][0], bad[i][1]);
+    CHECK(!client_saw(&a, "Type yes"));
+    CHECK(server_admin(g.v)->cfg->v[CFG_RATE_CMD_PER_SEC] == 1000);
+  }
+  say_yes(&g, &a, "@config set rate.cmd_per_sec 900", "rate.cmd_per_sec: 1000 becomes 900", "Done.");
+  expect(&g, &a, "@config get rate.cmd_per_sec", "rate.cmd_per_sec = 900");
+  expect(&g, &a, "@config list rate.", "rate.cmd_burst");
+  CHECK(!client_saw(&a, "net."));
+  /* The file: all of it or nothing. What needs a restart is said, and stays. */
+  expect(&g, &a, "@config reload", "rate.cmd_per_sec: 900 becomes 7");
+  CHECK(client_saw(&a, "needs a restart"));
+  expect(&g, &a, "no", "Nothing was done.");
+  CHECK_OK(file_write_all(path, "return { rate = { cmd_per_sec = 8, cmd_burst = -5 } }", sizeof "return { rate = { cmd_per_sec = 8, cmd_burst = -5 } }" - 1));
+  expect(&g, &a, "@config reload", "Nothing was changed.");
+  CHECK(client_saw(&a, "rate.cmd_burst"));
+  CHECK_OK(file_write_all(path, "return { rate = {", sizeof "return { rate = {" - 1));
+  expect(&g, &a, "@config reload", "Nothing was changed.");
+  CHECK_OK(file_write_all(path, "while true do end", sizeof "while true do end" - 1));
+  expect(&g, &a, "@config reload", "Nothing was changed.");
+  CHECK_OK(file_remove(path));
+  expect(&g, &a, "@config reload", "Nothing was changed.");
+  CHECK(server_admin(g.v)->cfg->v[CFG_RATE_CMD_PER_SEC] == 900);
+  /* It is another by the time yes is typed. */
+  CHECK_OK(file_write_all(path, "return { rate = { cmd_per_sec = 8 } }", sizeof "return { rate = { cmd_per_sec = 8 } }" - 1));
+  expect(&g, &a, "@config reload", "900 becomes 8");
+  CHECK_OK(file_write_all(path, "return { rate = { cmd_per_sec = 9 } }", sizeof "return { rate = { cmd_per_sec = 9 } }" - 1));
+  expect(&g, &a, "yes", "900 becomes 9");
+  expect(&g, &a, "yes", "Done.");
+  CHECK(server_admin(g.v)->cfg->v[CFG_RATE_CMD_PER_SEC] == 9 && server_admin(g.v)->cfg->v[CFG_NET_PORT] == 0);
+  client_close(&a);
+  game_close(&g);
+}
+
+static void t_countdown(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  plays(&g, &b, "bob");
+  boss(&g, &a, "boss");
+  expect(&g, &a, "@shutdown", "Usage: @shutdown <minutes> [reason]");
+  expect(&g, &a, "@shutdown -1", "is not a number from 0 to 1440");
+  expect(&g, &a, "@shutdown 1441", "is not a number from 0 to 1440");
+  expect(&g, &a, "@shutdown cancel", "There is no countdown to a shutdown.");
+  forget(&g);
+  expect(&g, &a, "@shutdown 5 New {bold}hardware{/}.", "2 people are signed in.");
+  expect(&g, &a, "yes", "Your password: ");
+  expect(&g, &a, PASS, "Done.");
+  CHECK(wait_for(&g, &b, "The server stops in 5 minutes. New hardware."));
+  expect(&g, &a, "@restart cancel", "There is no countdown to a restart.");
+  buf_clear(&b.in);
+  seconds(&g, 181);
+  CHECK(wait_for(&g, &b, "in 2 minutes"));
+  expect(&g, &a, "@shutdown cancel", "Done.");
+  CHECK(wait_for(&g, &b, "goes on running."));
+  seconds(&g, 200);
+  CHECK(stops == 0);
+  /* A second one replaces the first. */
+  time_test_advance_ms(1);
+  expect(&g, &a, "@shutdown 1", "Type yes");
+  expect(&g, &a, "yes", ": ");
+  if (client_saw(&a, "Your password: ")) expect(&g, &a, PASS, "Done.");
+  expect(&g, &a, "@restart 1", "This replaces the countdown");
+  expect(&g, &a, "yes", "Done.");
+  buf_clear(&b.in);
+  seconds(&g, 59);
+  CHECK(wait_for(&g, &b, "in 10 seconds") && client_saw(&b, "in 30 seconds") && stops == 0);
+  seconds(&g, 3);
+  CHECK(stops == 1 && stop_code == RESTART_CODE);
+  CHECK(wait_for(&g, &b, "restarts now"));
+  seconds(&g, 10);
+  CHECK(stops == 1);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Backups ------------------------------------------------------------------ */
+
+static unsigned backups_seen;
+static char last_backup[80];
+static err see(void *ctx, const char *name) { (void)ctx; backups_seen++; strcpy(last_backup, name); return ERR_OK; }
+
+static unsigned count_backups(const game *g)
+{
+  char dir[600];
+  (void)snprintf(dir, sizeof dir, "%s/backups", g->cfg.var_dir);
+  backups_seen = 0;
+  CHECK_OK(dir_each(dir, "", see, NULL));
+  return backups_seen;
+}
+
+static void t_backup(void)
+{
+  game g, old;
+  client a, b;
+  char path[700], from[700];
+  buffer why;
+  char *data;
+  size_t n;
+  int i;
+  bag_content(&g);
+  g.cfg.v[CFG_DB_BACKUP_KEEP] = 3;
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "bob");
+  boss(&g, &a, "boss");
+  expect(&g, &a, "@backup list", "There are no backups yet.");
+  /* While somebody plays and everything is being changed. */
+  buf_clear(&a.in);
+  SEND(&a, "@backup now\r\n");
+  for (i = 0; i < 20; i++) expect(&g, &b, "more", "Now ");
+  CHECK(wait_for(&g, &a, "The backup is ready: "));
+  expect(&g, &a, "@backup list", "mud-");
+  CHECK_U(count_backups(&g), 1);
+  (void)snprintf(from, sizeof from, "%s/backups/%s", g.cfg.var_dir, last_backup);
+  /* It is a whole game: another server starts from it. */
+  memset(&old, 0, sizeof old);
+  old.cfg = g.cfg;
+  strcpy(old.cfg.var_dir, test_path("other"));
+  CHECK_OK(dir_make(old.cfg.var_dir));
+  (void)snprintf(path, sizeof path, "%s/mud.db", old.cfg.var_dir);
+  CHECK_OK(file_read_all(from, 100000000, &data, &n));
+  CHECK_OK(file_write_all(path, data, n));
+  free(data);
+  settle(&g);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+  buf_init(&old.why, MEM_GENERAL, 0);
+  CHECK_OK(game_open(&old));
+  sign_in(&old, &b, "bob");
+  expect(&old, &b, "1", "Here you are.");
+  expect(&old, &b, "count", "purse ");
+  client_close(&b);
+  game_close(&old);
+  /* Only so many are kept, and what is no backup is left alone. */
+  buf_init(&g.why, MEM_GENERAL, 0);
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "@status", "Last backup  20");
+  (void)snprintf(path, sizeof path, "%s/backups/mine.db", g.cfg.var_dir);
+  CHECK_OK(file_write_all(path, "x", sizeof "x" - 1));
+  (void)snprintf(path, sizeof path, "%s/backups/mud-20200101-000000.db.part", g.cfg.var_dir);
+  CHECK_OK(file_write_all(path, "x", sizeof "x" - 1));
+  for (i = 0; i < 4; i++) { time_test_advance_ms(2000); expect(&g, &a, "@backup now", "The backup is ready: "); }
+  CHECK_U(count_backups(&g), 4);
+  /* Every day by itself, and not more often. */
+  seconds(&g, 70);
+  settle(&g);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action = '@backup now' AND outcome = 'succeeded'"), 5);
+  n = (size_t)server_admin(g.v)->backup_at;
+  time_test_advance_ms(86400000);
+  rounds(&g, 5);
+  for (i = 0; i < 1000 && server_admin(g.v)->backing_up; i++) server_round(g.v, 2);
+  CHECK(server_admin(g.v)->backup_at >= (int64_t)n + 86000);
+  n = (size_t)server_admin(g.v)->backup_at;
+  seconds(&g, 100);
+  CHECK((size_t)server_admin(g.v)->backup_at == n);
+  client_close(&a);
+  game_close(&g);
+  buf_init(&why, MEM_GENERAL, 0);
+  buf_free(&why);
+}
+
+/* It does not work, and nobody can miss that. */
+static void t_backup_fails(void)
+{
+  game g;
+  client a;
+  int i;
+  char path[600];
+  bag_content(&g);
+  (void)snprintf(path, sizeof path, "%s", g.cfg.var_dir);
+  CHECK_OK(dir_make(path));
+  (void)snprintf(path, sizeof path, "%s/backups", g.cfg.var_dir);
+  CHECK_OK(file_write_all(path, "in the way", sizeof "in the way" - 1));
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  expect(&g, &a, "@backup now", "The backup failed: ");
+  expect(&g, &a, "@status", "the last try failed: ");
+  buf_clear(&a.in);
+  for (i = 0; i < 5; i++) { time_test_advance_ms(900000); expect(&g, &a, "@motd show", "message of the day"); }
+  CHECK(wait_for(&g, &a, "The daily backup failed: "));
+  CHECK(audited(&g, "@backup now", "failed") == 1);
+  CHECK_OK(file_remove(path));
+  expect(&g, &a, "@backup now", "The backup is ready: ");
+  expect(&g, &a, "@status", "Last backup  20");
+  CHECK(!client_saw(&a, "failed"));
+  client_close(&a);
+  game_close(&g);
+}
+
+/* Whatever is typed -------------------------------------------------------- */
+
+/* An admin who types any words behind any command, in any order, and goes away in between. */
+static void t_garbage(void)
+{
+  static const char *const words[] = { "boss", "anna", "bob", "me", "here", "coin", "purse", "bag", "floor", "#1", "1", "0", "-1", "2", "3", "7d", "forever", "30m", "0m", "999999d", "admin", "player",
+    "locked", "unseen", "all", "commands/look.lua", "../look.lua", "m", "value", "{bold}x{/}", "{", "\"", "%s%n", "99999999999999999999", "18446744073709551615", "4611686018427387904", "#13835058055282163712",
+    "-2147483648", "1048576", "192.0.2.0/24", "::/0", "::", "rate.cmd_burst", "db.save_ms", "true", "*", "'", "\xc3\xa9", "\xff", "nobody", "zara", "eve", "carl", "yes", "cancel", "", "1e999", "nan", "." };
+  game g;
+  client c[3];
+  char line[1200], verb[300];
+  size_t i, k, n, count = 0, commands = 0, fresh = 0;
+  static const char *const names[] = { "boss", "anna", "bob" };
+  bag_content(&g);
+  g.cfg.v[CFG_SESSION_IDLE_SEC] = 100000000;
+  while (command_line(commands, line)) commands++;
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  boss_plays(&g, &c[0], names[0]);
+  boss_plays(&g, &c[1], names[1]);
+  plays(&g, &c[2], names[2]);
+  for (i = 0; i < 3000; i++) {
+    client *me = &c[test_below(2)];
+    if (test_below(300) == 0 || me->eof) {
+      /* Away in the middle of anything, and another one comes: the last may be deleted, renamed or locked. */
+      char name[8];
+      (void)snprintf(name, sizeof name, "adm%c%c", (char)('a' + fresh / 26), (char)('a' + fresh % 26));
+      fresh++;
+      client_close(me);
+      time_test_advance_ms(7200001);                       /* some passwords were wrong */
+      rounds(&g, 3);
+      server_admin(g.v)->sn->closed = 0;
+      for (k = 0; k < CFG_COUNT; k++) if (!config_needs_restart((config_id)k)) server_admin(g.v)->cfg->v[k] = g.cfg.v[k];
+      boss_plays(&g, me, name);
+      continue;
+    }
+    if (test_below(6) == 0) { if (test_below(2)) SEND(me, "yes\r\n"); else SEND(me, PASS "\r\n"); }
+    (void)command_line(test_below(commands), verb);
+    /* The noun and the verb, then anything; or the example, with a word changed. */
+    for (n = 0, k = 0; verb[n] && k < 2; n++) if (verb[n] == ' ') k++;
+    if (test_below(3)) verb[n] = 0;
+    strcpy(line, verb);
+    for (k = test_below(6); k > 0; k--) { strcat(line, test_below(20) ? " " : "  "); strcat(line, words[test_below(ARRAY_LEN(words))]); }
+    client_send(me, line, strlen(line));
+    SEND(me, "\r\n");
+    time_test_advance_ms(test_below(2000));
+    rounds(&g, 1 + (unsigned)test_below(3));
+    client_read(me);
+    buf_clear(&me->in);
+    client_read(&c[2]);
+    buf_clear(&c[2].in);
+    count++;
+    if (i % 500 == 0) { char why[200]; if (!world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  %s: %s\n", line, why); CHECK(0); } }
+  }
+  CHECK(count > 2000);
+  time_test_advance_ms(130000);
+  rounds(&g, 5);
+  finish(&g);
+  settle(&g);
+  CHECK(ask_db(&g, "SELECT count(*) FROM audit WHERE action LIKE '@%' AND outcome = 'succeeded'") > 100);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE target LIKE '%teapots%'"), 0);
+  for (i = 0; i < 3; i++) client_close(&c[i]);
+  game_close(&g);
+}
+
+/* The admin goes at every point of a long command. What was begun ends well, and nothing else begins. */
+static void t_gone(void)
+{
+  static const char *const lines[] = { "@account delete anna", "yes", PASS };
+  game g;
+  client a, b;
+  unsigned step, i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  client_close(&a);
+  for (step = 0; step < 12; step++) {
+    int64_t before;
+    plays(&g, &b, "anna");
+    client_close(&b);
+    before = count_rows(&g, "accounts");
+    rounds(&g, 5);
+    sign_in(&g, &a, "boss");
+    CHECK(wait_for(&g, &a, "Choose 1-5: "));
+    forget(&g);
+    for (i = 0; i < 3 && i <= step; i++) {
+      buf_clear(&a.in);
+      client_send(&a, lines[i], strlen(lines[i]));
+      SEND(&a, "\r\n");
+      if (i < 2 && i < step) CHECK(wait_for(&g, &a, i == 0 ? "Type yes" : "Your password: "));
+    }
+    if (step > 2) rounds(&g, step - 2);
+    client_close(&a);
+    rounds(&g, 10);
+    time_test_advance_ms(200000);
+    finish(&g);
+    settle(&g);
+    CHECK(step > 2 || count_rows(&g, "accounts") == before);
+    /* All or nothing: an account without its characters, or characters without theirs, are both wrong. */
+    CHECK(count_rows(&g, "accounts") == 1 ? count_rows(&g, "characters") == 0 && total_of(&g, "coin") == 0 : count_rows(&g, "characters") == 1 && total_of(&g, "coin") == 10);
+    CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE outcome = 'started'"), 0);
+    if (count_rows(&g, "accounts") == 2) {
+      sign_in(&g, &a, "boss");
+      say_yes(&g, &a, "@account delete anna", "with Anna", "Done.");
+      client_close(&a);
+      settle(&g);
+    }
+  }
+  game_close(&g);
+}
+
+/* Something else happens between the question and the answer. */
+static void t_changed_meanwhile(void)
+{
+  game g;
+  client a, b, c;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  boss(&g, &c, "carl");
+  plays(&g, &b, "anna");
+  /* The character left with other things than those that were shown: the question comes again. */
+  expect(&g, &a, "@char delete anna", "It is in the world now.");
+  expect(&g, &b, "quit", "Choose 1-5: ");
+  settle(&g);
+  expect(&g, &a, "yes", "Type yes to do it: ");
+  CHECK(!client_saw(&a, "in the world now"));
+  expect(&g, &a, "nonsense", "Nothing was done.");
+  /* The account is another by now, or gone. */
+  expect(&g, &a, "@account level anna admin", "Type yes");
+  say_yes(&g, &c, "@account rename anna eve", "is called Eve", "Done.");
+  expect(&g, &a, "yes", "There is no account anna.");
+  expect(&g, &a, "@account lock eve 1h", "Type yes");
+  say_yes(&g, &c, "@account delete eve", "with Anna", "Done.");
+  expect(&g, &a, "yes", "There is no account eve.");
+  /* Both take the same name. */
+  buf_clear(&a.in);
+  buf_clear(&c.in);
+  SEND(&a, "@account create dora\r\n");
+  SEND(&c, "@account create dora\r\n");
+  rounds(&g, 30);
+  finish(&g);
+  client_read(&a);
+  client_read(&c);
+  CHECK(client_saw(&a, "sign-in:") != client_saw(&c, "sign-in:"));
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE name = 'Dora'"), 1);
+  /* Another command takes the place of a question, and too long a wait ends it. */
+  expect(&g, &a, "@account lock dora 1h", "Type yes");
+  expect(&g, &a, "@status", "Nothing was done about your last command.");
+  expect(&g, &a, "yes", "Please type one of the numbers");
+  expect(&g, &a, "@account lock dora 1h", "Type yes");
+  time_test_advance_ms(121000);
+  rounds(&g, 3);
+  CHECK(running(&g) == 0);
+  expect(&g, &a, "yes", "Please type one of the numbers");
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE locked_until <> 0"), 0);
+  client_close(&a);
+  client_close(&b);
+  client_close(&c);
+  game_close(&g);
+}
+
+/* Everything can fail ------------------------------------------------------ */
+
+static int type(game *g, client *c, const char *line, const char *answer)
+{
+  if (c->eof) return 0;
+  buf_clear(&c->in);
+  client_send(c, line, strlen(line));
+  client_send(c, "\r\n", 2);
+  return wait_for(g, c, answer);
+}
+
+static void sweep(const char *const (*lines)[2], size_t n)
+{
+  game g;
+  client c;
+  db *d;
+  buffer why;
+  size_t i;
+  int done = 0;
+  char password[PASSWORD_MADE_MAX];
+  bag_content(&g);
+  memset(&c, 0, sizeof c);
+  c.fd = -1;
+  buf_init(&why, MEM_GENERAL, 0);
+  /* An admin with a password of its own, straight in the database. */
+  TRY(db_open(&d, g.cfg.var_dir, NULL, &why), unopened);
+  { err e = account_make_admin(d, &g.cfg, "boss", password, &why); db_close(d); TRY(e, unopened); }
+  TRY(game_open(&g), closed);
+  if (client_open(&c, server_port(g.v)) == ERR_OK) {
+    c.plain = 1;
+    SETTLE(&c);
+    done = wait_for(&g, &c, "new: ") && type(&g, &c, "boss", "Password: ") && type(&g, &c, password, "New password: ") && type(&g, &c, PASS, "again: ") && type(&g, &c, PASS, "Choose 1-5: ") &&
+           type(&g, &c, "1", "Your name? ") && type(&g, &c, "zara", "Here you are.");
+    for (i = 0; i < n && done; i++) {
+      done = type(&g, &c, lines[i][0], lines[i][1]);
+      if (!done && !test_sweeping()) fprintf(stderr, "  %s: %.*s\n", lines[i][0], (int)c.in.len, c.in.data);
+    }
+  }
+  CHECK(done || test_sweeping());
+  client_close(&c);
+  fault_stop();
+  /* Nothing is left on its way, and the server serves the next one. */
+  seconds(&g, 130);
+  finish(&g);
+  /* The fault may have kept maintenance from ending. What is stored agrees with what is so. */
+  settle(&g);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM settings WHERE key = 'maintenance'"), (uint64_t)server_admin(g.v)->sn->closed);
+  server_admin(g.v)->sn->closed = 0;
+  sign_up(&g, &c, "bobby");
+  enter_new(&g, &c, "bobby");
+  expect(&g, &c, "more", "Now ");
+  settle(&g);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE outcome = 'started' AND action LIKE '@account%'"), 0);
+  client_close(&c);
+closed:
+  game_close(&g);
+unopened:
+  buf_free(&why);
+}
+
+static void t_sweep_people(void)
+{
+  static const char *const lines[][2] = {
+    { "@account create anna", "sign-in:" }, { "@account mute anna 1h", "Done." }, { "@account note anna Hello", "Done." }, { "@account show anna", "Characters" },
+    { "@account rename anna eve", "Type yes" }, { "yes", "Done." }, { "@char give me coin 2", "Done." }, { "@char show me", "purse" }, { "@account level eve admin", "Type yes" }, { "yes", "Done." },
+    { "@account lock eve 1h", "Type yes" }, { "yes", "Done." }, { "@account delete eve", "Type yes" }, { "yes", "Done." }, { "@audit * @account", "@account delete" }
+  };
+  sweep(lines, ARRAY_LEN(lines));
+}
+
+static void t_sweep_server(void)
+{
+  static const char *const lines[][2] = {
+    { "@backup now", "The backup is ready" }, { "@backup list", "mud-" }, { "@db check", "is good" }, { "@motd set Hello", "Hello" }, { "@ban add 192.0.2.0/24 1h", "Type yes" }, { "yes", "Done." },
+    { "@ban remove 192.0.2.0/24", "Done." }, { "@maintenance on", "Type yes" }, { "yes", "Done." }, { "@maintenance off", "Type yes" }, { "yes", "Done." }, { "@config set rate.cmd_burst 900", "Type yes" },
+    { "yes", "Done." }, { "@stats", "Batches" }, { "@who", "Zara" }, { "@log server 5", "INFO" }
+  };
+  sweep(lines, ARRAY_LEN(lines));
+}
+
+static void t_sweep_world(void)
+{
+  static const char *const lines[][2] = {
+    { "@spawn purse here", "Done." }, { "@look", "purse" }, { "@goto 1 0 0", "Done." }, { "@terrain set floor", "Done." }, { "@map import m", "Type yes" }, { "yes", "terrain changed: 0" }, { "@object show bag", "holds" },
+    { "@object find coin", "In the whole world" }, { "@chunk show", "Fullest" }, { "@script reload all", "The new version" }, { "@script check commands/look.lua", "No problems" },
+    { "@script disable commands/more.lua", "Type yes" }, { "yes", "Done." }, { "@script enable commands/more.lua", "Type yes" }, { "yes", "Done." }, { "@script trace me 5", "you see every" }
+  };
+  sweep(lines, ARRAY_LEN(lines));
+}
+
+const test_case suite_admin[] = {
+  { "server", t_server, T_PLAIN },
+  { "people", t_people, T_PLAIN },
+  { "delete_full", t_delete_full, T_PLAIN },
+  { "world", t_world, T_PLAIN },
+  { "forget_object", t_forget_object, T_PLAIN },
+  { "broken_script", t_broken_script, T_PLAIN },
+  { "outsiders", t_outsiders, T_LONG },
+  { "insecure", t_insecure, T_PLAIN },
+  { "demoted", t_demoted, T_PLAIN },
+  { "last_admin", t_last_admin, T_PLAIN },
+  { "password", t_password, T_PLAIN },
+  { "no_audit", t_no_audit, T_PLAIN },
+  { "from_lua", t_from_lua, T_PLAIN },
+  { "watch", t_watch, T_PLAIN },
+  { "sessions", t_sessions, T_PLAIN },
+  { "maintenance", t_maintenance, T_PLAIN },
+  { "settings", t_settings, T_PLAIN },
+  { "countdown", t_countdown, T_PLAIN },
+  { "backup", t_backup, T_PLAIN },
+  { "backup_fails", t_backup_fails, T_PLAIN },
+  { "garbage", t_garbage, T_LONG },
+  { "gone", t_gone, T_PLAIN },
+  { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },
+  { "sweep_people", t_sweep_people, T_SWEEP },
+  { "sweep_server", t_sweep_server, T_SWEEP },
+  { "sweep_world", t_sweep_world, T_SWEEP },
+  { NULL, NULL, 0 }
+};

@@ -19,76 +19,6 @@
 #include "platform_time.h"
 #include "signin.h"
 
-/* A small world with things to carry, where characters choose their names. */
-static void write_file(const game *g, const char *name, const char *text)
-{
-  char full[700];
-  (void)snprintf(full, sizeof full, "%s/content/%s", g->cfg.base_dir, name);
-  if (test_sweeping() && file_write_all(full, text, strlen(text)) == ERR_OK) return;
-  CHECK_OK(file_write_all(full, text, strlen(text)));
-}
-
-#define CHARGEN "function chargen(session) local name = session:ask_name('Your name? ') return { name = name, start = { x = 0, y = 0, z = 0 }, " \
-                "carries = { { 'coin', count = 3 }, 'bag', { 'purse', { value = 1 } } } } end"
-
-static void bag_content(game *g)
-{
-  game_config(g);
-  small_content(g);
-  write_file(g, "objects/coin.lua", "object { id = 'coin' }");
-  write_file(g, "objects/purse.lua", "object { id = 'purse', value = 0 }");
-  write_file(g, "objects/bag.lua", "object { id = 'bag', holds = { { 'coin', count = 7 }, 'purse' } }");
-  write_file(g, "commands/more.lua", "command {} function cmd_more(pc) pc:create('coin', {}, 5) pc:tell('Now ' .. pc:add('purse', 1)) end");
-  write_file(g, "commands/count.lua", "command {} function cmd_count(pc) pc:tell('coins ' .. pc:count{ object = 'coin' } .. ' purse ' .. pc:get('purse') .. ' bag ' .. "
-                                      "pc:find_one{ object = 'bag' }.contents:count{ object = 'coin' } .. '.') end");
-  write_file(g, "commands/quit.lua", "command {} function cmd_quit(pc) pc:leave_game() end");
-  write_file(g, "commands/away.lua", "command {} function cmd_away(pc) pc:move_to(world.location(1, 0, 0)) pc:tell('Moved.') end");
-  write_file(g, "commands/where.lua", "command {} function cmd_where(pc) pc:tell('At ' .. pc.location.x .. '.') end");
-  write_file(g, "chargen.lua", CHARGEN);
-}
-
-static void enter_new(game *g, client *c, const char *name)
-{
-  expect(g, c, "delete", "Please type one of the numbers");
-  CHECK(visitor_of(server_net(g->v)->sessions[server_net(g->v)->count - 1]) != NULL);
-  expect(g, c, "1", "Your name? ");
-  expect(g, c, name, "Here you are.\r\n> ");
-}
-
-static uint64_t total_of(const game *g, const char *object)
-{
-  const struct object *o = object_find(server_world(g->v), object, strlen(object));
-  return o ? o->ref_total : 0;
-}
-
-static int wait_either(game *g, client *c, const char *a, const char *b)
-{
-  int i;
-  for (i = 0; i < 1500; i++) {
-    client_read(c);
-    if (client_saw(c, a) || client_saw(c, b)) return 1;
-    if (c->eof) return 0;
-    server_round(g->v, 2);
-  }
-  return 0;
-}
-
-/* Until what was changed is stored and nobody rests in memory any more. */
-static void settle(game *g)
-{
-  store *s = server_store(g->v);
-  int i;
-  for (i = 0; i < 2000 && (store_is_dirty(s) || s->in_flight || s->failed); i++) {
-    if (!s->in_flight) { store_hurry(s); time_test_advance_ms(100); }
-    server_round(g->v, 2);
-  }
-  if (i == 2000) fprintf(stderr, "  dirty %d, in flight %d, failed %d\n", store_is_dirty(s), s->in_flight, s->failed != NULL);
-  CHECK(i < 2000);
-  seconds(g, 1);
-}
-
-static session *newest(const game *g) { const network *n = server_net(g->v); return n->count ? n->sessions[n->count - 1] : NULL; }
-
 /* What everything is for --------------------------------------------------- */
 
 static void t_return(void)
@@ -800,7 +730,7 @@ static void t_first_admin(void)
   expect(&g, &c, "boss", "Password: ");
   expect(&g, &c, password, "Your password was for one use only.");
   expect(&g, &c, PASS, "again: ");
-  expect(&g, &c, PASS, "Choose 1-4: ");
+  expect(&g, &c, PASS, "Choose 1-5: ");
   CHECK(newest(&g)->factor == (unsigned)g.cfg.v[CFG_RATE_ADMIN_FACTOR] && visitor_of(newest(&g))->acc->level == LEVEL_ADMIN);
   expect(&g, &c, "4", "signed out");
   CHECK(newest(&g)->factor == 1);

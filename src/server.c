@@ -23,11 +23,12 @@ struct server {
   audit log;
   auth *hasher;
   signin sn;
+  admin adm;
   script *scripts;
   network net;
   int has_net, has_wake;
   wake_pipe wake;
-  int stop;
+  int stop, exit_code;
   int busy;                      /* the last round did something, so there may be more */
   uint64_t last_ms, tick_ms;
 };
@@ -46,7 +47,12 @@ static pc *pc_of(const session *s)
 static void run_line(server *v, session *s, const char *p, size_t n)
 {
   int known;
-  err e = script_command(v->scripts, pc_of(s)->by_id.id, p, n, &known);
+  char who[PLAYER_NAME_MAX + 1];
+  uint64_t t = time_mono_us();
+  err e;
+  strcpy(who, pc_of(s)->name->data);
+  e = script_command(v->scripts, pc_of(s)->by_id.id, p, n, &known);
+  if (known == 1) admin_ran(&v->adm, p, n, who, time_mono_us() - t);
   if (e != ERR_OK) return;                                /* the player was told */
   if (known == 0) session_tell_z(s, "Unknown command.");
   if (known == 2) session_tell_z(s, "Which command do you mean? Please type more of it.");
@@ -82,13 +88,22 @@ static void let_go(void *ctx, session *s)
 }
 
 /* why is NULL when the player goes back to the account menu. */
-static void leave_world(server *v, character *c, const char *why)
+/* Takes a character out. The session that played it, if any, is returned and
+ * must be closed or be given something to do. */
+static session *take_away(server *v, character *c)
 {
   session *s = c->p.user;
   log_info("%s leaves the world", c->p.name->data);
   script_player_left(v->scripts, c->p.by_id.id);
   if (s) { console_end(s); visitor_of(s)->c = NULL; }
   character_leave(&v->cs, c);
+  return s;
+}
+
+/* why closes the connection; NULL leads to the account menu. */
+static void leave_world(server *v, character *c, const char *why)
+{
+  session *s = take_away(v, c);
   if (!s) return;
   if (why) session_close(s, why, time_mono_ms()); else signin_menu(&v->sn, s);
 }
@@ -237,9 +252,10 @@ static void on_line(void *ctx, session *s, const char *p, size_t n)
   server *v = ctx;
   size_t i = 0;
   while (i < n && p[i] == ' ') i++;
+  if (s->watcher) session_watched_line(s, p, n);
   /* Never while typing is hidden: a password may begin with anything. */
-  if (i < n && p[i] == '@' && (s->state == SESS_PLAYING || s->state == SESS_ACCOUNT_MENU) && !(s->asking && s->asking->secret)) {
-    signin_refused(&v->sn, s, p + i, n - i);
+  if (i < n && p[i] == '@' && (s->state == SESS_PLAYING || s->state == SESS_ACCOUNT_MENU) && !s->tn.echo) {
+    admin_line(&v->adm, s, p + i, n - i);
     return;
   }
   if (console_line(s, p, n)) return;
@@ -267,6 +283,7 @@ static void on_close(void *ctx, session *s)
   if (p) log_info("%s lost the connection", p->name->data);
   let_go(v, s);
   console_end(s);
+  admin_closed(&v->adm, s);
   signin_closed(&v->sn, s);
 }
 
@@ -289,15 +306,17 @@ static void tick(server *v, uint64_t now)
   signin_tick(&v->sn, now);
   store_tick(&v->st, now);
   characters_tidy(&v->cs);
+  admin_tick(&v->adm, now);
 }
 
 void server_round(server *v, int wait_ms)
 {
-  uint64_t now = time_mono_ms();
+  uint64_t now = time_mono_ms(), began;
   if (v->busy && (script_is_ready(v->scripts) || net_lines_ready(&v->net, now))) wait_ms = 0;
   else if (now >= v->tick_ms) wait_ms = 0;
   else if ((uint64_t)wait_ms > v->tick_ms - now) wait_ms = (int)(v->tick_ms - now);
   (void)net_wait(&v->net, wait_ms);
+  began = time_mono_us();
   advance(v);
   (void)auth_results(v->hasher);
   (void)db_results(v->d);
@@ -311,6 +330,7 @@ void server_round(server *v, int wait_ms)
   check_players(v);
   audit_send(&v->log, now);
   net_flush(&v->net, now);
+  admin_round(&v->adm, time_mono_us() - began);
 }
 
 void server_run(server *v)
@@ -319,6 +339,7 @@ void server_run(server *v)
 }
 
 void server_stop(server *v) { v->stop = 1; }
+int server_exit_code(const server *v) { return v->exit_code; }
 
 /* Opening and closing ------------------------------------------------------ */
 
@@ -391,6 +412,38 @@ static void open_signin(server *v)
   sn->let_go = let_go;
 }
 
+static session *send_away(void *ctx, character *c) { return take_away(ctx, c); }
+static void stop_with(void *ctx, int code) { server *v = ctx; v->exit_code = code; v->stop = 1; }
+
+static void help_admin(void *ctx, session *s)
+{
+  static const char line[] = "@help";
+  server *v = ctx;
+  admin_line(&v->adm, s, line, sizeof line - 1);
+}
+
+static err open_admin(server *v, buffer *why)
+{
+  admin *a = &v->adm;
+  a->cfg = &v->cfg;
+  a->w = &v->w;
+  a->d = v->d;
+  a->st = &v->st;
+  a->cs = &v->cs;
+  a->log = &v->log;
+  a->hasher = v->hasher;
+  a->sn = &v->sn;
+  a->scripts = v->scripts;
+  a->net = &v->net;
+  a->ctx = v;
+  a->send_away = send_away;
+  a->stop = stop_with;
+  v->sn.admin_help = help_admin;
+  v->st.trouble = admin_trouble;
+  v->st.trouble_ctx = a;
+  return admin_open(a, why);
+}
+
 err server_open(server **out, const config *cfg, buffer *why)
 {
   server *v = mem_zalloc(MEM_GENERAL, sizeof *v);
@@ -399,6 +452,7 @@ err server_open(server **out, const config *cfg, buffer *why)
   *out = NULL;
   if (!v) return ERR_NOMEM;
   v->cfg = *cfg;
+  admin_init(&v->adm);
   e = world_init(&v->w, &v->cfg);
   if (e == ERR_OK) v->has_world = 1;
   memset(&h, 0, sizeof h);
@@ -414,8 +468,8 @@ err server_open(server **out, const config *cfg, buffer *why)
   if (e == ERR_OK) e = script_load(v->scripts, NULL, 1, why);
   if (e == ERR_OK && store_is_new(&v->st)) e = import_maps(v, why);
   if (e == ERR_OK) { e = net_open(&v->net, &v->cfg, &v->wake); if (e != ERR_OK) buf_add_z(why, "cannot open the ports\n"); }
+  if (e == ERR_OK) { v->has_net = 1; e = open_admin(v, why); }
   if (e == ERR_OK) {
-    v->has_net = 1;
     v->net.ctx = v;
     v->net.on_open = on_open;
     v->net.on_line = on_line;
@@ -450,6 +504,7 @@ void server_close(server *v)
   audit_free(&v->log);
   store_close(&v->st);
   db_close(v->d);
+  admin_free(&v->adm);
   if (v->has_wake) wake_close(&v->wake);
   if (v->has_world) world_free(&v->w);
   mem_free(v);
@@ -461,3 +516,4 @@ network *server_net(server *v) { return &v->net; }
 wake_pipe *server_wake(server *v) { return &v->wake; }
 db *server_db(server *v) { return v->d; }
 store *server_store(server *v) { return &v->st; }
+admin *server_admin(server *v) { return &v->adm; }

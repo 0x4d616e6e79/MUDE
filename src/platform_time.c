@@ -4,19 +4,28 @@
 #include <string.h>
 #include <time.h>
 
-static uint64_t test_offset_us;
+#include "platform_thread.h"
+
+/* Tests push the clocks forward while helper threads read them. */
+#ifdef BUILD_DEBUG
+static volatile uint64_t test_offset_us;
+#define OFFSET_US atomic_get(&test_offset_us)
+void time_test_advance_ms(uint64_t ms) { (void)atomic_add(&test_offset_us, ms * 1000u); }
+#else
+#define OFFSET_US ((uint64_t)0)
+#endif
 
 uint64_t time_mono_us(void)
 {
   struct timespec ts;
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return test_offset_us;
-  return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u + test_offset_us;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return OFFSET_US;
+  return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u + OFFSET_US;
 }
 
 uint64_t time_mono_ms(void) { return time_mono_us() / 1000u; }
 uint64_t time_since(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
 
-int64_t time_wall_sec(void) { return (int64_t)time(NULL); }
+int64_t time_wall_sec(void) { return (int64_t)time(NULL) + (int64_t)(OFFSET_US / 1000000u); }
 
 static void fill(wall_date *out, const struct tm *tm)
 {
@@ -60,7 +69,3 @@ void time_sleep_ms(unsigned ms)
   ts.tv_nsec = (long)(ms % 1000u) * 1000000l;
   (void)nanosleep(&ts, NULL);
 }
-
-#ifdef BUILD_DEBUG
-void time_test_advance_ms(uint64_t ms) { test_offset_us += ms * 1000u; }
-#endif

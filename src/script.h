@@ -85,6 +85,8 @@ err script_disable(script *s, const char *path, int off);
 /* Recent errors, newest last, as text; path may be NULL. */
 void script_errors(const script *s, const char *path, buffer *out);
 uint64_t script_error_count(const script *s);
+/* Every reference has something of this name, so no value can have it. */
+int script_name_reserved(const char *p, size_t n);
 void script_task_counts(const script *s, size_t *waiting, size_t *ready);
 /* Calls fn with a line for everything a character or reference does or hears,
  * until the time is over. Only one trace runs at a time. */

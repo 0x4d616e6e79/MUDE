@@ -560,6 +560,17 @@ static void t_reload_all(void)
   pass_time(&g, 3100);
   CHECK_TEXT(seen_by(&g, ALICE), "still red thing");
   CHECK_TEXT(run(&g, "pc:act('poke') pc:tell(pc.location:find_one{ object = 'rat' }.poked .. '')"), "1");
+  /* A mistyped directory is no game without scripts, and the old ones stay. */
+  { size_t n = strlen(g.cfg.content_dir);
+    memcpy(g.cfg.content_dir + n, "x", 2);
+    buf_clear(&g.problems);
+    CHECK(script_load(g.s, NULL, 0, &g.problems) == ERR_NOT_FOUND && script_load(g.s, NULL, 1, &g.problems) == ERR_NOT_FOUND);
+    buf_add_c(&g.problems, 0);
+    CHECK(strstr(g.problems.data, "is dir.content right?") != NULL);
+    buf_clear(&g.problems);
+    g.cfg.content_dir[n] = 0;
+    CHECK_TEXT(run(&g, "pc:act('poke') pc:tell(pc.location:find_one{ object = 'rat' }.poked .. '')"), "2");
+    CHECK_OK(script_load(g.s, NULL, 1, &g.problems)); }
   stage_close(&g);
 }
 

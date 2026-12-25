@@ -32,5 +32,6 @@ void cond_broadcast(cond *c);
 uint64_t atomic_add(volatile uint64_t *p, uint64_t n);   /* returns the new value */
 uint64_t atomic_sub(volatile uint64_t *p, uint64_t n);
 uint64_t atomic_get(volatile uint64_t *p);
+void atomic_raise(volatile uint64_t *p, uint64_t n);       /* to n, unless it is higher */
 
 #endif

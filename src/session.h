@@ -68,6 +68,7 @@ typedef struct session {
 
   struct question *asking;         /* console.h */
   struct session *watcher;         /* an admin who sees what this player sees */
+  int busy;                        /* its lines wait until an admin command is over */
   void *user;                      /* belongs to the layer above */
 } session;
 
@@ -79,6 +80,10 @@ void session_tell(session *s, const char *p, size_t n);
 void session_tell_z(session *s, const char *z);
 void session_write(session *s, const char *p, size_t n);
 void session_prompt(session *s, const char *p, size_t n);
+/* As session_tell, but nobody who watches sees it. */
+void session_tell_private(session *s, const char *p, size_t n);
+/* Shows a line the player typed to whoever watches, unless typing is hidden. */
+void session_watched_line(session *s, const char *p, size_t n);
 void session_hide_typing(session *s, int hide);
 void session_clear(session *s);              /* the screen; nothing for a screen reader */
 void session_bell(session *s);

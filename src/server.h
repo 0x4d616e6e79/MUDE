@@ -2,6 +2,7 @@
 #ifndef MUD_SERVER_H
 #define MUD_SERVER_H
 
+#include "admin.h"
 #include "config.h"
 #include "net.h"
 #include "script.h"
@@ -16,6 +17,7 @@ void server_close(server *v);
 /* Runs until it is told to stop. */
 void server_run(server *v);
 void server_stop(server *v);
+int server_exit_code(const server *v);     /* once it has stopped: 75 asks for a new start */
 /* One round of the main loop, waiting at most this long. */
 void server_round(server *v, int wait_ms);
 
@@ -25,5 +27,6 @@ network *server_net(server *v);
 wake_pipe *server_wake(server *v);
 db *server_db(server *v);
 store *server_store(server *v);
+admin *server_admin(server *v);
 
 #endif

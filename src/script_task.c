@@ -581,18 +581,35 @@ static int handle(lua_State *L)
   return 0;
 }
 
-static void trace(script *s, const object *o, uint64_t self, const event *e, err r)
+/* Whether the trace is on and is about this. self is 0 when nobody listens. */
+static int traces(script *s, const event *e, uint64_t self)
+{
+  uint64_t id = s->trace_id;
+  if (!s->trace_fn) return 0;
+  if (time_mono_ms() > s->trace_until) { s->trace_fn = NULL; return 0; }
+  return self == id || e->actor == id || e->subject == id || e->origin == id;
+}
+
+static void trace(script *s, const event *e, const char *fate)
 {
   char line[400];
   const str *a = activity_name(s->w, e->activity);
-  uint64_t id = s->trace_id;
-  if (time_mono_ms() > s->trace_until) { s->trace_fn = NULL; return; }
-  if (self != id && e->actor != id && e->subject != id && e->origin != id) return;
-  (void)snprintf(line, sizeof line, "%.*s %.*s of %lu heard by %.*s #%lu at distance %u, depth %u: %s%s",
-                 e->request ? 7 : 4, e->request ? "request" : "fact", a ? (int)a->len : 0, a ? a->data : "",
-                 UL(e->subject), (int)o->name->len, o->name->data, UL(self), e->distance, e->depth,
-                 r == ERR_OK ? "done" : "failed", e->cancelled ? ", cancelled" : "");
+  (void)snprintf(line, sizeof line, "%s %.*s of #%lu: %.300s", e->request ? "request" : "fact", a ? (int)a->len : 10, a ? a->data : "of no name", UL(e->subject), fate);
   s->trace_fn(s->trace_ctx, line, strlen(line));
+}
+
+void trace_unheard(void *ctx, const event *e)
+{
+  if (traces(ctx, e, 0)) trace(ctx, e, "nobody listens");
+}
+
+static void trace_heard(script *s, const object *o, uint64_t self, const event *e, err r)
+{
+  char fate[260];
+  if (!traces(s, e, self)) return;
+  (void)snprintf(fate, sizeof fate, "%.*s #%lu heard it at distance %u, depth %u, and %s%s", (int)o->name->len, o->name->data, UL(self), e->distance, e->depth,
+                 r == ERR_OK ? "is done" : "failed", e->cancelled ? "; it is cancelled" : "");
+  trace(s, e, fate);
 }
 
 err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e)
@@ -629,7 +646,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   }
   f->runs++;
   f->used_us += time_mono_us() - from;
-  if (s->trace_fn) trace(s, o, self, e, r);
+  trace_heard(s, o, self, e, r);
   return r;
 }
 

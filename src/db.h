@@ -48,6 +48,11 @@ int64_t db_int(const db_rows *q, int column);
 int db_is_null(const db_rows *q, int column);
 const char *db_text(const db_rows *q, int column, size_t *n);    /* until the next call; never NULL */
 void db_end(db_rows *q);
+/* Copies the whole database into a new file, opens that and checks it. The
+ * writer goes on meanwhile. For the loader thread. */
+err db_backup(db_conn *c, const char *path, buffer *why);
+/* Everything SQLite can check about the file itself. */
+err db_examine(db_conn *c, buffer *report);
 /* Everything read in between belongs to one moment. */
 err db_snapshot(db_conn *c, int begin);
 
@@ -62,12 +67,10 @@ typedef struct db_job {
   uint64_t tag;                                /* the owner's, such as a session */
   /* For the loader: what to do instead. It must not touch the world. */
   err (*work)(struct db_job *j, db_conn *c);
-  char path[128];
   buffer report;
   err result;
   int64_t row_id;                              /* of the last new row */
   char why[160];                               /* what the database said */
-  int to_loader;
 } db_job;
 
 db_job *db_job_new(int (*done)(void *ctx, db_job *j), void *ctx, uint64_t tag);

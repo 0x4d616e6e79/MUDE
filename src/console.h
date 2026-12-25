@@ -34,6 +34,11 @@ void question_free(question *q);
 
 void console_ask(session *s, question *q);                   /* takes q over */
 void console_page(session *s, const char *p, size_t n);
+/* The same, but before the questions that are already open: those go on after it. */
+void console_ask_first(session *s, question *q);
+void console_page_first(session *s, const char *p, size_t n);
+/* Closes the pages that are open, if any. */
+void console_close_pages(session *s);
 /* Gives a line to the open question. 0 when there is none. */
 int console_line(session *s, const char *p, size_t n);
 int console_waiting(const session *s);

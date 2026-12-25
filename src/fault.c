@@ -13,7 +13,7 @@ void fault_arm(int kinds, unsigned long nth)
   repeat_every = 0;
 }
 
-void fault_stop(void) { armed_kinds = 0; }
+void fault_stop(void) { (void)__sync_fetch_and_and(&armed_kinds, 0); }   /* helper threads may be running */
 void fault_repeat(unsigned long every) { repeat_every = every; }
 unsigned long fault_fired(void) { return fired; }
 unsigned long fault_calls(void) { return calls; }
@@ -21,7 +21,7 @@ unsigned long fault_calls(void) { return calls; }
 int fault_hit(int kind)
 {
   unsigned long n;
-  if (!(armed_kinds & kind)) return 0;
+  if (!(__sync_fetch_and_add(&armed_kinds, 0) & kind)) return 0;
   n = __sync_add_and_fetch(&calls, 1ul);
   if (n == armed_at || (repeat_every && n > armed_at && (n - armed_at) % repeat_every == 0)) {
     (void)__sync_add_and_fetch(&fired, 1ul);

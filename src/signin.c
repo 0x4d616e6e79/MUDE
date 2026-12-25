@@ -8,7 +8,7 @@
 #include "platform_file.h"
 #include "platform_time.h"
 
-enum { FOR_SIGN_IN, FOR_CURRENT, FOR_SIGN_UP, FOR_CHANGE };
+enum { FOR_SIGN_IN, FOR_CURRENT, FOR_SIGN_UP, FOR_CHANGE, FOR_PROOF };
 
 #define STORING_MS 15000u
 
@@ -155,7 +155,7 @@ static err hash_it(signin *sn, session *s, int what, const account_row *row, con
   strcpy(j->addr_text, s->addr_text);
   e = auth_send(sn->hasher, j);
   if (e != ERR_OK) { auth_job_free(j); return e; }
-  session_set_state(s, SESS_WAIT, time_mono_ms());
+  if (what == FOR_PROOF) s->busy++; else session_set_state(s, SESS_WAIT, time_mono_ms());
   return ERR_OK;
 }
 
@@ -213,6 +213,15 @@ static void take_over(signin *sn, account *a)
   session_close(o, "You have signed in from somewhere else, so this connection ends.", time_mono_ms());
 }
 
+void signin_level(signin *sn, account *a, int32_t level)
+{
+  session *s = net_session(sn->net, a->session);
+  character *c = character_playing(sn->cs, a->id);
+  a->level = level;
+  if (c) c->p.level = level;
+  if (s) s->factor = level >= LEVEL_ADMIN ? (unsigned)sn->cfg->v[CFG_RATE_ADMIN_FACTOR] : 1;
+}
+
 /* Where a person goes who has nothing left to do before play. */
 static void go_on(signin *sn, session *s)
 {
@@ -226,6 +235,12 @@ static void signed_in(signin *sn, session *s, const account_row *row, int is_new
   account *a = signin_live(sn, row->a.id);
   char text[200], when[TIME_TEXT_MAX];
   db_job *j;
+  if (sn->closed && row->a.level < LEVEL_ADMIN) {
+    note(sn, s, row->a.name, "sign-in", "maintenance", "refused");
+    session_tell_z(s, "Only the staff can sign in at the moment. Please try again later.");
+    session_close(s, sn->closed_text, time_mono_ms());
+    return;
+  }
   if (a) take_over(sn, a);
   else {
     a = mem_zalloc(MEM_SESSION, sizeof *a);
@@ -234,14 +249,14 @@ static void signed_in(signin *sn, session *s, const account_row *row, int is_new
   }
   a->id = row->a.id;
   strcpy(a->name, row->a.name);
-  a->level = row->a.level;
   a->must_change = row->a.must_change;
   a->muted_until = row->a.muted_until;
   a->created_at = row->a.created_at;
   a->seen_at = row->a.seen_at;
   a->session = s->id;
   v->acc = a;
-  s->factor = a->level >= LEVEL_ADMIN ? (unsigned)sn->cfg->v[CFG_RATE_ADMIN_FACTOR] : 1;
+  v->proven_ms = time_mono_ms();
+  signin_level(sn, a, row->a.level);
   if (!is_new) note(sn, s, a->name, "sign-in", NULL, "succeeded");      /* the new account has its entry */
   j = audit_job(sn->log);
   if (j) { db_put(j, WRITE_ACCOUNT_SEEN); db_put_int(j, (int64_t)a->id); db_put_int(j, time_wall_sec()); }
@@ -250,6 +265,7 @@ static void signed_in(signin *sn, session *s, const account_row *row, int is_new
   else if (a->seen_at > 0) { time_format(a->seen_at, when); (void)snprintf(text, sizeof text, "Welcome back, %s. You were last here on %s UTC.", a->name, when); }
   else (void)snprintf(text, sizeof text, "Welcome, %s.", a->name);
   session_tell_z(s, text);
+  if (sn->motd[0]) session_tell_z(s, sn->motd);
   if (a->must_change) {
     session_tell_z(s, "Your password was for one use only. Please choose a new one.");
     ask_new_password(sn, s);
@@ -299,6 +315,7 @@ static void sign_in_checked(signin *sn, session *s, const auth_job *j)
 
 static int may_sign_up(signin *sn, session *s)
 {
+  if (sn->closed) { session_tell_z(s, "No new accounts can be made at the moment. Please try again later."); return 0; }
   if (limits_signups(&sn->net->lim, &s->addr, time_mono_ms()) < (unsigned)sn->cfg->v[CFG_RATE_SIGNUPS_PER_IP_HOUR]) return 1;
   session_tell_z(s, "There were many new accounts from your address. Please try again in an hour.");
   return 0;
@@ -464,7 +481,7 @@ static void store_hash(signin *sn, session *s, const auth_job *j)
 static void on_auth(void *ctx, auth_job *j)
 {
   signin *sn = ctx;
-  session *s = waiting(sn, j->session);
+  session *s = j->what == FOR_PROOF ? net_session(sn->net, j->session) : waiting(sn, j->session);
   uint64_t now = time_mono_ms();
   if (!j->set) {
     /* A failure counts even if nobody waited for the answer. */
@@ -475,7 +492,7 @@ static void on_auth(void *ctx, auth_job *j)
       memset(&entry, 0, sizeof entry);
       entry.account = j->account_id ? j->name : NULL;     /* a password in place of a name must not be kept */
       entry.address = j->addr_text;
-      entry.action = j->what == FOR_CURRENT ? "password" : "sign-in";
+      entry.action = j->what == FOR_CURRENT ? "password" : j->what == FOR_PROOF ? "admin password" : "sign-in";
       entry.target = j->account_id ? NULL : "unknown account";
       entry.target_len = j->account_id ? 0 : strlen(entry.target);
       entry.outcome = "failed";
@@ -484,7 +501,15 @@ static void on_auth(void *ctx, auth_job *j)
     }
   }
   if (!s) return;
-  if (j->what == FOR_SIGN_IN) sign_in_checked(sn, s, j);
+  if (j->what == FOR_PROOF) {
+    visitor *v = visitor_of(s);
+    s->busy--;
+    s->want_prompt = 1;
+    if (s->dead || s->state == SESS_CLOSING) return;        /* the session's end ends the rest */
+    if (j->result == ERR_OK) v->proven_ms = now;
+    else session_tell_z(s, j->result == ERR_DENIED ? "That is not your password." : broken);
+    v->proved(v->prove_ctx, s, j->result == ERR_OK);
+  } else if (j->what == FOR_SIGN_IN) sign_in_checked(sn, s, j);
   else if (j->what != FOR_CURRENT) store_hash(sn, s, j);
   else if (j->result == ERR_OK) ask_new_password(sn, s);
   else {
@@ -497,18 +522,20 @@ static void on_auth(void *ctx, auth_job *j)
 
 static void on_choice(void *ctx, uint64_t tag, session *s, ask_outcome how, const char *p, size_t n);
 
-enum { DO_NEW, DO_DELETE, DO_PASSWORD, DO_SIGN_OUT, DO_COUNT };
+enum { DO_NEW, DO_DELETE, DO_PASSWORD, DO_SIGN_OUT, DO_ADMIN, DO_COUNT };
+
+static size_t choices(const visitor *v) { return v->row_count + (v->acc->level >= LEVEL_ADMIN ? DO_COUNT : DO_ADMIN); }
 
 static void ask_choice(signin *sn, session *s)
 {
   char prompt[40];
-  (void)snprintf(prompt, sizeof prompt, "Choose 1-%lu: ", UL(visitor_of(s)->row_count + DO_COUNT));
+  (void)snprintf(prompt, sizeof prompt, "Choose 1-%lu: ", UL(choices(visitor_of(s))));
   ask(sn, s, prompt, 0, on_choice);
 }
 
 void signin_menu(signin *sn, session *s)
 {
-  static const char *const others[DO_COUNT] = { "Make a new character", "Delete a character", "Change your password", "Sign out" };
+  static const char *const others[DO_COUNT] = { "Make a new character", "Delete a character", "Change your password", "Sign out", "Administration" };
   visitor *v = visitor_of(s);
   buffer b;
   size_t i;
@@ -528,7 +555,7 @@ void signin_menu(signin *sn, session *s)
     time_format(v->rows[i].played_at, when);
     buf_addf(&b, "%3lu  Play {bold}%s{/}%*s{dim}last played %.10s{/}\n", UL(i + 1), v->rows[i].name, (int)(PLAYER_NAME_MAX + 2 - strlen(v->rows[i].name)), "", when);
   }
-  for (i = 0; i < DO_COUNT; i++) buf_addf(&b, "%3lu  %s%s", UL(v->row_count + i + 1), others[i], i + 1 < DO_COUNT ? "\n" : "");
+  for (i = v->row_count; i < choices(v); i++) buf_addf(&b, "%3lu  %s%s", UL(i + 1), others[i - v->row_count], i + 1 < choices(v) ? "\n" : "");
   if (buf_err(&b) == ERR_OK) session_tell(s, b.data, b.len); else session_tell_z(s, broken);
   buf_free(&b);
   ask_choice(sn, s);
@@ -571,7 +598,7 @@ static void on_choice(void *ctx, uint64_t tag, session *s, ask_outcome how, cons
   if (!row) {
     for (i = 0; i < n && i < 4 && p[i] >= '0' && p[i] <= '9'; i++) number = number * 10 + (size_t)(p[i] - '0');
     if (same_word(p, n, "quit")) number = v->row_count + DO_SIGN_OUT + 1;
-    else if (i < n || number == 0 || number > v->row_count + DO_COUNT) {
+    else if (i < n || number == 0 || number > choices(v)) {
       session_tell_z(s, "Please type one of the numbers above, or the name of a character.");
       ask_choice(sn, s);
       return;
@@ -594,6 +621,7 @@ static void on_choice(void *ctx, uint64_t tag, session *s, ask_outcome how, cons
       session_set_state(s, SESS_NEW_PASSWORD, time_mono_ms());
       ask(sn, s, "Your password now: ", 1, on_current);
       break;
+    case DO_ADMIN: ask_choice(sn, s); sn->admin_help(sn->ctx, s); break;
     default: sign_out(sn, s); break;
   }
 }
@@ -630,7 +658,7 @@ static void on_yes(void *ctx, uint64_t tag, session *s, ask_outcome how, const c
   if (how != ASK_ANSWERED) return;
   trim(&p, &n);
   if (!same_word(p, n, "yes")) { session_tell_z(s, "Nothing was deleted."); signin_menu(sn, s); return; }
-  e = character_delete(sn->cs, v->acc, id);
+  e = character_delete(sn->cs, v->acc->id, id);
   if (e != ERR_OK) {
     log_warn("the character %s cannot be deleted: %s", v->deleted, err_text(e));
     session_tell_z(s, e == ERR_CORRUPT ? "That is not possible, because a part of this character cannot be read. The staff has to repair it first." : broken);
@@ -659,6 +687,39 @@ static void on_current(void *ctx, uint64_t tag, session *s, ask_outcome how, con
   if (e != ERR_OK) { session_tell_z(s, broken); signin_menu(sn, s); }
   else if (!check_it(sn, s, FOR_CURRENT, &row, p, n)) signin_menu(sn, s);
   sys_wipe(&row, sizeof row);
+}
+
+/* An admin's password, once more ------------------------------------------- */
+
+static void on_proof(void *ctx, uint64_t tag, session *s, ask_outcome how, const char *p, size_t n)
+{
+  signin *sn = ctx;
+  visitor *v = visitor_of(s);
+  account_row row;
+  err e;
+  (void)tag;
+  if (how != ASK_ANSWERED || n == 0) { v->proved(v->prove_ctx, s, 0); return; }
+  strcpy(v->name, v->acc->name);
+  e = account_by_id(db_main(sn->d), v->acc->id, &row);
+  if (e != ERR_OK) session_tell_z(s, broken);
+  if (e != ERR_OK || !check_it(sn, s, FOR_PROOF, &row, p, n)) v->proved(v->prove_ctx, s, 0);
+  sys_wipe(&row, sizeof row);
+}
+
+void signin_prove(signin *sn, session *s, void (*done)(void *ctx, session *s, int ok), void *ctx)
+{
+  static const char prompt[] = "Your password: ";
+  visitor *v = visitor_of(s);
+  question *q = question_new(prompt, sizeof prompt - 1);
+  v->proved = done;
+  v->prove_ctx = ctx;
+  if (!q) { session_tell_z(s, broken); done(ctx, s, 0); return; }
+  q->secret = 1;
+  q->max = PASSWORD_BYTES;
+  q->done = on_proof;
+  q->ctx = sn;
+  q->tag = s->id;
+  console_ask_first(s, q);
 }
 
 /* Coming, waiting and going ------------------------------------------------ */

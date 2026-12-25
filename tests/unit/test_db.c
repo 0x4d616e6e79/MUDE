@@ -312,7 +312,7 @@ static void t_atomic(void)
   j = db_job_new(on_done, &s, 0);
   put_meta(j, "next_id", 3);
   db_put(j, WRITE_CHARACTER_AT);
-  db_put_int(j, 999); db_put_int(j, 0); db_put_int(j, 0); db_put_int(j, 0); db_put_int(j, 0);
+  db_put_int(j, 999); db_put_int(j, 0); db_put_int(j, 0); db_put_int(j, 0); db_put_int(j, 0); db_put_text(j, "x", 1); db_put_int(j, 0);
   CHECK(run(&f, &s, j) == ERR_NOT_FOUND);
   CHECK(meta(&f, "next_id") == 1);
   /* A null where none may be. */

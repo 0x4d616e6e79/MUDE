@@ -173,7 +173,7 @@ struct pc {
   uint8_t is_new;                      /* has no row yet */
   uint8_t deleted;                     /* its row goes with the next batch */
   uint64_t left_ms;                    /* world time when it left; its timers rest since then */
-  int64_t created_at;
+  int64_t created_at, played_at;       /* wall time; played_at once it has left */
   void *user;                          /* the session or character layer's */
   link all, dirty;
 };
@@ -245,6 +245,7 @@ struct world {
 
   void *script;
   handler_fn run_handler;
+  void (*unheard)(void *script, const event *e);         /* for the trace: no listener fits */
   int (*tired)(void *script);          /* asked inside long loops: stop now? */
   void (*guard)(void *script, int on); /* limits for handlers; around every command */
 
@@ -266,8 +267,8 @@ void world_rollback(world *w, undo_mark m);
 /* Undo for records of the layers above; see undo_push. */
 void *world_undo(world *w, const undo_ops *ops, size_t size);
 
-/* Looks at everything and reports the first thing that is wrong. For tests
- * and @db check; 1 when all is well. */
+/* Looks at everything and reports the first thing that is wrong. For tests;
+ * 1 when all is well. */
 int world_check(const world *w, char *problem, size_t cap);
 
 ref *world_ref(const world *w, uint64_t id);

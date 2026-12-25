@@ -71,7 +71,7 @@ int main(int argc, char **argv)
 {
   config cfg;
   const char *file = NULL, *admin = NULL;
-  int i, check_cfg = 0, check_scripts = 0, check_db = 0;
+  int i, code, check_cfg = 0, check_scripts = 0, check_db = 0;
   char dir[CONFIG_TEXT_MAX * 2 + 8];
   server *v;
   buffer why;
@@ -105,7 +105,8 @@ int main(int argc, char **argv)
   e = signals_install(server_wake(v));
   if (e == ERR_OK) { log_info("listening on port %u", server_port(v)); server_run(v); }
   log_info("stopping");
+  code = e == ERR_OK ? server_exit_code(v) : 1;
   server_close(v);
   log_close();
-  return e == ERR_OK ? 0 : 1;
+  return code;
 }

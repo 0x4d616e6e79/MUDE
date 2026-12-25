@@ -567,6 +567,7 @@ err script_open(script **out, world *w, const config *cfg, const script_hooks *h
   if (e != ERR_OK) { script_close(s); return e; }
   w->script = s;
   w->run_handler = run_handler;
+  w->unheard = trace_unheard;
   w->tired = on_tired;
   w->guard = on_guard;
   *out = s;
@@ -586,7 +587,7 @@ void script_close(script *s)
   seen_free(&s->seen);
   buf_free(&s->out);
   buf_free(&s->tmp);
-  if (s->w->script == s) { s->w->script = NULL; s->w->run_handler = NULL; s->w->tired = NULL; s->w->guard = NULL; }
+  if (s->w->script == s) { s->w->script = NULL; s->w->run_handler = NULL; s->w->unheard = NULL; s->w->tired = NULL; s->w->guard = NULL; }
   mem_free(s);
 }
 

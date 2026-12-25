@@ -359,7 +359,8 @@ err store_collect(store *s, db_job *j)
     db_put_int(j, c->at.y);
     db_put_int(j, c->at.z);
     if (c->is_new) db_put_int(j, c->created_at);
-    db_put_int(j, time_wall_sec());
+    db_put_int(j, c->gone && c->played_at ? c->played_at : time_wall_sec());
+    if (!c->is_new) { db_put_text(j, c->name->data, c->name->len); db_put_int(j, (int64_t)c->account_id); }
   }
   EACH(l, w->dead) {
     db_put(j, WRITE_CONTAINER_DELETE);
@@ -404,7 +405,7 @@ int store_is_dirty(const store *s)
 {
   const world *w = s->w;
   return w->meta_dirty || !link_empty(&w->dirty_objects) || !link_empty(&w->dirty_containers) || !link_empty(&w->dirty_chunks) ||
-         !link_empty(&w->dirty_pcs) || !link_empty(&w->dead) || (s->placed_first && !s->placed_first->sent);
+         !link_empty(&w->dirty_pcs) || !link_empty(&w->dead) || s->riders || (s->placed_first && !s->placed_first->sent);
 }
 
 static void drop_sent(store *s)
@@ -418,12 +419,34 @@ static void drop_sent(store *s)
   }
 }
 
+static void tell_riders(store *s, err e)
+{
+  while (s->riding) {
+    rider *r = s->riding;
+    s->riding = r->next;
+    r->next = NULL;
+    r->done(r->ctx, e);
+  }
+}
+
+void store_ride(store *s, rider *r)
+{
+  rider **at = &s->riders;
+  while (*at) at = &(*at)->next;
+  r->next = NULL;
+  *at = r;
+  s->hurry = 1;
+}
+
 static int batch_done(void *ctx, db_job *j)
 {
   store *s = ctx;
   char text[300];
   unsigned wait;
   s->in_flight = 0;
+  s->took_ms = time_since(time_mono_ms(), s->sent_ms);
+  if (j->result == ERR_OK) { s->batches++; s->stored_at = time_wall_sec(); } else s->failures++;
+  tell_riders(s, j->result);
   if (j->result == ERR_OK) {
     if (s->tries) {
       log_info("saving works again");
@@ -445,22 +468,28 @@ static int batch_done(void *ctx, db_job *j)
 
 err store_save(store *s)
 {
+  const rider *r;
   db_job *j;
   err e;
   if (s->in_flight || s->failed) return ERR_BUSY;
   j = db_job_new(batch_done, s, 0);
   if (!j) return ERR_NOMEM;
+  for (r = s->riders; r; r = r->next) if (r->first) r->put(r->ctx, j);
   e = store_collect(s, j);
+  for (r = s->riders; r; r = r->next) if (!r->first) r->put(r->ctx, j);
   if (e == ERR_OK) e = db_send(s->d, j);
   if (e != ERR_OK) { db_job_free(j); return e; }
   s->in_flight = 1;
+  s->sent_ms = time_mono_ms();
+  s->riding = s->riders;
+  s->riders = NULL;
   store_took(s);
   return ERR_OK;
 }
 
 static void try_again(store *s)
 {
-  if (db_send(s->d, s->failed) == ERR_OK) { s->failed = NULL; s->in_flight = 1; }
+  if (db_send(s->d, s->failed) == ERR_OK) { s->failed = NULL; s->in_flight = 1; s->sent_ms = time_mono_ms(); }
 }
 
 /* Unloading ---------------------------------------------------------------- */

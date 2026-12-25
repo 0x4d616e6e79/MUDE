@@ -128,6 +128,10 @@ err player_return(place *p, int i)
   db_end(&r);
   if (e == ERR_OK) e = store_load_body(&p->s, q->by_id.id, q);
   if (e != ERR_OK) return e;
+  e = world_command(&p->w, 0, 0, come, &c);
+  if (e != ERR_CORRUPT) return e;
+  /* The chunk it was in cannot be read. As in the game, it comes back somewhere else. */
+  c.at.x = c.at.y = 500;
   return world_command(&p->w, 0, 0, come, &c);
 }
 

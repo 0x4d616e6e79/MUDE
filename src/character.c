@@ -74,7 +74,8 @@ int character_name_free(const characters *cs, const char *p, size_t n)
   db_rows q;
   err e;
   if (world_find_pc(cs->w, p, n)) return 0;
-  EACH_RESTING(cs, l) if (RESTING(l)->p.name->len == n && same_name(RESTING(l)->p.name->data, p, n)) return 0;
+  /* Of a deleted one the database knows best: the name is free once that is stored. */
+  EACH_RESTING(cs, l) if (!RESTING(l)->p.deleted && RESTING(l)->p.name->len == n && same_name(RESTING(l)->p.name->data, p, n)) return 0;
   db_ask(&q, db_main(cs->d), READ_CHARACTER_NAMED);
   db_ask_text(&q, p, n);
   e = db_next(&q);
@@ -162,6 +163,7 @@ static err load(characters *cs, uint64_t account_id, uint64_t id, character **ou
     c->p.by_id.id = id;
     c->p.account_id = (uint64_t)db_int(&q, 1);
     c->p.created_at = db_int(&q, 5);
+    c->p.played_at = db_int(&q, 6);
     if (c->p.account_id != account_id) e = ERR_NOT_FOUND;
     else if (!player_name_valid(name, n)) e = ERR_CORRUPT;
     for (i = 0; i < 3; i++) if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) e = ERR_CORRUPT;
@@ -228,6 +230,7 @@ void character_leave(characters *cs, character *c)
     pc_remove(cs->w, &c->p);
   }
   c->p.user = NULL;
+  c->p.played_at = time_wall_sec();
   c->leaving = 0;
   c->lost_ms = 0;
   link_add(&cs->resting, &c->rest);
@@ -235,11 +238,11 @@ void character_leave(characters *cs, character *c)
 
 static err delete(void *ctx) { going *g = ctx; return body_delete(g->w, g->p->body); }
 
-err character_delete(characters *cs, const account *owner, uint64_t id)
+err character_delete(characters *cs, uint64_t account_id, uint64_t id)
 {
   character *c;
   going g;
-  err e = find(cs, owner->id, id, &c);
+  err e = find(cs, account_id, id, &c);
   if (e != ERR_OK) return e;
   g.w = cs->w;
   g.p = &c->p;
@@ -263,6 +266,84 @@ character *character_playing(const characters *cs, uint64_t account_id)
   return NULL;
 }
 
+/* For administration ------------------------------------------------------- */
+
+static void describe(const pc *p, int online, character_info *out)
+{
+  out->id = p->by_id.id;
+  out->account_id = p->account_id;
+  strcpy(out->name, p->name->data);
+  out->at = p->at;
+  out->played_at = online ? time_wall_sec() : p->played_at;
+  out->online = online;
+}
+
+err character_named(const characters *cs, const char *p, size_t n, character_info *out)
+{
+  const pc *there = world_find_pc(cs->w, p, n);
+  const link *l;
+  db_rows q;
+  size_t len;
+  const char *name;
+  err e;
+  memset(out, 0, sizeof *out);
+  if (there) { describe(there, 1, out); return ERR_OK; }
+  EACH_RESTING(cs, l) {
+    const pc *r = &RESTING(l)->p;
+    if (!r->deleted && r->name->len == n && same_name(r->name->data, p, n)) { describe(r, 0, out); return ERR_OK; }
+  }
+  db_ask(&q, db_main(cs->d), READ_CHARACTER_NAMED);
+  db_ask_text(&q, p, n);
+  e = db_next(&q);
+  name = e == ERR_OK ? db_text(&q, 7, &len) : NULL;
+  if (e == ERR_OK && (len > PLAYER_NAME_MAX || db_int(&q, 0) <= 0)) e = ERR_CORRUPT;
+  if (e == ERR_OK) {
+    memcpy(out->name, name, len);
+    out->id = (uint64_t)db_int(&q, 0);
+    out->account_id = (uint64_t)db_int(&q, 1);
+    out->at.x = (int32_t)db_int(&q, 2);
+    out->at.y = (int32_t)db_int(&q, 3);
+    out->at.z = (int32_t)db_int(&q, 4);
+    out->played_at = db_int(&q, 6);
+  }
+  db_end(&q);
+  /* What is in memory is newer: it is deleted, or has another name by now. */
+  if (e == ERR_OK && (find_resting(cs, out->id) || world_pc(cs->w, out->id))) e = ERR_NOT_FOUND;
+  return e;
+}
+
+err character_fetch(characters *cs, uint64_t account_id, uint64_t id, character **out)
+{
+  pc *p = world_pc(cs->w, id);
+  if (!p) return find(cs, account_id, id, out);
+  *out = character_of(p);
+  return p->account_id == account_id ? ERR_OK : ERR_NOT_FOUND;
+}
+
+err character_rename(characters *cs, character *c, const char *p, size_t n)
+{
+  str *name = str_new(p, n);
+  if (!name) return ERR_NOMEM;
+  str_unref(c->p.name);
+  c->p.name = name;
+  pc_dirty(cs->w, &c->p);
+  return ERR_OK;
+}
+
+void character_give_to(characters *cs, character *c, uint64_t account_id)
+{
+  ASSERT(c->p.gone);
+  c->p.account_id = account_id;
+  pc_dirty(cs->w, &c->p);
+}
+
+void character_put_at(characters *cs, character *c, const cellpos *at)
+{
+  ASSERT(c->p.gone);
+  c->p.at = *at;
+  pc_dirty(cs->w, &c->p);
+}
+
 /* Listing ------------------------------------------------------------------ */
 
 static void add_row(character_row *out, size_t max, size_t *n, uint64_t id, const char *name, size_t len, int64_t played_at)
@@ -282,6 +363,7 @@ err characters_of(const characters *cs, uint64_t account_id, character_row *out,
 {
   db_rows q;
   const link *l;
+  const character *there = character_playing(cs, account_id);
   err e;
   *n = 0;
   db_ask(&q, db_main(cs->d), READ_CHARACTERS_OF);
@@ -291,11 +373,15 @@ err characters_of(const characters *cs, uint64_t account_id, character_row *out,
     const char *name = db_text(&q, 1, &len);
     uint64_t id = (uint64_t)db_int(&q, 0);
     const character *c = find_resting(cs, id);
-    if (!(c && c->p.deleted)) add_row(out, max, n, id, name, len, db_int(&q, 2));
+    if (!c && there && there->p.by_id.id == id) c = there;
+    /* What is in memory is newer: it may be deleted, renamed or somebody else's by now. */
+    if (!c) add_row(out, max, n, id, name, len, db_int(&q, 2));
+    else if (!c->p.deleted && c->p.account_id == account_id) add_row(out, max, n, id, c->p.name->data, c->p.name->len, db_int(&q, 2));
   }
   db_end(&q);
   if (e != ERR_NOT_FOUND) return e;
   /* The newest may not be stored yet. */
+  if (there) add_row(out, max, n, there->p.by_id.id, there->p.name->data, there->p.name->len, time_wall_sec());
   EACH_RESTING(cs, l) {
     const character *c = RESTING(l);
     if (c->p.account_id == account_id && !c->p.deleted) add_row(out, max, n, c->p.by_id.id, c->p.name->data, c->p.name->len, time_wall_sec());

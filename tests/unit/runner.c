@@ -2,7 +2,7 @@
  * The test runner. Every test runs in its own process with a timeout, so a
  * crash or a hang is a reported failure and nothing leaks into the next test.
  *
- *   mudtest [--filter text] [--seed n] [--sweep] [--jobs n] [--list] [--repeat n]
+ *   mudtest [--filter text] [--seed n] [--sweep] [--fault n] [--jobs n] [--list] [--repeat n]
  */
 #include <dirent.h>
 #include <errno.h>
@@ -224,7 +224,7 @@ int main(int argc, char **argv)
   job *running;
   size_t nrunning = 0, passed = 0, failed = 0, runs = 0;
   size_t si = 0, ci = 0;
-  unsigned long next_fault = 1, rep = 0;
+  unsigned long next_fault = 1, rep = 0, only_fault = 0;
   int sweep_done = 0;
   uint64_t t0 = time_mono_ms();
 
@@ -236,6 +236,7 @@ int main(int argc, char **argv)
     else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = strtoul(argv[++i], NULL, 10);
     else if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) jobs_max = strtoul(argv[++i], NULL, 10);
     else if (strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) repeat = strtoul(argv[++i], NULL, 10);
+    else if (strcmp(argv[i], "--fault") == 0 && i + 1 < argc) only_fault = strtoul(argv[++i], NULL, 10);   /* one run of a sweep */
     else if (strcmp(argv[i], "--sweep") == 0) sweep = 1;
     else if (strcmp(argv[i], "--list") == 0) list = 1;
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
@@ -261,7 +262,7 @@ int main(int argc, char **argv)
       if (!t->name) { si++; ci = 0; continue; }
       (void)snprintf(full, sizeof full, "%s.%s", suites[si].name, t->name);
       for (f = 0; f < nfilters; f++) if (strstr(full, filters[f])) wanted = 1;
-      if (sweep && !(t->flags & T_SWEEP)) wanted = 0;
+      if ((sweep || only_fault) && !(t->flags & T_SWEEP)) wanted = 0;
       if (!wanted) { ci++; continue; }
       if (list) { printf("%s\n", full); ci++; continue; }
       if (sweep && sweep_done) {
@@ -274,7 +275,7 @@ int main(int argc, char **argv)
       }
       running[nrunning].suite = suites[si].name;
       running[nrunning].t = t;
-      running[nrunning].fault_at = sweep ? next_fault++ : 0;
+      running[nrunning].fault_at = sweep ? next_fault++ : only_fault;
       running[nrunning].seed = seed + rep;
       if (!start(&running[nrunning], (t->flags & T_HANGS) ? 1000u : (t->flags & T_LONG) ? 600000u : 60000u))
         return 2;
@@ -316,8 +317,9 @@ int main(int argc, char **argv)
       } else {
         failed++;
         printf("FAIL  %s.%s: %s\n", running[k].suite, running[k].t->name, r.why);
-        printf("  replay with --seed %lu\n", running[k].seed);
-        if (running[k].fault_at) printf("  (sweep, fault at call %lu)\n", running[k].fault_at);
+        printf("  replay with --seed %lu", running[k].seed);
+        if (running[k].fault_at) printf(" --fault %lu", running[k].fault_at);
+        printf("\n");
         show_output(running[k].err_fd);
       }
       fflush(stdout);

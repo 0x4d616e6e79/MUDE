@@ -1328,7 +1328,7 @@ static int char_is_pc(lua_State *L) { lua_pushboolean(L, check_character(L, 1)->
 static int char_is_muted(lua_State *L)
 {
   const container *c = check_character(L, 1);
-  lua_pushboolean(L, c->player && c->player->muted_until > time_wall_sec());
+  lua_pushboolean(L, c->player && (c->player->muted_until < 0 || c->player->muted_until > time_wall_sec()));
   return 1;
 }
 
@@ -1629,10 +1629,11 @@ static const member members[] = {
   { "cancel", ev_cancel, K_EVENT, 0 }
 };
 
-int reserved_name(lua_State *L, const char *p, size_t n)
+int reserved_name(lua_State *L, const char *p, size_t n) { (void)L; return script_name_reserved(p, n); }
+
+int script_name_reserved(const char *p, size_t n)
 {
   size_t i;
-  (void)L;
   for (i = 0; i < ARRAY_LEN(members); i++)
     if ((members[i].kinds & (K_REF | K_BASE)) && strlen(members[i].name) == n && memcmp(members[i].name, p, n) == 0) return 1;
   return 0;

@@ -16,6 +16,18 @@ typedef struct placement {             /* that map put this object here */
   uint8_t sent;
 } placement;
 
+/* Something that must be stored together with what was just changed. It goes
+ * with the next batch, in the same transaction, and belongs to the caller. */
+typedef struct rider {
+  struct rider *next;
+  void (*put)(void *ctx, db_job *j);   /* adds statements; none of them may fail for what it says */
+  int first;                           /* they go before the batch's own, not after them */
+  /* Once: ERR_OK when it is stored, or why it could not be stored at once. It
+   * is then tried again with the batch, and nobody is told any more. */
+  void (*done)(void *ctx, err e);
+  void *ctx;
+} rider;
+
 typedef struct store {
   world *w;
   db *d;
@@ -24,6 +36,10 @@ typedef struct store {
   int hurry;                           /* save without waiting for the interval */
   unsigned tries;
   uint64_t retry_ms, saved_ms, looked_ms;
+  rider *riders, *riding;              /* waiting; with the batch that is on its way */
+  uint64_t sent_ms, took_ms;           /* how long the last batch took, from here to there and back */
+  uint64_t batches, failures;
+  int64_t stored_at;                   /* wall time of the last good batch, 0 for none */
   uint64_t start_ms;                   /* world time when the server started */
   idmap placed;                        /* placements the database does not have yet */
   placement *placed_first;
@@ -47,6 +63,8 @@ void store_took(store *s);
 int store_is_dirty(const store *s);
 /* Starts a batch now if there is something to save and none is on its way. */
 err store_save(store *s);
+/* Between commands only. The batch starts with the next tick. */
+void store_ride(store *s, rider *r);
 /* Somebody waits for what was just changed: save at the next tick. */
 void store_hurry(store *s);
 /* 1 when the last change to a container and all in it is stored for good. */

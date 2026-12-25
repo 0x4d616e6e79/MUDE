@@ -303,7 +303,7 @@ int net_wait(network *n, int timeout_ms)
 static int may_run(const network *n, session *s, uint64_t now)
 {
   if (s->dead || s->pending_lines == 0 || s->state == SESS_CLOSING || s->state <= SESS_NEGOTIATE) return 0;
-  if (s->state == SESS_WAIT || session_held(s, now)) return 0;
+  if (s->state == SESS_WAIT || s->busy || session_held(s, now)) return 0;
   return bucket_left(&s->cmd_rate, (double)cfg_of(n, CFG_RATE_CMD_PER_SEC) * s->factor,
                      (double)cfg_of(n, CFG_RATE_CMD_BURST) * s->factor, now) >= 1;
 }
@@ -386,7 +386,7 @@ void net_flush(network *n, uint64_t now)
   size_t i = 0;
   while (i < n->count) {
     session *s = n->sessions[i];
-    if (!s->dead && s->state != SESS_CLOSING && s->want_prompt) {
+    if (!s->dead && s->state != SESS_CLOSING && s->want_prompt && !s->busy) {
       s->want_prompt = 0;
       n->on_prompt(n->ctx, s);                            /* may want it again, to be asked next time */
     }

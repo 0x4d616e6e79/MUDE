@@ -214,10 +214,10 @@ static err migrate(db *d, sqlite3 *h, buffer *why)
   return err_of(rc) == ERR_OK ? ERR_DB : err_of(rc);
 }
 
-static err look_over(sqlite3 *h, buffer *why)
+static err examine(sqlite3 *h, const char *sql, buffer *why)
 {
   sqlite3_stmt *st = NULL;
-  int rc = CALL(sqlite3_prepare_v2(h, "PRAGMA quick_check(3)", -1, &st, NULL));
+  int rc = CALL(sqlite3_prepare_v2(h, sql, -1, &st, NULL));
   int good = 0;
   while (rc == SQLITE_OK || rc == SQLITE_ROW) {
     const char *z;
@@ -228,9 +228,39 @@ static err look_over(sqlite3 *h, buffer *why)
   }
   if (rc != SQLITE_DONE) (void)complain(why, "the database cannot be checked", h, rc);
   (void)sqlite3_finalize(st);
-  if (rc == SQLITE_DONE && good) return ERR_OK;
-  buf_add_z(why, "put a backup in its place, or repair it with the sqlite3 program\n");
-  return rc == SQLITE_DONE ? ERR_CORRUPT : err_of(rc);
+  if (rc == SQLITE_DONE) return good ? ERR_OK : ERR_CORRUPT;
+  return err_of(rc) == ERR_OK ? ERR_DB : err_of(rc);
+}
+
+err db_examine(db_conn *c, buffer *report) { return examine(c->h, "PRAGMA integrity_check(20)", report); }
+
+static err look_over(sqlite3 *h, buffer *why)
+{
+  err e = examine(h, "PRAGMA quick_check(3)", why);
+  if (e != ERR_OK) buf_add_z(why, "put a backup in its place, or repair it with the sqlite3 program\n");
+  return e;
+}
+
+err db_backup(db_conn *c, const char *path, buffer *why)
+{
+  char part[PATH_TEXT_MAX + 8];
+  sqlite3 *h = NULL;
+  err e;
+  int rc;
+  if (strlen(path) >= PATH_TEXT_MAX) return ERR_LIMIT;
+  (void)snprintf(part, sizeof part, "%s.part", path);
+  (void)file_remove(part);                                 /* of one that was interrupted */
+  e = copy_to(c->h, part, why);
+  if (e != ERR_OK) return e;
+  rc = CALL(sqlite3_open_v2(part, &h, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL));
+  /* One file by itself, without the two that belong to a write-ahead log. */
+  if (rc == SQLITE_OK) rc = run_sql(h, "PRAGMA journal_mode=DELETE");
+  e = rc == SQLITE_OK ? examine(h, "PRAGMA integrity_check(3)", why) : complain(why, "the backup cannot be opened", h, rc);
+  if (e == ERR_OK && ask_number(h, "PRAGMA application_id") != APPLICATION_ID) { buf_add_z(why, "the backup is not what it should be\n"); e = ERR_CORRUPT; }
+  (void)sqlite3_close(h);
+  if (e == ERR_OK) { e = file_rename(part, path); if (e != ERR_OK) buf_addf(why, "the backup cannot be given its name: %s\n", err_text(e)); }
+  if (e != ERR_OK) (void)file_remove(part);
+  return e;
 }
 
 static void write_loop(void *arg);

@@ -65,7 +65,14 @@ void console_ask(session *s, question *q)
   open_first(s);
 }
 
-void console_page(session *s, const char *p, size_t n)
+void console_ask_first(session *s, question *q)
+{
+  q->next = s->asking;
+  s->asking = q;
+  open_first(s);
+}
+
+static void page(session *s, const char *p, size_t n, int first)
 {
   static const char more[] = "{dim}-- Enter for more, q to stop --{/} ";
   question *q = question_new(more, sizeof more - 1);
@@ -73,8 +80,11 @@ void console_page(session *s, const char *p, size_t n)
   q->pager = 1;
   text_wrap(&q->pages, p, n, s->caps.width, 0);
   if (buf_err(&q->pages) != ERR_OK) { question_free(q); session_tell(s, p, n); return; }
-  console_ask(s, q);
+  if (first) console_ask_first(s, q); else console_ask(s, q);
 }
+
+void console_page(session *s, const char *p, size_t n) { page(s, p, n, 0); }
+void console_page_first(session *s, const char *p, size_t n) { page(s, p, n, 1); }
 
 int console_waiting(const session *s) { return s->asking != NULL; }
 
@@ -90,6 +100,16 @@ static void finish(session *s, question *q, ask_outcome how, const char *p, size
   if (q->secret && q->shown) session_hide_typing(s, 0);
   if (q->done) q->done(q->ctx, q->tag, s, how, p, n);
   question_free(q);
+}
+
+void console_close_pages(session *s)
+{
+  while (s->asking && s->asking->pager) {
+    question *q = s->asking;
+    take_first(s, q);
+    question_free(q);
+  }
+  open_first(s);
 }
 
 int console_line(session *s, const char *p, size_t n)
