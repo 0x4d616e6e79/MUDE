@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Color and style markup, as scripts write it (DESIGN.md, section 7.4):
  * {red} {#ff8800} {on_blue} {bold white on_red} {/} {reset} {{

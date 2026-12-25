@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* What a unit test sees. See DESIGN.md, section 18. */
 #ifndef MUD_TEST_H
 #define MUD_TEST_H

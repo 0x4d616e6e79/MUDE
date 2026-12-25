@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The audit log: who did what, from where, and whether it worked. An entry
  * goes into the same job as the change it is about, or on its own when nothing

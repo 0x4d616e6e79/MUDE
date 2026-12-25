@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The database: opening it safely, reading on the main thread, writing on the
  * writer thread, and slow reading on the loader thread. It knows rows and

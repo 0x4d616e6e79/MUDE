@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "sc", "stats" }, help = "How you are doing" }
 
 function cmd_score(pc, args)

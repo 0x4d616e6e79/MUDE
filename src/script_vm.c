@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The Lua state, its limits and its sandbox. DESIGN.md section 7.3. */
 #include "script_int.h"
 

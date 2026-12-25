@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Map files, and what a character sees of the map. */
 #include "stage.h"
 

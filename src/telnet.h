@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The telnet protocol, one byte at a time, so a command may be split across
  * reads at any point. Also the line editor behind it and the PROXY header.

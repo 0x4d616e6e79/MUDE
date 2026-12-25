@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Saving and loading the world: what is damaged, late, full or killed. */
 #define _DARWIN_C_SOURCE   /* macOS hides MAP_ANONYMOUS from strict POSIX */
 #include <signal.h>

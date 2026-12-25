@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The test runner. Every test runs in its own process with a timeout, so a
  * crash or a hang is a reported failure and nothing leaks into the next test.

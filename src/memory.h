@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Counted memory. Every block belongs to an area; an area can have a limit.
  * Allocation returns NULL when the system or the area has no more.

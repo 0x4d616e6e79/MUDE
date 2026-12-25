@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "shut" }, help = "Close a door: close south" }
 
 function cmd_close(pc, args)

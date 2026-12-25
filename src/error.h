@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Error codes. Every call that can fail returns one, and every caller checks. */
 #ifndef MUD_ERROR_H
 #define MUD_ERROR_H

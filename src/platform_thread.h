@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Threads, locks and atomic counters. */
 #ifndef MUD_PLATFORM_THREAD_H
 #define MUD_PLATFORM_THREAD_H

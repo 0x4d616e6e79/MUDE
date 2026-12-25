@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * A growable run of bytes. Errors stick: after one failure every further add
  * does nothing, so a caller may add many things and check buf_err once.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The world: cells, references, objects, maps and chunks. */
 #include <stdio.h>
 #include <stdlib.h>

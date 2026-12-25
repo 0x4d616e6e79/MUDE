@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Shared by the script_*.c files only. */
 #ifndef MUD_SCRIPT_INT_H
 #define MUD_SCRIPT_INT_H

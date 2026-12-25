@@ -1,9 +1,61 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The whole server with the real content, played over real connections. */
 #include "game.h"
 
 #include <stdlib.h>
 
+#include "platform_file.h"
 #include "platform_time.h"
+
+/* What README.md shows works just like that. */
+static void t_readme(void)
+{
+  static const char mark[] = "```lua\n-- content/";
+  game g;
+  client a, b;
+  char *text, *p, path[80];
+  size_t len;
+  int blocks = 0;
+  bag_content(&g);
+  write_file(&g, "objects/rat.lua", "object { id = 'rat', name = 'rat', tags = { 'creature' }, carries = {} }");
+  CHECK_OK(file_read_all("README.md", 1u << 20, &text, &len));
+  p = realloc(text, len + 1);
+  CHECK(p != NULL);
+  text = p;
+  text[len] = 0;
+  while ((p = strstr(p, mark)) != NULL) {
+    char *line = strchr(p + sizeof mark - 1, '\n'), *end = strstr(p, "\n```\n");
+    CHECK(line && end && line < end && (size_t)(line - p) < sizeof path);
+    *line = *end = 0;
+    strcpy(path, p + sizeof mark - 1);
+    write_file(&g, path, line + 1);
+    p = end + 1;
+    blocks++;
+  }
+  free(text);
+  CHECK_U(blocks, 2);
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &a, "boss");
+  visitor_of(newest(&g))->acc->level = LEVEL_ADMIN;
+  enter_new(&g, &a, "boss");
+  sign_up(&g, &b, "anna");
+  enter_new(&g, &b, "anna");
+  expect(&g, &a, "hug rat", "There is nobody like that here.");
+  expect(&g, &a, "@spawn rat", "Done.");
+  expect(&g, &a, "@spawn lantern", "Done.");
+  buf_clear(&b.in);
+  expect(&g, &a, "hug rat", "You hug the rat.");
+  CHECK(!client_saw(&a, "Boss hugs") && wait_for(&g, &b, "Boss hugs the rat."));
+  buf_clear(&b.in);
+  seconds(&g, 61);
+  CHECK(wait_for(&g, &b, "The lantern flickers."));
+  buf_clear(&b.in);
+  seconds(&g, 61);
+  CHECK(wait_for(&g, &b, "The lantern flickers."));
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
 
 /* The story of DESIGN.md section 19, step 6. */
 static void t_harbor(void)
@@ -308,6 +360,7 @@ done:
 }
 
 const test_case suite_game[] = {
+  { "readme", t_readme, T_PLAIN },
   { "harbor", t_harbor, T_PLAIN },
   { "poison", t_poison, T_PLAIN },
   { "two_players", t_two_players, T_PLAIN },

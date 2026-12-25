@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { help = "Put something down: drop dagger" }
 
 function cmd_drop(pc, args)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # systemd: copy to /etc/systemd/system/mud.service, then
 #   systemctl daemon-reload && systemctl enable --now mud
 [Unit]

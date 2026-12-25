@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #include <stdio.h>
 #include <string.h>
 
@@ -84,6 +85,7 @@ int main(int argc, char **argv)
     else if (strcmp(argv[i], "--make-admin") == 0 && i + 1 < argc) admin = argv[++i];
     else if (strcmp(argv[i], "--version") == 0) {
       printf("mud " MUD_VERSION ", with %s and SQLite %s\n", LUA_RELEASE, sqlite3_libversion());
+      puts("This is free software under the GNU General Public License, version 2, and comes\nwithout any warranty. See the file LICENSE.");
       return 0;
     } else { fputs(usage, stderr); return 2; }
   }

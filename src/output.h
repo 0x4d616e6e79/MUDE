@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Turns text with markup into what one client can show. */
 #ifndef MUD_OUTPUT_H
 #define MUD_OUTPUT_H

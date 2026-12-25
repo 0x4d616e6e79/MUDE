@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* A small game for tests: a world, scripts from memory and two players with
  * terminals that only collect what they are sent. */
 #ifndef MUD_TEST_STAGE_H

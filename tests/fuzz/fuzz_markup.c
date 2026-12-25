@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Any text, on any terminal, in every layout. */
 #include <string.h>
 

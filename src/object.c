@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Shared records: names, numbers, tags, activities and definitions. */
 #include "world.h"
 

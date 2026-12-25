@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Accounts and characters. */
 #include <stdio.h>
 #include <string.h>

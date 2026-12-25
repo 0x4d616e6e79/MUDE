@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stored containers and chunks. The checksum is made to fit, or nothing after
  * it would ever be tested. */
 #include <stdlib.h>

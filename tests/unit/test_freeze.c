@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Nothing a script does may hold up the server for much longer than its time.
  * Each row is something expensive, done for ever. The limits must end it soon,

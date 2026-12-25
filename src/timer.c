@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Timers wait in a pairing heap whose links are inside the references, so
  * setting one, and undoing that, needs no memory. */
 #include "world.h"

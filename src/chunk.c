@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The grid: positions, chunks, terrain, regions, blocking and players. */
 #include "world.h"
 

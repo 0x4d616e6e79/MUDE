@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #include "platform_time.h"
 
 #include <stdio.h>

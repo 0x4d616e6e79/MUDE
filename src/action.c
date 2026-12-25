@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Requests, facts, and who hears them. DESIGN.md section 6. */
 #include "world.h"
 

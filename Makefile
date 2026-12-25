@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # See DESIGN.md, section 17.
 
 MODE := debug

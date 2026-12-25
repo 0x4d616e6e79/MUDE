@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * KEY(id, name, default, low, high, restart, meaning) for numbers,
  * BOOL(id, name, default, restart, meaning) and TEXT(...) for paths.

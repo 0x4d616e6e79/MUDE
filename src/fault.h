@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Fault injection. A test asks for the Nth allocation, database call, socket
  * call, file call or thread start to fail. Compiled out of release builds.

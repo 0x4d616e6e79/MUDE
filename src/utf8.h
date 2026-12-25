@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* UTF-8 and how wide text looks on a terminal. */
 #ifndef MUD_UTF8_H
 #define MUD_UTF8_H

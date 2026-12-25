@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Starts a server, plays on it as many people would, and measures how long a
  * line takes to be answered. Fails when the server stops, forgets somebody,

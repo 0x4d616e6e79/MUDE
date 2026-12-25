@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 function prompt(pc)
   local hp = pc:find_one{ object = "hit_points" }
   if not hp then return "> " end

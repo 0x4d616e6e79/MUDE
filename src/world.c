@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Making, ending, finding and checking the world. */
 #include "world.h"
 

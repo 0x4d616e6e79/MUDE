@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Shared by the admin_*.c files only. */
 #ifndef MUD_ADMIN_INT_H
 #define MUD_ADMIN_INT_H

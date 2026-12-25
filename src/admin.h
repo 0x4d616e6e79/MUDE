@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Administration: every @ command, the one place that decides whether it may
  * run, and what the server does by itself for its admins: backups and the

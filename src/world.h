@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The world in memory: objects, references, containers, chunks and players.
  * DESIGN.md sections 5, 6 and 9 say what they mean.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Between the world and the database: what is loaded, what is saved and when,
  * and what may leave memory. DESIGN.md sections 9 and 14.

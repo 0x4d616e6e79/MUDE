@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 -- What people can see, and finding it by the words they type.
 
 -- "a goblin, 3 daggers and Bob", or nil when there is nothing.

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { help = "Show the map, or turn it into words: map off, map on" }
 
 function cmd_map(pc, args)

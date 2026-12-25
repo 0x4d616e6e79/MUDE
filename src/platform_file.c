@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #include "platform_file.h"
 
 #include <dirent.h>

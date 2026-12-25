@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "take" }, help = "Pick something up: get dagger, or get all" }
 
 local function take(pc, item)

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { help = "Colors, width and screen reader, if your client reports them wrongly" }
 
 function cmd_screen(pc, args)

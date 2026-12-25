@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The undo log. Every change to the world first pushes a record of how to
  * reverse it; if that fails, the change must not happen. Rolling back needs

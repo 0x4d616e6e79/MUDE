@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* mud.conf.lua, read in an empty Lua environment. */
 #ifndef MUD_CONFIG_H
 #define MUD_CONFIG_H

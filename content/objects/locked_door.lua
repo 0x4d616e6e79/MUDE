@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "locked_door", name = "oak door", tags = { "door" }, glyph = "+",
          blocks_move = true, blocks_actions = true }
 

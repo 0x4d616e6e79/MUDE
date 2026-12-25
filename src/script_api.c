@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * What scripts can reach: references, characters, locations, events and the
  * world. DESIGN.md section 7.2.

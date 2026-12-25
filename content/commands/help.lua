@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "commands", "?" }, help = "This list, or one command: help get" }
 
 function cmd_help(pc, args)

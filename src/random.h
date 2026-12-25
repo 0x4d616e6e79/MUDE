@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Random numbers for the game, and hashing for tables in memory. */
 #ifndef MUD_RANDOM_H
 #define MUD_RANDOM_H

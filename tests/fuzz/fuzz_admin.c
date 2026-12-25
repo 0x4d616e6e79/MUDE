@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Admin commands: every line gets its @, so that no time is lost on others. */
 #include "whole.h"
 

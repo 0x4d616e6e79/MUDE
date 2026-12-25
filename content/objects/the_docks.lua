@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "the_docks", name = "The Docks", tags = { "region" },
          description = "Gulls quarrel over the black water." }
 

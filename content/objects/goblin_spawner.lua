@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "goblin_spawner", name = "goblin den", tags = { "spawner" },
          spawns = "goblin", cap = 2, interval = 60 }
 

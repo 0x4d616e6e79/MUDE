@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * What an action reaches, who can see whom, and how to walk there. The spread
  * is symmetric shadowcasting: if a floor cell sees another, that one sees it.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Passwords that guessers try first, in small letters. One is refused when it
  * is in this list, also with digits and signs around it.

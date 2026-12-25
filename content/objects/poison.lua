@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "poison", name = "poison", tags = { "affliction" },
          damage = 1, interval = 5, ticks = 6 }
 

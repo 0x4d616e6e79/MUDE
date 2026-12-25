@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 -- Opens for anyone who walks into it, and falls shut by itself.
 object { id = "wooden_door", name = "wooden door", tags = { "door" }, glyph = "+", color = "#c08040",
          blocks_move = true, blocks_actions = true, stays_open = 15 }

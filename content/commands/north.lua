@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 -- All directions. Unlike "go", it shows the new place.
 command { aliases = { "n", "northeast", "ne", "east", "e", "southeast", "se", "south", "s",
                       "southwest", "sw", "west", "w", "northwest", "nw", "up", "u", "down", "d" },

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Accounts, sign-in and stored characters: guessed, hurried, cut off, killed. */
 #include <signal.h>
 #include <stdlib.h>

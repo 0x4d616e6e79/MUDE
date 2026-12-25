@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 function chargen(session)
   local race = session:menu("Choose your people:", { "Human", "Dwarf", "Elf" })
   local name = session:ask_name("What is your name? ")

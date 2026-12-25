@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Map files. map { } only describes; the import happens afterwards, as one
  * command, so that a map is there completely or not at all.

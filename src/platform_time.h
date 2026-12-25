@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Clocks. The monotonic clock is used everywhere except for recorded dates. */
 #ifndef MUD_PLATFORM_TIME_H
 #define MUD_PLATFORM_TIME_H

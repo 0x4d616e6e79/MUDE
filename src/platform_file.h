@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Files, directories, signals and random bytes from the system. */
 #ifndef MUD_PLATFORM_FILE_H
 #define MUD_PLATFORM_FILE_H

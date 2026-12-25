@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "hit_points", name = "hit points", tags = { "stat" }, value = 10, max = 10 }
 
 listen { activity = "update", scope = "self", handler = "on_update" }

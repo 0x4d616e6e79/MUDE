@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Scripts, the logs and the audit log. */
 #include <stdio.h>
 #include <string.h>

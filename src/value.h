@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The one value model for object data, modifiers and saves. Strings and
  * tables never change once made, so they are shared by counting, and undoing

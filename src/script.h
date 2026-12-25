@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The game's scripts: loading them, running commands, tasks and handlers, and
  * the limits none of them can escape. DESIGN.md section 7.

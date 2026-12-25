@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Accounts: their rows, the live record of everybody who is signed in, and
  * the brake on guessing passwords. DESIGN.md section 11.2.

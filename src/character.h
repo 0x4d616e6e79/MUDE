@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Player characters: making them, bringing stored ones into the world, and
  * keeping those who have left in memory until they are safely stored.

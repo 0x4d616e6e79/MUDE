@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Sockets, poll and the wake-up pipe. */
 #ifndef MUD_PLATFORM_NET_H
 #define MUD_PLATFORM_NET_H

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Every SQL statement the server uses. No statement is ever put together from
  * text at run time. The numbers in the comments are the parameters.

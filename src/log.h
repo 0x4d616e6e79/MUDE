@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The server log and the script log. Main thread only: helpers report through
  * their results. Usage, without variadic macros:

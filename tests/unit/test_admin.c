@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Administration: by those who may, and mostly by those who may not. */
 #include <stdlib.h>
 

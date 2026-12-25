@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The database by itself: opening good and bad files, jobs, and trouble. */
 #include "test.h"
 

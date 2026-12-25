@@ -1,8 +1,10 @@
 # Running the server
 
 1. `make -j MODE=release`, then copy `build/release/mud` and `content/` to a directory of
-   its own, such as `/srv/mud`. The server writes only to `var/` below it.
-2. Settings go in `mud.conf.lua` beside them; without the file, all have their defaults.
+   its own, such as `/srv/mud`. The server writes only to `var/` below it. Whoever gives the
+   program to others gives them `LICENSE`, `third_party/lua/LICENSE` and the source as well.
+2. Settings go in `mud.conf.lua` beside them; the one in the top directory shows all of
+   them. Without the file, all have their defaults.
    `mud --check-config` and `mud --check-content` tell what is wrong with either.
 3. `mud --make-admin <name>` makes the first admin and prints a password for one sign-in.
    Run it as the user the server runs as, while the server is stopped.

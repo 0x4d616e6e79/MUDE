@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Telnet, line input and drawing, in every combination a client can cause. */
 #include <stdlib.h>
 #include <string.h>

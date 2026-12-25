@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Containers and chunks as bytes for the database, and back. Reading trusts
  * nothing: every length, number and name is checked, and whatever is wrong is

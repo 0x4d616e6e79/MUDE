@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * What a connection goes through before and after play: signing in, making an
  * account, and the account menu. DESIGN.md section 11.

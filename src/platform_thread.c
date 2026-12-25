@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #define _DARWIN_C_SOURCE   /* macOS hides pthread_cond_timedwait_relative_np from strict POSIX */
 #include "platform_thread.h"
 

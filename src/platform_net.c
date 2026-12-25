@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #define _DARWIN_C_SOURCE   /* macOS hides INADDR_LOOPBACK from strict POSIX */
 #include "platform_net.h"
 

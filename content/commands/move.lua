@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "go", "walk" } }
 
 function cmd_move(pc, args)

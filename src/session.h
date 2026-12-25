@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * One connection: its bytes, its lines, its limits and its output. What the
  * lines mean is decided above, by state.

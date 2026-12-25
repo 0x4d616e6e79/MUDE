@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Loading content. New files are read into a set of their own; only when all
  * of it is good does the game switch to them, and that step cannot fail.

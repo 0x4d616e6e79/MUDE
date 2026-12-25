@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Listening, polling, reading and writing for every session. */
 #ifndef MUD_NET_H
 #define MUD_NET_H

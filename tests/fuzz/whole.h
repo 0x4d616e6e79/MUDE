@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* A whole server for the fuzzer, with one player on it. */
 #ifndef MUD_FUZZ_WHOLE_H
 #define MUD_FUZZ_WHOLE_H

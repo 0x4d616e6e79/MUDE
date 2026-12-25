@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* A telnet client for tests that talk to a server in the same process. */
 #ifndef MUD_TEST_CLIENT_H
 #define MUD_TEST_CLIENT_H

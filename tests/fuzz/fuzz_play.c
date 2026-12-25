@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* What a player sends while playing: from bytes to lines, lines to commands,
  * commands to arguments and things, and the scripts behind them. */
 #include "whole.h"

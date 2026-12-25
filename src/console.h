@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Questions a player has to answer, and long texts shown a screen at a time.
  * Each session has a queue, so two scripts asking at once take turns. Scripts,

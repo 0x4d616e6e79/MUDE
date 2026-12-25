@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { help = "Who is here" }
 
 function cmd_who(pc, args)

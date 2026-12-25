@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 -- Carried by everything that can die.
 object { id = "mortal", name = "mortality", tags = { "trait" } }
 

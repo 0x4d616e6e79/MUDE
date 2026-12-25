@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* What a character sees around it, as a picture or as a sentence. */
 #ifndef MUD_MAPVIEW_H
 #define MUD_MAPVIEW_H

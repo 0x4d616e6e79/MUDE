@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "i", "inv" }, help = "What you carry" }
 
 function cmd_inventory(pc, args)

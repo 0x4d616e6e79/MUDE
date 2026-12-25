@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Encoded blobs for the database: a format number, a checksum, the key names
  * the blob uses, then a body. Reading treats every byte as untrusted: a read

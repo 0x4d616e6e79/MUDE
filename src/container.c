@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * References and the containers they are in. Each function checks first, then
  * pushes undo, then changes; after the first change nothing can fail except

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 SUITE(runner)
 SUITE(platform)
 SUITE(base)

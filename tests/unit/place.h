@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* A small world for tests: a floor with two players, and objects to misuse. */
 #ifndef MUD_TEST_PLACE_H
 #define MUD_TEST_PLACE_H

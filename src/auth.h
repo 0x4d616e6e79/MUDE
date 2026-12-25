@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Passwords: what a good one is, and the thread that hashes them, because one
  * hash takes a noticeable part of a second. Passwords are wiped after use and

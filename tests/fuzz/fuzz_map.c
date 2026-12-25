@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Map files. Bytes that are hardly ever good Lua would test only the parser,
  * so half of the inputs are the values of a map that is written around them. */
 #include "whole.h"

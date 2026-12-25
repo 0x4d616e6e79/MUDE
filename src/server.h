@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Everything together: the main loop, and what a line of input means. */
 #ifndef MUD_SERVER_H
 #define MUD_SERVER_H

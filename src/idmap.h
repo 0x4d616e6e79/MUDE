@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * A table of records by 64-bit number. The records carry their own links, so
  * adding and removing never allocates and never fails.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * A fixed-size queue between threads. Messages are pointers to blocks that
  * the receiver then owns; they hold bytes and IDs, never pointers to the world.

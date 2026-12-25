@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Layout of text with markup: everything is measured by what is seen. These
  * are the functions behind the script library "text" and the core's own pages.

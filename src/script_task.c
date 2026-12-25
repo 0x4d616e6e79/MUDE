@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Running scripts: commands and tasks, which may wait, and handlers, the
  * prompt and migrate, which may not. DESIGN.md section 7.5.

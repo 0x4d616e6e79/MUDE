@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 object { id = "secret_door", name = "brick wall", tags = { "wall" }, glyph = "#",
          blocks_move = true, blocks_actions = true, difficulty = 12 }
 

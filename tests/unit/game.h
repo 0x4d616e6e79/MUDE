@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* A whole server in the test's process, and people who play on it. */
 #ifndef MUD_TEST_GAME_H
 #define MUD_TEST_GAME_H

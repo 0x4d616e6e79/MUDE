@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* The server itself: its state, backups, settings, maintenance, the countdown. */
 #include <stdio.h>
 #include <string.h>

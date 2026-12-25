@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Who is connected, and what can be done about it. */
 #include <stdio.h>
 #include <string.h>

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { help = "Take a weapon in your hand: wield sword" }
 
 function cmd_wield(pc, args)

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "kill", "hit" } }
 
 function cmd_attack(pc, args)

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-only
 command { aliases = { "l", "examine", "x" }, help = "Look around, or at one thing: look dagger" }
 
 local things = use("lib/things")

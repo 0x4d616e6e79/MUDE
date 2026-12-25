@@ -1,4 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #include "test.h"
+
+#include <stdlib.h>
 
 #include "config.h"
 #include "platform_file.h"
@@ -121,11 +124,55 @@ done:
   buf_free(&p);
 }
 
+/* The file that comes with the server shows every setting with its default,
+ * and DESIGN.md explains every one. */
+static void t_shown(void)
+{
+  config c, d;
+  buffer p, all;
+  char *text;
+  size_t len, i = 0, shown = 0;
+  buf_init(&p, MEM_GENERAL, 0);
+  buf_init(&all, MEM_GENERAL, 0);
+  config_defaults(&c);
+  config_defaults(&d);
+  CHECK_OK(file_read_all("mud.conf.lua", 1u << 20, &text, &len));
+  CHECK_OK(config_read_text(&c, text, len, &p));
+  CHECK(memcmp(c.v, d.v, sizeof c.v) == 0);
+  while (i < len) {                                        /* now with every setting in use */
+    const char *end = memchr(text + i, '\n', len - i);
+    size_t n = end ? (size_t)(end - text) - i + 1 : len - i;
+    int setting = n > 7 && memcmp(text + i, "    -- ", 7) == 0;
+    shown += (size_t)setting;
+    buf_add(&all, text + i + (setting ? 7 : 0), n - (setting ? 7 : 0));
+    i += n;
+  }
+  free(text);
+  CHECK_U(shown, CFG_COUNT);
+  memset(c.v, 0, sizeof c.v);
+  CHECK_OK(config_read_text(&c, all.data, all.len, &p));
+  for (i = 0; i < CFG_COUNT; i++) if (c.v[i] != d.v[i]) { fprintf(stderr, "  %s\n", config_name((config_id)i)); CHECK(0); }
+  CHECK(strcmp(c.content_dir, d.content_dir) == 0 && strcmp(c.var_dir, d.var_dir) == 0);
+  CHECK_OK(file_read_all("DESIGN.md", 1u << 24, &text, &len));
+  buf_clear(&all);
+  buf_add(&all, text, len);
+  buf_add_c(&all, 0);
+  free(text);
+  for (i = 0; i < CFG_COUNT; i++) {
+    char name[80];
+    (void)snprintf(name, sizeof name, "`%s`", config_name((config_id)i));
+    if (!strstr(all.data, name)) { fprintf(stderr, "  not in DESIGN.md: %s\n", name); CHECK(0); }
+  }
+  buf_free(&p);
+  buf_free(&all);
+}
+
 const test_case suite_config[] = {
   { "reads", t_reads, T_SWEEP },
   { "rejects_whole", t_rejects_whole, T_PLAIN },
   { "lists_every_problem", t_lists_every_problem, T_PLAIN },
   { "limits", t_limits, T_PLAIN },
   { "file", t_file, T_SWEEP },
+  { "shown", t_shown, T_PLAIN },
   { NULL, NULL, 0 }
 };

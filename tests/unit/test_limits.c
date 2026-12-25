@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * What happens at the limits of a whole server: memory, time and queues. Each
  * is reached on purpose, and afterwards the game must go on.

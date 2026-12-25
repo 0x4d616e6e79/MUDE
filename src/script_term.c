@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The terminal, as scripts see it: writing, layout and questions. Nothing here
  * tells a script what the client can do unless it asks. DESIGN.md section 7.4.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Rate limits, per-address counts and address bans. */
 #ifndef MUD_RATELIMIT_H
 #define MUD_RATELIMIT_H

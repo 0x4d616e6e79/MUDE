@@ -92,12 +92,13 @@ macOS differs in ways that Linux does not show:
 
 ```
 mud/
-  DESIGN.md  CLAUDE.md  Makefile
+  README.md  DESIGN.md  CLAUDE.md  Makefile
+  LICENSE                the GNU General Public License, version 2
   .github/workflows/     the tests on Linux and macOS (section 17)
-  mud.conf.lua           configuration
+  mud.conf.lua           configuration: every setting with its default
   src/                   the core
   tests/                 unit/  fuzz/  corpus/  soak/
-  third_party/           lua/  sqlite/  argon2/
+  third_party/           lua/  sqlite/  argon2/, each with its license
   content/               objects/  commands/  lib/  maps/  chargen.lua  prompt.lua
   setup/                 stunnel, systemd and launchd files, and how to run a server
   var/                   database, logs, backups (not in version control)
@@ -113,6 +114,8 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
 | People | `auth`, `common_passwords.h`, `audit`, `account`, `character`, `signin` | Who players are. `auth` checks and hashes passwords on its own thread; `character` brings characters into the world and out of it; `signin` is the dialogue from the first question to the account menu. Character generation itself is a script task |
 | Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `admin_server`, `admin_people`, `admin_net`, `admin_world`, `admin_script`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration: `admin` is the dispatcher with all its checks, the others hold the commands. Main loop |
+
+**License.** Everything outside of `third_party/` is under the GNU General Public License, version 2 only, and every file that can hold a comment begins with `SPDX-License-Identifier: GPL-2.0-only`. A library must be under terms that fit: Lua (MIT) and SQLite (public domain) do, and argon2 is used under CC0, because its other license, Apache 2.0, does not go together with version 2.
 
 A file must not be called `limits.h`: it would hide the system header that Lua needs.
 
@@ -1215,6 +1218,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 Two modes, DEBUG and RELEASE, chosen by one macro. DEBUG adds assertions, fault injection and sanitizers. Checks that protect against bad input are in both.
 
 ```makefile
+# SPDX-License-Identifier: GPL-2.0-only
 # See DESIGN.md, section 17.
 
 MODE := debug
