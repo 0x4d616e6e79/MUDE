@@ -466,6 +466,16 @@ err pc_leave(world *w, pc *p)
   return pc_fact(w, ACT_LEAVE, p, &at, region);
 }
 
+void pc_remove(world *w, pc *p)
+{
+  ASSERT(w->log.depth == 0);
+  if (p->gone) return;
+  pc_unlink(p);
+  link_remove(&p->all);
+  idmap_remove(&w->pcs, &p->by_id);
+  p->gone = 1;
+}
+
 err pc_move(world *w, pc *p, const cellpos *to)
 {
   static const undo_ops ops = { pc_moved_back, NULL };

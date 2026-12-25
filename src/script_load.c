@@ -88,7 +88,7 @@ void free_files(script *s, file_set *set)
 
 /* object { } --------------------------------------------------------------- */
 
-static script_file *opening(lua_State *L, int kind, const char *what)
+script_file *opening(lua_State *L, int kind, const char *what)
 {
   script_file *f = script_of(L)->opening;
   if (!f || f->kind != kind) luaL_error(L, "%s can only be used while a file of that kind loads", what);
@@ -344,7 +344,8 @@ static int l_use(lua_State *L)
 void open_loader(lua_State *L)
 {
   static const luaL_Reg fns[] = {
-    { "object", l_object }, { "listen", l_listen }, { "command", l_command }, { "use", l_use }, { NULL, NULL }
+    { "object", l_object }, { "listen", l_listen }, { "command", l_command }, { "use", l_use }, { "map", make_map },
+    { NULL, NULL }
   };
   luaL_setfuncs(L, fns, 0);
 }
@@ -498,7 +499,7 @@ err load_file(script *s, const char *path, int kind, script_file **out)
   return ERR_OK;
 }
 
-static err load_with_limits(script *s, const char *path, int kind)
+err load_with_limits(script *s, const char *path, int kind)
 {
   script_file *f;
   err e;

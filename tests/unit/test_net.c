@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 
+#include "client.h"
 #include "log.h"
 #include "markup.h"
 #include "net.h"
@@ -408,40 +409,6 @@ static void echo_round(echo *e, int wait_ms)
   net_flush(&e->n, now);
 }
 
-typedef struct client {
-  int fd;
-  buffer in;       /* everything received */
-  int eof;
-} client;
-
-static err client_open(client *c, unsigned port)
-{
-  memset(c, 0, sizeof *c);
-  buf_init(&c->in, MEM_GENERAL, 0);
-  c->fd = -1;
-  return net_connect_loopback(port, &c->fd);
-}
-
-static void client_close(client *c) { net_close(c->fd); c->fd = -1; buf_free(&c->in); }
-
-static void client_read(client *c)
-{
-  char b[4096];
-  long n;
-  if (c->eof || c->fd < 0) return;
-  while ((n = net_read(c->fd, b, sizeof b)) > 0) buf_add(&c->in, b, (size_t)n);
-  if (n == NET_EOF || n == NET_ERROR) c->eof = 1;
-}
-
-static void client_send(client *c, const char *p, size_t n) { (void)net_write(c->fd, p, n); }
-
-static int client_saw(const client *c, const char *z)
-{
-  size_t n = strlen(z), i;
-  for (i = 0; i + n <= c->in.len; i++) if (memcmp(c->in.data + i, z, n) == 0) return 1;
-  return 0;
-}
-
 /* Pumps until the client has seen the text, or gives up. */
 static int wait_for(echo *e, client *c, const char *z)
 {
@@ -461,10 +428,6 @@ static int wait_eof(echo *e, client *c)
   for (i = 0; i < 400 && !c->eof; i++) { echo_round(e, 5); client_read(c); }
   return c->eof;
 }
-
-#define SEND(c, lit) client_send((c), (lit), sizeof(lit) - 1)
-/* Answers every question, so negotiation is over at once. */
-#define SETTLE(c) SEND(c, "\377\374\037\377\374\030")
 
 static void t_echo(void)
 {

@@ -237,10 +237,12 @@ struct world {
   event *facts;                        /* waiting to be heard */
   size_t fact_first, fact_count, fact_cap;
   unsigned facts_heard;
+  unsigned facts_extra;                /* more than act.queue_max, for a map import */
 
   void *script;
   handler_fn run_handler;
   int (*tired)(void *script);          /* asked inside long loops: stop now? */
+  void (*guard)(void *script, int on); /* limits for handlers; around every command */
 
   /* Fills a new chunk: ERR_NOT_FOUND when nothing is stored, ERR_CORRUPT when
    * it cannot be read. NULL when there is no storage. */
@@ -285,7 +287,10 @@ void object_def_free(object_def *def);
 /* ERR_BUSY while a copy or the script exists. */
 err object_delete(world *w, object *o);
 int object_name_valid(const char *p, size_t n);
-int player_name_valid(const char *p, size_t n);       /* Alice: 2 to 20 letters */
+#define PLAYER_NAME_MAX 16
+int player_name_valid(const char *p, size_t n);       /* Alice: 3 to 16 letters, none reserved */
+/* aLICE becomes Alice. 0 if it cannot be a name. */
+int player_name_fix(const char *p, size_t n, char out[PLAYER_NAME_MAX]);
 /* The bit for a tag. 0 when it is unknown and make is 0, or the 64 are used. */
 uint64_t tag_bit(world *w, const char *p, size_t n, int make, err *e);
 /* ACT_UNKNOWN when nothing listens to it. */
@@ -368,6 +373,7 @@ err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok);
 
 err pc_enter(world *w, pc *p, const cellpos *at);                  /* into the world */
 err pc_leave(world *w, pc *p);
+void pc_remove(world *w, pc *p);                                   /* between commands: cannot fail, tells nobody */
 err pc_move(world *w, pc *p, const cellpos *to);
 
 /* Sight and paths (sight.c) ------------------------------------------------ */

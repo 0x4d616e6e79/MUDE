@@ -88,6 +88,7 @@ struct script {
   /* Limits */
   lmud_steps steps;
   int running;                   /* inside a command or a load */
+  int guarding;                  /* the limits were set for a command from the core */
   int tripped;                   /* 1: this handler must end, 2: the whole command */
   const char *trip_text;
   uint64_t deadline_us;
@@ -128,6 +129,8 @@ struct script {
   vtable *held;                  /* the values a search compares */
   seen_list seen;
   size_t said;                   /* bytes of output in this command */
+
+  struct map_plan *plan;         /* what the map file being read describes */
 
   uint64_t trace_id, trace_until;
   void (*trace_fn)(void *ctx, const char *p, size_t n);
@@ -198,6 +201,14 @@ void free_files(script *s, file_set *f);
 void open_loader(lua_State *L);
 /* Runs one file in a new environment. What is wrong goes to s->problems. */
 err load_file(script *s, const char *path, int kind, script_file **out);
+/* The same with limits of its own, unless another file loaded it already. */
+err load_with_limits(script *s, const char *path, int kind);
 void add_problem(script *s, const char *path, const char *text);
+/* The file of this kind whose main chunk runs now. Raises when there is none. */
+script_file *opening(lua_State *L, int kind, const char *what);
+
+/* script_map.c */
+int make_map(lua_State *L);                            /* map { } */
+int term_draw_map(lua_State *L);
 
 #endif

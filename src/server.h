@@ -1,0 +1,26 @@
+/* Everything together: the main loop, and what a line of input means. */
+#ifndef MUD_SERVER_H
+#define MUD_SERVER_H
+
+#include "config.h"
+#include "net.h"
+#include "script.h"
+
+typedef struct server server;
+
+/* Opens everything in order. When a step fails the earlier ones are undone and
+ * why says what is wrong. The configuration is copied. */
+err server_open(server **out, const config *cfg, buffer *why);
+void server_close(server *v);
+/* Runs until it is told to stop. */
+void server_run(server *v);
+void server_stop(server *v);
+/* One round of the main loop, waiting at most this long. */
+void server_round(server *v, int wait_ms);
+
+unsigned server_port(const server *v);
+world *server_world(server *v);
+network *server_net(server *v);
+wake_pipe *server_wake(server *v);
+
+#endif

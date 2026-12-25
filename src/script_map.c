@@ -1,0 +1,388 @@
+/*
+ * Map files. map { } only describes; the import happens afterwards, as one
+ * command, so that a map is there completely or not at all.
+ */
+#include "script_int.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "mapview.h"
+#include "platform_time.h"
+#include "utf8.h"
+
+#define BLOCKS_MAX 256u
+#define SYMBOLS_MAX 256u
+#define THINGS_MAX 32u
+#define ROWS_MAX 4096u
+#define PROBLEMS_MAX 20u
+
+typedef struct symbol { uint32_t cp; supply *things; uint32_t count; } symbol;
+
+typedef struct block {
+  cellpos origin;
+  str *region;                   /* NULL: leave the region alone */
+  symbol *symbols;
+  uint32_t symbol_count;
+  str **rows;
+  uint32_t row_count;
+} block;
+
+typedef struct map_plan { block *v[BLOCKS_MAX]; size_t count; } map_plan;
+
+static void free_plan(map_plan *p)
+{
+  size_t i;
+  uint32_t k;
+  for (i = 0; i < p->count; i++) {
+    block *b = p->v[i];
+    for (k = 0; k < b->symbol_count; k++) {
+      object_def d;
+      memset(&d, 0, sizeof d);
+      d.supplies = b->symbols[k].things;
+      d.supply_count = b->symbols[k].count;
+      object_def_free(&d);
+    }
+    for (k = 0; k < b->row_count; k++) str_unref(b->rows[k]);
+    str_unref(b->region);
+    mem_free(b->symbols);
+    mem_free(b->rows);
+    mem_free(b);
+  }
+  p->count = 0;
+}
+
+/* map { } ------------------------------------------------------------------ */
+
+static void read_origin(lua_State *L, block *b)
+{
+  static const char *const axes[] = { "x", "y", "z" };
+  lua_Integer v[3];
+  int i;
+  if (lua_getfield(L, 1, "origin") != LUA_TTABLE) luaL_error(L, "map needs origin = { x =, y =, z = }");
+  for (i = 0; i < 3; i++) {
+    v[i] = 0;
+    if (lua_getfield(L, -1, axes[i]) == LUA_TNIL && i == 2) { lua_pop(L, 1); continue; }
+    if (!lua_isinteger(L, -1)) luaL_error(L, "origin.%s must be a whole number", axes[i]);
+    v[i] = lua_tointeger(L, -1);
+    if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) luaL_error(L, "origin is outside the world");
+    lua_pop(L, 1);
+  }
+  b->origin.x = (int32_t)v[0];
+  b->origin.y = (int32_t)v[1];
+  b->origin.z = (int32_t)v[2];
+  if (!cell_valid(&b->origin)) luaL_error(L, "origin is outside the world");
+  lua_pop(L, 1);
+}
+
+static void read_legend(lua_State *L, block *b)
+{
+  if (lua_getfield(L, 1, "legend") != LUA_TTABLE) luaL_error(L, "map needs a legend = { }");
+  b->symbols = mem_zalloc(MEM_GENERAL, SYMBOLS_MAX * sizeof *b->symbols);
+  if (!b->symbols) raise_err(L, ERR_NOMEM, "cannot read the map");
+  lua_pushnil(L);
+  while (lua_next(L, -2)) {
+    size_t n;
+    const char *z = lua_type(L, -2) == LUA_TSTRING ? lua_tolstring(L, -2, &n) : NULL;
+    const char *why = "";
+    symbol *y;
+    uint32_t cp = 0;
+    int valid = 0;
+    err e;
+    if (!z || n == 0 || utf8_next(z, n, &cp, &valid) != n || !valid || cp <= ' ') luaL_error(L, "every key of the legend must be one character, and not a space");
+    if (b->symbol_count == SYMBOLS_MAX) luaL_error(L, "the legend has more than %d symbols", (int)SYMBOLS_MAX);
+    if (lua_type(L, -1) == LUA_TSTRING) { lua_createtable(L, 1, 0); lua_insert(L, -2); lua_rawseti(L, -2, 1); }
+    y = &b->symbols[b->symbol_count++];
+    y->cp = cp;
+    e = to_supplies(L, lua_gettop(L), &y->things, &y->count, &why);
+    if (e != ERR_OK) luaL_error(L, "legend '%s' %s", z, e == ERR_ARG ? why : err_text(e));
+    if (y->count == 0 || y->count > THINGS_MAX) luaL_error(L, "legend '%s' needs a terrain and at most %d things on it", z, (int)THINGS_MAX - 1);
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
+static void read_rows(lua_State *L, block *b)
+{
+  lua_Integer i, n;
+  if (lua_getfield(L, 1, "rows") != LUA_TTABLE) luaL_error(L, "map needs rows = { }");
+  n = luaL_len(L, -1);
+  if (n < 1 || n > (lua_Integer)ROWS_MAX) luaL_error(L, "a map needs 1 to %d rows", (int)ROWS_MAX);
+  b->rows = mem_zalloc(MEM_GENERAL, (size_t)n * sizeof *b->rows);
+  if (!b->rows) raise_err(L, ERR_NOMEM, "cannot read the map");
+  for (i = 1; i <= n; i++) {
+    size_t len;
+    const char *z;
+    if (lua_geti(L, -1, i) != LUA_TSTRING) luaL_error(L, "row %d is not text", (int)i);
+    z = lua_tolstring(L, -1, &len);
+    b->rows[b->row_count] = str_new(z, len);
+    if (!b->rows[b->row_count]) raise_err(L, ERR_NOMEM, "cannot read the map");
+    b->row_count++;
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
+int make_map(lua_State *L)
+{
+  static const char *const keys[] = { "origin", "region", "legend", "rows" };
+  map_plan *plan = script_of(L)->plan;
+  block *b;
+  (void)opening(L, FILE_MAP, "map");
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 1);
+  lua_pushnil(L);
+  while (lua_next(L, 1)) {
+    size_t i;
+    lua_pop(L, 1);
+    for (i = 0; i < ARRAY_LEN(keys) && !(lua_type(L, -1) == LUA_TSTRING && strcmp(lua_tostring(L, -1), keys[i]) == 0); i++) {}
+    if (i == ARRAY_LEN(keys)) return luaL_error(L, "map has no '%s'", luaL_tolstring(L, -1, NULL));
+  }
+  if (plan->count == BLOCKS_MAX) return luaL_error(L, "a file can have at most %d maps", (int)BLOCKS_MAX);
+  b = mem_zalloc(MEM_GENERAL, sizeof *b);
+  if (!b) return raise_err(L, ERR_NOMEM, "cannot read the map");
+  plan->v[plan->count++] = b;                             /* from here on the plan frees it */
+  read_origin(L, b);
+  if (lua_getfield(L, 1, "region") != LUA_TNIL) {
+    size_t n;
+    const char *z = luaL_checklstring(L, -1, &n);
+    b->region = str_new(z, n);
+    if (!b->region) return raise_err(L, ERR_NOMEM, "cannot read the map");
+  }
+  read_legend(L, b);
+  read_rows(L, b);
+  return 0;
+}
+
+/* Walking over the plan ---------------------------------------------------- */
+
+typedef struct counts { uint64_t cells, terrain, regions, placed, before; cellpos low, high; } counts;
+
+typedef struct importing {
+  script *s;
+  const map_plan *plan;
+  const map_hooks *hooks;
+  const char *name;
+  int doing;
+  counts c;
+} importing;
+
+static object *object_named(world *w, const str *name) { return object_find(w, name->data, name->len); }
+
+static const symbol *symbol_of(const block *b, uint32_t cp)
+{
+  uint32_t i;
+  for (i = 0; i < b->symbol_count; i++) if (b->symbols[i].cp == cp) return &b->symbols[i];
+  return NULL;
+}
+
+static err place(importing *im, const cellpos *at, const symbol *y)
+{
+  world *w = im->s->w;
+  const map_hooks *h = im->hooks;
+  uint32_t i, was = 0;
+  err e;
+  for (i = 1; i < y->count; i++)                          /* ask first: one map may put two of a kind here */
+    if (h && h->placed && h->placed(h->ctx, im->name, at, y->things[i].object)) was |= (uint32_t)1 << i;
+  for (i = 1; i < y->count; i++) {
+    container *in;
+    ref *r;
+    if (was & ((uint32_t)1 << i)) { im->c.before++; continue; }
+    im->c.placed++;
+    if (!im->doing) continue;
+    e = cell_container(w, at, &in);
+    if (e == ERR_OK) e = ref_create(w, in, object_named(w, y->things[i].object), y->things[i].mods, y->things[i].count, &r);
+    if (e == ERR_OK && h && h->place) e = h->place(h->ctx, im->name, at, y->things[i].object);
+    if (e != ERR_OK) return e;
+  }
+  return ERR_OK;
+}
+
+static err do_cell(importing *im, const block *b, const cellpos *at, const symbol *y)
+{
+  world *w = im->s->w;
+  object *floor = object_named(w, y->things[0].object), *region = b->region ? object_named(w, b->region) : NULL;
+  chunk *c;
+  counts *n = &im->c;
+  err e = chunk_get(w, at, &c);
+  if (e != ERR_OK) return e;
+  if (c->broken) return ERR_CORRUPT;
+  if (n->cells++ == 0) n->low = n->high = *at;
+  if (at->x < n->low.x) n->low.x = at->x;
+  if (at->y < n->low.y) n->low.y = at->y;
+  if (at->z < n->low.z) n->low.z = at->z;
+  if (at->x > n->high.x) n->high.x = at->x;
+  if (at->y > n->high.y) n->high.y = at->y;
+  if (at->z > n->high.z) n->high.z = at->z;
+  if (cell_terrain(w, c, chunk_index(at)) != floor) {
+    n->terrain++;
+    if (im->doing) e = cell_set_terrain(w, at, floor, y->things[0].mods);
+  }
+  if (e == ERR_OK && region && cell_region(w, c, chunk_index(at)) != region) {
+    n->regions++;
+    if (im->doing) e = cell_set_region(w, at, region);
+  }
+  return e == ERR_OK ? place(im, at, y) : e;
+}
+
+static err walk(void *ctx)
+{
+  importing *im = ctx;
+  size_t i;
+  uint32_t row;
+  err e = ERR_OK;
+  memset(&im->c, 0, sizeof im->c);
+  for (i = 0; i < im->plan->count; i++) {
+    const block *b = im->plan->v[i];
+    for (row = 0; row < b->row_count; row++) {
+      const char *p = b->rows[row]->data;
+      size_t left = b->rows[row]->len;
+      cellpos at = b->origin;
+      at.y += (int32_t)row;
+      for (; left > 0; at.x++) {
+        uint32_t cp;
+        size_t n = utf8_next(p, left, &cp, NULL);
+        p += n;
+        left -= n;
+        if (cp == ' ') continue;
+        e = do_cell(im, b, &at, symbol_of(b, cp));
+        if (e != ERR_OK) return e;
+        if (im->s->w->tired && im->s->w->tired(im->s->w->script)) return ERR_TIMEOUT;
+      }
+    }
+  }
+  return ERR_OK;
+}
+
+/* Everything that would make an import fail and can be known now. */
+static err check_plan(script *s, const char *path, const map_plan *plan)
+{
+  size_t i, bad = 0;
+  uint32_t k, t;
+  char text[200];
+  if (plan->count == 0) { add_problem(s, path, "there is no map { } in this file"); return ERR_SCRIPT; }
+  for (i = 0; i < plan->count && bad < PROBLEMS_MAX; i++) {
+    const block *b = plan->v[i];
+    const object *o = b->region ? object_named(s->w, b->region) : NULL;
+    if (b->region && (!o || !o->has_def)) { (void)snprintf(text, sizeof text, "there is no region '%.60s'", b->region->data); add_problem(s, path, text); bad++; }
+    for (k = 0; k < b->symbol_count; k++) for (t = 0; t < b->symbols[k].count && bad < PROBLEMS_MAX; t++) {
+      const str *name = b->symbols[k].things[t].object;
+      o = object_named(s->w, name);
+      if (o && o->has_def) continue;
+      (void)snprintf(text, sizeof text, "there is no object '%.60s'", name->data);
+      add_problem(s, path, text);
+      bad++;
+    }
+    for (k = 0; k < b->row_count && bad < PROBLEMS_MAX; k++) {
+      const char *p = b->rows[k]->data;
+      size_t left = b->rows[k]->len;
+      cellpos at = b->origin;
+      at.y += (int32_t)k;
+      for (; left > 0 && bad < PROBLEMS_MAX; at.x++) {
+        uint32_t cp;
+        size_t n = utf8_next(p, left, &cp, NULL);
+        if (cp != ' ' && !symbol_of(b, cp)) {
+          (void)snprintf(text, sizeof text, "row %u, column %u: '%.*s' is not in the legend", (unsigned)k + 1, (unsigned)(at.x - b->origin.x) + 1, (int)n, p);
+          add_problem(s, path, text);
+          bad++;
+        } else if (cp != ' ' && !cell_valid(&at)) { add_problem(s, path, "the map goes over the edge of the world"); bad++; break; }
+        p += n;
+        left -= n;
+      }
+    }
+  }
+  return bad ? ERR_SCRIPT : ERR_OK;
+}
+
+static void add_report(buffer *out, const importing *im)
+{
+  const counts *c = &im->c;
+  buf_addf(out, "%s: %lu cells from (%ld, %ld, %ld) to (%ld, %ld, %ld)\n", im->name, UL(c->cells), (long)c->low.x, (long)c->low.y,
+           (long)c->low.z, (long)c->high.x, (long)c->high.y, (long)c->high.z);
+  buf_addf(out, "terrain %s: %lu, regions %s: %lu, objects placed: %lu, placed before: %lu\n", im->doing ? "changed" : "to change", UL(c->terrain),
+           im->doing ? "changed" : "to change", UL(c->regions), UL(c->placed), UL(c->before));
+}
+
+err script_map(script *s, const char *name, int import, const map_hooks *hooks, buffer *report)
+{
+  map_plan *plan;
+  importing im;
+  char path[128];
+  err e;
+  if (!object_name_valid(name, strlen(name))) { buf_add_z(report, "that is not the name of a map\n"); return ERR_ARG; }
+  plan = mem_zalloc(MEM_GENERAL, sizeof *plan);
+  if (!plan) return ERR_NOMEM;
+  (void)snprintf(path, sizeof path, "maps/%s.lua", name);
+  s->problems = report;
+  s->staging = 1;
+  s->plan = plan;
+  e = load_with_limits(s, path, FILE_MAP);
+  s->plan = NULL;
+  free_files(s, &s->staged);
+  s->staging = 0;
+  if (e == ERR_OK) e = check_plan(s, path, plan);
+  s->problems = NULL;
+  memset(&im, 0, sizeof im);
+  im.s = s;
+  im.plan = plan;
+  im.hooks = hooks;
+  im.name = name;
+  if (e == ERR_OK) {
+    e = walk(&im);                                        /* counts, and loads the chunks */
+    if (e == ERR_OK && import) {
+      im.doing = 1;
+      limits_begin(s);
+      s->deadline_us += 2000000u;                         /* it is rare, and the size of a map is known */
+      s->left_command *= 10;
+      s->w->facts_extra = (unsigned)(im.c.cells * 2 + im.c.placed * 8);
+      e = world_command(s->w, 0, 0, walk, &im);
+      s->w->facts_extra = 0;
+      limits_end(s);
+    }
+    if (e == ERR_OK) add_report(report, &im);
+    else buf_addf(report, "%s: nothing was changed: %s\n", name, err_text(e));
+  }
+  free_plan(plan);
+  mem_free(plan);
+  return e;
+}
+
+/* pc:draw_map{ distance = 8, at = location } ------------------------------- */
+
+int term_draw_map(lua_State *L)
+{
+  script *s = script_of(L);
+  world *w = need_world(L);
+  const container *c = check_character(L, 1);
+  uint64_t whom = term_of(c);
+  const session *se = term_session(s, whom);
+  term_caps caps;
+  cellpos at;
+  lua_Integer radius;
+  err e;
+  lua_settop(L, 2);
+  if (!lua_isnil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
+  if (se) caps = se->caps; else caps_default(&caps);
+  radius = (lua_Integer)map_fits(&caps);
+  if (radius > 8) radius = 8;
+  if (!container_where(c, &at)) return luaL_error(L, "this character is not on the map");
+  if (!lua_isnil(L, 2)) {
+    if (lua_getfield(L, 2, "distance") != LUA_TNIL) radius = luaL_checkinteger(L, -1);
+    if (radius < 1) return luaL_error(L, "distance must be above 0");
+    if (radius > s->cfg->v[CFG_ACT_DISTANCE_MAX]) radius = (lua_Integer)s->cfg->v[CFG_ACT_DISTANCE_MAX];
+    if (lua_getfield(L, 2, "at") != LUA_TNIL) {
+      const proxy *p = to_proxy(L, -1);
+      if (!p || p->kind != P_LOCATION || ID_KIND(p->id) != ID_CELL) return luaL_error(L, "at must be a location on the map");
+      at = cell_of_id(p->id);
+    }
+  }
+  if (!se) { lua_settop(L, 1); return 1; }
+  buf_clear(&s->out);
+  if (caps.reader || caps.no_map) e = map_describe(w, &at, c->by_id.id, (unsigned)radius, &s->out);
+  else e = map_draw(w, &at, c->by_id.id, (unsigned)radius, &caps, &s->out);
+  if (e == ERR_OK) e = tell_later(s, whom, SAY_LINE, s->out.data, s->out.len);
+  buf_clear(&s->out);
+  if (e != ERR_OK) return raise_err(L, e, "cannot draw the map");
+  lua_settop(L, 1);
+  return 1;
+}

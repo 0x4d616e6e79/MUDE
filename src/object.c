@@ -16,10 +16,25 @@ int object_name_valid(const char *p, size_t n)
 
 int player_name_valid(const char *p, size_t n)
 {
+  static const char *const taken[] = { "New", "Here", "All", "None" };   /* they mean something in commands */
   size_t i;
-  if (n < 2 || n > 20 || p[0] < 'A' || p[0] > 'Z') return 0;
+  if (n < 3 || n > PLAYER_NAME_MAX || p[0] < 'A' || p[0] > 'Z') return 0;
   for (i = 1; i < n; i++) if (p[i] < 'a' || p[i] > 'z') return 0;
+  for (i = 0; i < ARRAY_LEN(taken); i++) if (strlen(taken[i]) == n && memcmp(taken[i], p, n) == 0) return 0;
   return 1;
+}
+
+int player_name_fix(const char *p, size_t n, char out[PLAYER_NAME_MAX])
+{
+  size_t i;
+  if (n < 3 || n > PLAYER_NAME_MAX) return 0;
+  for (i = 0; i < n; i++) {
+    char c = p[i];
+    if (i == 0 && c >= 'a' && c <= 'z') c = (char)(c - 32);
+    if (i > 0 && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    out[i] = c;
+  }
+  return player_name_valid(out, n);
 }
 
 static size_t name_slot(const world *w, const char *p, size_t n)

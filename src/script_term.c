@@ -895,24 +895,16 @@ static int term_pause(lua_State *L)
 static int asked_name(lua_State *L, int status, lua_KContext ctx)
 {
   script *s = script_of(L);
-  size_t n, i;
+  size_t n;
   const char *p = lua_tolstring(L, -1, &n);
-  char name[24];
-  const char *why = "A name has 2 to 20 letters and nothing else.";
+  char name[PLAYER_NAME_MAX];
+  const char *why = "A name has 3 to 16 letters and nothing else.";
   err e;
   (void)status;
   (void)ctx;
-  if (n >= 2 && n <= 20) {
-    for (i = 0; i < n; i++) {
-      char c = p[i];
-      if (i == 0 && c >= 'a' && c <= 'z') c = (char)(c - 32);
-      if (i > 0 && c >= 'A' && c <= 'Z') c = (char)(c + 32);
-      name[i] = c;
-    }
-    if (player_name_valid(name, n)) {
-      if (!s->hooks.name_free || s->hooks.name_free(s->hooks.ctx, name, n)) { lua_pushlstring(L, name, n); return 1; }
-      why = "That name is taken.";
-    }
+  if (player_name_fix(p, n, name)) {
+    if (!s->hooks.name_free || s->hooks.name_free(s->hooks.ctx, name, n)) { lua_pushlstring(L, name, n); return 1; }
+    why = "That name is taken.";
   }
   e = tell_later(s, check_term(L), SAY_LINE, why, strlen(why));
   if (e != ERR_OK) return raise_err(L, e, "cannot ask");
@@ -938,7 +930,8 @@ void add_terminal(lua_State *L, int methods)
     { "tell", term_tell }, { "write", term_write }, { "page", term_page }, { "clear", term_clear },
     { "bell", term_bell }, { "set_screen", term_set_screen }, { "ask", term_ask },
     { "ask_number", term_ask_number }, { "confirm", term_confirm }, { "menu", term_menu },
-    { "ask_lines", term_ask_lines }, { "pause", term_pause }, { "ask_name", term_ask_name }, { NULL, NULL }
+    { "ask_lines", term_ask_lines }, { "pause", term_pause }, { "ask_name", term_ask_name },
+    { "draw_map", term_draw_map }, { NULL, NULL }
   };
   size_t i;
   lua_pushvalue(L, methods);

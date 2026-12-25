@@ -100,7 +100,7 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db` | SQLite, save batches, writer thread, backups |
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
-| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight` | Tiles, references, activity |
+| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview` | Tiles, references, activity, and the map as a character sees it |
 | People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
 | Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration, main loop |
 
@@ -425,7 +425,7 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `rule(title, { color })` | A line across the screen |
 | `page(text)` | Long text, one screen at a time |
 | `clear()`, `bell()` | Clear the screen; ring the bell |
-| `draw_map()` | Section 10.5 |
+| `draw_map{ distance, at }` | The map around the character, or around another location. Both are optional; section 10.5 |
 | `screen` | `width`, `height`, `colors`, `utf8`, `reader`, `map`, for the few scripts that care |
 | `set_screen{ }` | Let a player override what their client reported |
 
@@ -689,6 +689,11 @@ map {
 
 `origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the cell alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before.
 
+- A file may contain several `map { }` blocks, for example one per floor. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
+- Everything is checked first: unknown objects, symbols missing from the legend and cells outside the world are reported with their row and column, and nothing changes.
+- The import is one command, with more time and room for events than a player's. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
+- When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once.
+
 ## 10. Network, input and output
 
 ### 10.1 Connections
@@ -743,7 +748,9 @@ Refuse every other option once, then ignore repeats so negotiation cannot loop.
 - **Text that came from a player must never be read as markup.** The API gives scripts player text already escaped, and escaping happens once.
 - Byte 255 is sent doubled.
 - Output waits in a per-session buffer. Past `net.output_max`, disconnect that session. A script never waits for the network.
-- `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`.
+- `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`. The character itself is `@` in white, others are `@` in cyan.
+- Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A glyph that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
+- The prompt comes after the output of a command, and not before the next question of a command that is still running.
 - When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction.
 
 ## 11. Sessions, accounts and characters
@@ -957,11 +964,11 @@ They talk through fixed-size queues guarded by a mutex and a condition variable.
 1. `poll` until a socket is ready, a helper has a result, or a tick is due.
 2. Accept connections; read ready sockets.
 3. Handle results from helpers.
-4. Run commands round-robin, one per session per round, until there are none or the time slice is used.
+4. Continue commands that were waiting, then run new ones round-robin, one per session per round, until there are none or the time slice is used.
 5. On each tick (100 ms): fire due timers within their own time slice, refill rate limits, check idle sessions, end holds, start a save batch if due.
 6. Send waiting output.
 
-Use the monotonic clock everywhere except for recorded dates.
+Use the monotonic clock everywhere except for recorded dates. World time advances by at most one second per round, so that after the machine was suspended not everything comes due at once.
 
 ### 13.3 Memory limits
 

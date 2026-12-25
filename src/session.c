@@ -74,7 +74,7 @@ void session_tell_z(session *s, const char *z) { session_tell(s, z, strlen(z)); 
 void session_prompt(session *s, const char *p, size_t n)
 {
   if (s->dead) return;
-  if (s->midline) buf_add(&s->out, "\r\n", 2);
+  if (s->midline || s->at_prompt) buf_add(&s->out, "\r\n", 2);
   out_render(&s->out, &s->caps, p, n);
   s->midline = 0;
   s->at_prompt = 1;

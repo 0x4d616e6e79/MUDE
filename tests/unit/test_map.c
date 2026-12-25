@@ -1,0 +1,428 @@
+/* Map files, and what a character sees of the map. */
+#include "stage.h"
+
+#include <stdlib.h>
+
+#include "platform_time.h"
+
+/* Remembers placements, as the database will. */
+typedef struct memory_of { cellpos at[64]; const str *what[64]; unsigned count, asked; } memory_of;
+
+static int was_placed(void *ctx, const char *map, const cellpos *at, const str *object)
+{
+  memory_of *m = ctx;
+  unsigned i;
+  (void)map;
+  m->asked++;
+  for (i = 0; i < m->count; i++) if (cell_same(&m->at[i], at) && str_is(m->what[i], object->data, object->len)) return 1;
+  return 0;
+}
+
+static err place_it(void *ctx, const char *map, const cellpos *at, const str *object)
+{
+  memory_of *m = ctx;
+  (void)map;
+  if (m->count == 64) return ERR_FULL;
+  m->at[m->count] = *at;
+  m->what[m->count++] = str_ref((str *)object);
+  return ERR_OK;
+}
+
+static void forget_all(memory_of *m) { while (m->count) str_unref((str *)m->what[--m->count]); }
+
+static void basic_content(stage *g)
+{
+  static const char *const things[] = {
+    "object { id = 'floor', name = 'floor', glyph = '.' }",
+    "object { id = 'wall', name = 'wall', glyph = '#', blocks_move = true, blocks_actions = true }",
+    "object { id = 'inn', name = 'Inn' }",
+    "object { id = 'cup', name = 'cup', tags = { 'item' }, glyph = 'u' }",
+    "object { id = 'den', name = 'den' }",
+    "listen { activity = 'create', scope = 'self', handler = 'c' }",
+    "function c(self) self:spawn('rat') end",
+    "object { id = 'rat', name = 'rat', glyph = 'r', carries = { 'cup' } }", NULL
+  };
+  static const char *const files[] = { "floor", "wall", "inn", "cup", "den", "den", "den", "rat" };
+  char path[64], text[400];
+  unsigned i;
+  text[0] = 0;
+  for (i = 0; things[i]; i++) {
+    strcat(text, things[i]);
+    strcat(text, "\n");
+    if (things[i + 1] && strcmp(files[i], files[i + 1]) == 0) continue;
+    (void)snprintf(path, sizeof path, "objects/%s.lua", files[i]);
+    stage_file(g, path, text);
+    text[0] = 0;
+  }
+}
+
+static err import_as(stage *g, const char *name, int import, memory_of *m, const char *want)
+{
+  map_hooks h;
+  buffer b;
+  err e;
+  h.ctx = m;
+  h.placed = was_placed;
+  h.place = place_it;
+  buf_init(&b, MEM_GENERAL, 0);
+  e = script_map(g->s, name, import, m ? &h : NULL, &b);
+  buf_add_c(&b, 0);
+  if (want && b.data) CHECK_SEES(b.data, want);
+  buf_free(&b);
+  return e;
+}
+
+static object *terrain_at(stage *g, int x, int y, int z)
+{
+  cellpos p;
+  chunk *c;
+  p.x = x;
+  p.y = y;
+  p.z = z;
+  CHECK_OK(chunk_get(&g->w, &p, &c));
+  return cell_terrain(&g->w, c, chunk_index(&p));
+}
+
+static int is_named(const object *o, const char *z) { return o ? str_is(o->name, z, strlen(z)) : z[0] == 0; }
+
+static unsigned things_at(stage *g, int x, int y, int z)
+{
+  cellpos p;
+  chunk *c;
+  const ref *r;
+  unsigned n = 0;
+  p.x = x;
+  p.y = y;
+  p.z = z;
+  CHECK_OK(chunk_get(&g->w, &p, &c));
+  if (!c->at[chunk_index(&p)]) return 0;
+  for (r = c->at[chunk_index(&p)]->first; r; r = r->next) n++;
+  return n;
+}
+
+static void t_import(void)
+{
+  static const char *const files[] = {
+    "map { origin = { x = 14, y = -2, z = -3 }, region = 'inn',",
+    "  legend = { ['#'] = 'wall', ['.'] = 'floor', u = { 'floor', 'cup', { 'cup', { name = 'mug' }, count = 3 } }, d = { 'floor', 'den' } },",
+    "  rows = { '#####', '#. d#', '#u..#', '#####' } }",
+    "map { origin = { x = 0, y = 100 }, legend = { [ '\\u{e9}' ] = 'floor' }, rows = { '\\u{e9} \\u{e9}' } }", NULL
+  };
+  stage g;
+  memory_of m;
+  size_t refs;
+  memset(&m, 0, sizeof m);
+  CHECK_OK(stage_open(&g));
+  basic_content(&g);
+  stage_lines(&g, "maps/a.lua", files);
+  stage_must_load(&g);
+  refs = g.w.refs.count;
+  CHECK_OK(import_as(&g, "a", 0, &m, "a: 21 cells from (0, -2, -3) to (18, 100, 0)\nterrain to change: 21, regions to change: 19, objects placed: 3"));
+  CHECK_U(g.w.refs.count, refs);                          /* a check changes nothing */
+  CHECK(m.count == 0 && is_named(terrain_at(&g, 15, -1, -3), ""));
+  CHECK_OK(import_as(&g, "a", 1, &m, "terrain changed: 21, regions changed: 19, objects placed: 3, placed before: 0"));
+  /* Across a chunk corner at (16, 0), below ground, with a gap left alone. */
+  CHECK(is_named(terrain_at(&g, 14, -2, -3), "wall") && is_named(terrain_at(&g, 18, 1, -3), "wall"));
+  CHECK(is_named(terrain_at(&g, 15, -1, -3), "floor") && is_named(terrain_at(&g, 16, -1, -3), ""));
+  CHECK(is_named(terrain_at(&g, 0, 100, 0), "floor") && is_named(terrain_at(&g, 1, 100, 0), "") && is_named(terrain_at(&g, 2, 100, 0), "floor"));
+  CHECK_U(things_at(&g, 15, 0, -3), 2);
+  CHECK_U(things_at(&g, 17, -1, -3), 2);                  /* the den, and the rat its handler made */
+  refs = g.w.refs.count;
+  CHECK_OK(import_as(&g, "a", 1, &m, "terrain changed: 0, regions changed: 0, objects placed: 0, placed before: 3"));
+  CHECK_U(g.w.refs.count, refs);
+  /* What somebody dug away comes back; what was placed and taken does not. */
+  stage_file(&g, "maps/a.lua", "map { origin = { x = 14, y = -2, z = -3 }, legend = { ['.'] = { 'floor', 'cup' } }, rows = { '.....' } }");
+  CHECK_OK(import_as(&g, "a", 1, &m, "terrain changed: 5, regions changed: 0, objects placed: 5"));
+  CHECK_OK(import_as(&g, "a", 1, &m, "terrain changed: 0, regions changed: 0, objects placed: 0, placed before: 5"));
+  forget_all(&m);
+  stage_close(&g);
+}
+
+/* None of these may change anything, and each says what is wrong. */
+static void t_bad_maps(void)
+{
+  static const char *const bad[][2] = {
+    { "", "there is no map" },
+    { "map(1)", "table expected" },
+    { "map { }", "origin" },
+    { "map { origin = { x = 1 }, legend = {}, rows = { '' } }", "origin.y must be a whole number" },
+    { "map { origin = { x = 1.5, y = 1 }, legend = {}, rows = { '' } }", "whole number" },
+    { "map { origin = { x = 1e300, y = 1 }, legend = {}, rows = { '' } }", "whole number" },
+    { "map { origin = { x = math.maxinteger, y = 1 }, legend = {}, rows = { '' } }", "outside the world" },
+    { "map { origin = { x = 0, y = 0, z = 1 << 30 }, legend = {}, rows = { '' } }", "outside the world" },
+    { "map { origin = { x = 0, y = 0 }, rows = { '.' } }", "legend" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['..'] = 'floor' }, rows = { '.' } }", "one character" },
+    { "map { origin = { x = 0, y = 0 }, legend = { [' '] = 'floor' }, rows = { '.' } }", "one character" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['\\xff'] = 'floor' }, rows = { '.' } }", "one character" },
+    { "map { origin = { x = 0, y = 0 }, legend = { [1] = 'floor' }, rows = { '.' } }", "one character" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = {} }, rows = { '.' } }", "needs a terrain" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = { 'floor', { 'cup', count = -1 } } }, rows = { '.' } }", "legend '.'" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = { 'floor', { 'cup', { [{}] = 1 } } } }, rows = { '.' } }", "legend '.'" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'nowhere' }, rows = { '.' } }", "there is no object 'nowhere'" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = { 'floor', 'unicorn' } }, rows = { '.' } }", "there is no object 'unicorn'" },
+    { "map { origin = { x = 0, y = 0 }, region = 'atlantis', legend = { ['.'] = 'floor' }, rows = { '.' } }", "there is no region 'atlantis'" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '..', '.{x' } }", "row 2, column 2: '{' is not in the legend" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '.\\0.' } }", "not in the legend" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = '...' }", "rows" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { } }", "rows" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { 12 } }", "row 1 is not text" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '.' }, colour = 1 }", "map has no 'colour'" },
+    { "map { origin = { x = 8388608 - 2, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '....' } }", "edge of the world" },
+    { "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = setmetatable({}, { __len = function() return 1 << 40 end }) }", "1 to 4096 rows" },
+    { "for i = 1, 300 do map { origin = { x = 0, y = i }, legend = { ['.'] = 'floor' }, rows = { '.' } } end", "at most 256" },
+    { "local t = {} for i = 1, 1e9 do t[i] = ('x'):rep(1000) end", "" },
+    { "while true do end", "" },
+    { "object { id = 'sneaky' }", "" },
+    { "command { }", "" },
+    { "map {", "expected" }
+  };
+  stage g;
+  size_t i, refs, objects;
+  CHECK_OK(stage_open(&g));
+  basic_content(&g);
+  stage_must_load(&g);
+  refs = g.w.refs.count;
+  objects = g.w.containers.count;
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    err e;
+    stage_file(&g, "maps/bad.lua", bad[i][0]);
+    e = import_as(&g, "bad", 1, NULL, bad[i][1]);
+    if (e == ERR_OK || g.w.refs.count != refs || g.w.containers.count != objects) { fprintf(stderr, "  map %lu: %s\n", UL(i), bad[i][0]); CHECK(0); }
+  }
+  CHECK(import_as(&g, "missing", 1, NULL, "") != ERR_OK);
+  CHECK(import_as(&g, "../objects/floor", 1, NULL, "not the name of a map") != ERR_OK);
+  CHECK(import_as(&g, "", 1, NULL, "not the name") != ERR_OK);
+  /* A player's command cannot reach the importer. */
+  stage_file(&g, "commands/m.lua", "command {} function cmd_m() map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'wall' }, rows = { '.' } } end");
+  stage_must_load(&g);
+  (void)type(&g, "m");
+  CHECK(is_named(terrain_at(&g, 0, 0, 0), "floor"));
+  CHECK_SEES(type(&g, "m"), "went wrong");
+  /* A handler that hangs while things are placed is undone alone. */
+  stage_file(&g, "objects/trap.lua", "object { id = 'trap' } listen { activity = 'create', scope = 'self', handler = 'c' } function c(self) while true do end end");
+  stage_file(&g, "maps/bad.lua", "map { origin = { x = 50, y = 0 }, legend = { ['.'] = 'floor', t = { 'floor', 'trap' } }, rows = { '....t' } }");
+  CHECK_OK(script_load(g.s, NULL, 1, &g.problems));
+  CHECK_OK(import_as(&g, "bad", 1, NULL, "objects placed: 1"));
+  CHECK_U(things_at(&g, 54, 0, 0), 1);
+  refs = g.w.refs.count;
+  /* One that never comes to an end takes the whole map back. */
+  stage_file(&g, "objects/trap.lua", "object { id = 'trap' } listen { activity = 'create', scope = 'self', handler = 'c' } function c(self) self.container:create('trap') end");
+  stage_file(&g, "maps/bad.lua", "map { origin = { x = 60, y = 0 }, legend = { ['.'] = 'floor', t = { 'floor', 'trap' } }, rows = { '....t' } }");
+  CHECK_OK(script_load(g.s, NULL, 1, &g.problems));
+  CHECK(import_as(&g, "bad", 1, NULL, "nothing was changed") != ERR_OK);
+  CHECK(is_named(terrain_at(&g, 60, 0, 0), "") && g.w.refs.count == refs);
+  stage_close(&g);
+}
+
+/* A large map is one command too. */
+static void t_large_map(void)
+{
+  stage g;
+  uint64_t from;
+  CHECK_OK(stage_open(&g));
+  basic_content(&g);
+  stage_file(&g, "maps/big.lua", "local r = {} for i = 1, 200 do r[i] = ('.'):rep(198) .. (i % 20 == 0 and 'd' or '.') .. '#' end "
+    "map { origin = { x = -100, y = 100 }, region = 'inn', legend = { ['.'] = 'floor', ['#'] = 'wall', d = { 'floor', 'den' } }, rows = r }");
+  stage_must_load(&g);
+  from = time_mono_ms();
+  CHECK_OK(import_as(&g, "big", 1, NULL, "terrain changed: 40000, regions changed: 40000, objects placed: 10"));
+  test_note("milliseconds for 40,000 cells", (unsigned long)(time_mono_ms() - from), 0);
+  CHECK_OK(import_as(&g, "big", 1, NULL, "terrain changed: 0"));
+  stage_close(&g);
+}
+
+static void t_sweep_import(void)
+{
+  stage g;
+  memory_of m;
+  err e;
+  size_t refs;
+  memset(&m, 0, sizeof m);
+  TRY(stage_open(&g), done);
+  basic_content(&g);
+  stage_file(&g, "maps/a.lua", "map { origin = { x = 14, y = 10 }, region = 'inn', legend = { ['.'] = 'floor', d = { 'floor', 'den', 'cup' } }, rows = { '..d.', '....' } }");
+  TRY(stage_load(&g), done);
+  refs = g.w.refs.count;
+  e = import_as(&g, "a", 1, &m, NULL);
+  if (e == ERR_OK) CHECK(g.w.refs.count > refs);
+  else { CHECK_U(g.w.refs.count, refs); if (test_sweeping()) CHECK(1); else CHECK_OK(e); }
+  (void)type(&g, "x");
+done:
+  forget_all(&m);
+  stage_close(&g);
+}
+
+/* Drawing ------------------------------------------------------------------ */
+
+static void draw_content(stage *g)
+{
+  basic_content(g);
+  stage_file(g, "commands/m.lua", "command {} function cmd_m(pc, args) pc:draw_map{ distance = math.tointeger(tonumber(args.text)) or 2 } end");
+  stage_file(g, "maps/room.lua", "map { origin = { x = -2, y = -2 }, legend = { ['.'] = 'floor', ['#'] = 'wall' }, rows = { '#####', '#...#', '#...#', '#...#', '#####' } }");
+}
+
+static void put(stage *g, const char *object, const char *mods, int x, int y)
+{
+  char path[200];
+  (void)mods;
+  (void)snprintf(path, sizeof path, "world.location(%d, %d):create('%s', %s)", x, y, object, mods);
+  stage_file(g, "commands/put.lua", "command {} function cmd_put() end");
+  {
+    char text[300];
+    (void)snprintf(text, sizeof text, "command {} function cmd_put() %s end", path);
+    stage_file(g, "commands/put.lua", text);
+  }
+  stage_must_load(g);
+  CHECK_TEXT(type(g, "put"), "");
+}
+
+static void t_draw(void)
+{
+  stage g;
+  CHECK_OK(stage_open(&g));
+  draw_content(&g);
+  stage_must_load(&g);
+  CHECK_OK(import_as(&g, "room", 1, NULL, NULL));
+  /* Alice at (0, 0), Bob at (1, 0). Walls have no gaps, rooms do. */
+  CHECK_TEXT(type(&g, "m 3"), "  #########\n  # . . . #\n  # . @ @ #\n  # . . . #\n  #########");
+  CHECK_TEXT(type(&g, "m"), "  #####\n# . . . #\n# . @ @ #\n# . . . #\n  #####");   /* corners are farther */
+  /* Walls hide what is behind them, however far one looks. */
+  CHECK_SEES(type(&g, "m 5"), "      #########\n      # . . . #\n      # . @ @ #\n");
+  /* An item hides terrain, a creature hides an item, a player hides both. */
+  put(&g, "cup", "nil", -1, 0);
+  CHECK_SEES(type(&g, "m"), "# u @ @ #");
+  put(&g, "rat", "nil", -1, 0);
+  CHECK_SEES(type(&g, "m"), "# r @ @ #");
+  put(&g, "rat", "nil", 1, 0);
+  CHECK_SEES(type(&g, "m"), "# r @ @ #");
+  /* Wide characters fill both columns, but only with UTF-8. */
+  put(&g, "cup", "{ glyph_wide = '\\u{1f37a}' }", 0, 1);
+  CHECK_SEES(type(&g, "m"), "# . \xf0\x9f\x8d\xba. #");
+  g.at[0].tn.caps.utf8 = 0;
+  session_refresh_caps(&g.at[0]);
+  CHECK_SEES(type(&g, "m"), "# . u . #");
+  stage_close(&g);
+}
+
+/* Whatever a glyph is, the picture keeps its shape and nothing escapes. */
+static void t_bad_glyphs(void)
+{
+  static const char *const bad[] = {
+    "{ glyph = '' }", "{ glyph = '\\27[2J' }", "{ glyph = '\\n' }", "{ glyph = '\\xff\\xfb' }", "{ glyph = '\\u{301}' }",
+    "{ glyph = '\\u{1f37a}' }", "{ glyph = 7 }", "{ glyph = false }", "{ glyph_wide = '\\u{200d}' }", "{ glyph_wide = '\\0' }", "{ glyph = '\\127' }"
+  };
+  stage g;
+  size_t i;
+  CHECK_OK(stage_open(&g));
+  draw_content(&g);
+  stage_must_load(&g);
+  CHECK_OK(import_as(&g, "room", 1, NULL, NULL));
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    char text[300];
+    const char *t;
+    int falls_back = strstr(bad[i], "wide") != NULL;
+    put(&g, "cup", bad[i], 0, 1);
+    (void)snprintf(text, sizeof text, "  #####\n# . . . #\n# . @ @ #\n# . %c . #\n  #####", falls_back ? 'u' : '.');
+    t = type(&g, "m");
+    if (strcmp(t, text) != 0) fprintf(stderr, "  glyph %s\n", bad[i]);
+    CHECK_TEXT(t, text);
+    stage_file(&g, "commands/put.lua", "command {} function cmd_put() for _, r in ipairs(world.location(0, 1):find()) do r:delete() end end");
+    stage_must_load(&g);
+    (void)type(&g, "put");
+  }
+  put(&g, "cup", "{ glyph = '{red}', color = 'nonsense} {clear' }", 0, 1);
+  CHECK_SEES(type(&g, "m"), "# . { . #");
+  g.at[0].tn.caps.colors = 16777216;
+  session_refresh_caps(&g.at[0]);
+  put(&g, "cup", "{ color = '#ff0000' }", -1, 1);
+  CHECK_SEES(type(&g, "m"), "\033[0;38;2;255;0;0mu\033[0m { . ");
+  stage_close(&g);
+}
+
+static void t_small_screens(void)
+{
+  stage g;
+  unsigned w, h, d;
+  CHECK_OK(stage_open(&g));
+  draw_content(&g);
+  stage_must_load(&g);
+  for (w = 40; w <= 250; w += 35) for (h = 10; h <= 100; h += 18) for (d = 1; d <= 20; d += 6) {
+    char line[16];
+    const char *t, *nl;
+    size_t lines = 0;
+    g.at[0].tn.caps.width = (uint16_t)w;
+    g.at[0].tn.caps.height = (uint16_t)h;
+    session_refresh_caps(&g.at[0]);
+    (void)snprintf(line, sizeof line, "m %u", d);
+    for (t = type(&g, line); *t; t = *nl ? nl + 1 : nl) {
+      nl = strchr(t, '\n');
+      if (!nl) nl = t + strlen(t);
+      CHECK((size_t)(nl - t) <= w);
+      lines++;
+    }
+    CHECK(lines >= 1 && lines <= h);
+  }
+  stage_close(&g);
+}
+
+static void t_in_words(void)
+{
+  stage g;
+  CHECK_OK(stage_open(&g));
+  draw_content(&g);
+  stage_file(&g, "commands/off.lua", "command {} function cmd_off(pc) pc:set_screen{ map = false } end");
+  stage_file(&g, "commands/far.lua", "command {} function cmd_far(pc) pc:draw_map{ at = world.location(900, 900), distance = 3 } end");
+  stage_must_load(&g);
+  CHECK_OK(import_as(&g, "room", 1, NULL, NULL));
+  put(&g, "cup", "nil, 3", -1, -1);
+  put(&g, "rat", "{ name = '{red}owl' }", 0, 0);
+  put(&g, "cup", "{ name = 'secret', glyph = false }", 0, 0);
+  g.at[0].tn.caps.reader = 1;
+  session_refresh_caps(&g.at[0]);
+  CHECK_TEXT(type(&g, "m"), "Nearby: an owl here, 3 cups 1 northwest and Bob 1 east. Ways: north, northeast,\neast, southeast, south, southwest, west, northwest.");
+  g.at[0].tn.caps.reader = 0;
+  session_refresh_caps(&g.at[0]);
+  CHECK_SEES(type(&g, "m"), "@");
+  (void)type(&g, "off");
+  CHECK_SEES(type(&g, "m"), "Nearby: ");
+  CHECK_TEXT(type(&g, "far"), "There is nothing of note nearby.");
+  stage_close(&g);
+}
+
+/* Things a script may try with draw_map. */
+static void t_draw_abuse(void)
+{
+  static const char *const bad[] = {
+    "pc:draw_map(5)", "pc:draw_map{ distance = 0 }", "pc:draw_map{ distance = -1 }", "pc:draw_map{ distance = 1.5 }", "pc:draw_map{ distance = 'x' }",
+    "pc:draw_map{ at = 5 }", "pc:draw_map{ at = pc }", "pc.draw_map(nil)", "pc.draw_map(pc.location)"
+  };
+  stage g;
+  size_t i;
+  char text[300];
+  CHECK_OK(stage_open(&g));
+  draw_content(&g);
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    (void)snprintf(text, sizeof text, "command {} function cmd_x(pc) %s end", bad[i]);
+    stage_file(&g, "commands/x.lua", text);
+    stage_must_load(&g);
+    CHECK_SEES(type(&g, "x"), "went wrong");
+  }
+  /* The largest map, again and again: a limit ends it, and nothing is sent. */
+  stage_file(&g, "commands/x.lua", "command {} function cmd_x(pc) while true do pc:draw_map{ distance = 1 << 40 } end end");
+  stage_must_load(&g);
+  CHECK_SEES(type(&g, "x"), "went wrong");
+  stage_close(&g);
+}
+
+const test_case suite_map[] = {
+  { "import", t_import, T_PLAIN },
+  { "bad_maps", t_bad_maps, T_PLAIN },
+  { "large_map", t_large_map, T_PLAIN },
+  { "import_sweep", t_sweep_import, T_SWEEP },
+  { "draw", t_draw, T_PLAIN },
+  { "bad_glyphs", t_bad_glyphs, T_PLAIN },
+  { "small_screens", t_small_screens, T_PLAIN },
+  { "in_words", t_in_words, T_PLAIN },
+  { "draw_abuse", t_draw_abuse, T_PLAIN },
+  { NULL, NULL, 0 }
+};

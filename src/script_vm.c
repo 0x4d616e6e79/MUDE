@@ -110,6 +110,14 @@ void limits_end(script *s)
   lua_sethook(s->L, NULL, 0, 0);
 }
 
+/* A command that does not come from a script still wakes handlers. */
+static void on_guard(void *ctx, int on)
+{
+  script *s = ctx;
+  if (on && !s->running) { limits_begin(s); s->guarding = 1; }
+  if (!on && s->guarding) { s->guarding = 0; limits_end(s); }
+}
+
 /* Errors ------------------------------------------------------------------- */
 
 void note_error(script *s, const char *path, const char *text, size_t n)
@@ -560,6 +568,7 @@ err script_open(script **out, world *w, const config *cfg, const script_hooks *h
   w->script = s;
   w->run_handler = run_handler;
   w->tired = on_tired;
+  w->guard = on_guard;
   *out = s;
   return ERR_OK;
 }
@@ -577,7 +586,7 @@ void script_close(script *s)
   seen_free(&s->seen);
   buf_free(&s->out);
   buf_free(&s->tmp);
-  if (s->w->script == s) { s->w->script = NULL; s->w->run_handler = NULL; s->w->tired = NULL; }
+  if (s->w->script == s) { s->w->script = NULL; s->w->run_handler = NULL; s->w->tired = NULL; s->w->guard = NULL; }
   mem_free(s);
 }
 

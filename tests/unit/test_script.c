@@ -664,8 +664,10 @@ static void t_chargen(void)
   CHECK_U(script_char_version(g.s), 3);
   CHECK_OK(script_chargen(g.s, 1, on_made, &d));
   CHECK_TEXT(type(&g, "2"), "Race?\n 1) Human\n 2) Elf\nName? ");
-  CHECK_TEXT(type(&g, "a"), "A name has 2 to 20 letters and nothing else.\nName? ");
-  CHECK_TEXT(type(&g, "{red}"), "A name has 2 to 20 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "a"), "A name has 3 to 16 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "none"), "A name has 3 to 16 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "abcdefghijklmnopq"), "A name has 3 to 16 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "{red}"), "A name has 3 to 16 letters and nothing else.\nName? ");
   CHECK_TEXT(type(&g, "zARA"), "");
   CHECK_U(d.calls, 1);
   CHECK_U(d.good, 1);

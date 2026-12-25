@@ -1,0 +1,13 @@
+command { aliases = { "kill", "hit" } }
+
+function cmd_attack(pc, args)
+  local foe = pc.location:find_one{ tag = "creature", name = args.text }
+  if not foe then pc:tell("You see no such creature here.") return end
+  if not pc:act{ action = "attack", target = foe } then return end
+
+  local weapon = pc:find_one{ tag = "weapon", wielded = true }
+  local damage = random(1, weapon and weapon.damage or 2)
+  local hp = foe.contents:find_one{ object = "hit_points" }
+  pc:tell("You hit the " .. foe.name .. " for " .. damage .. ".")
+  hp.value = hp.value - damage
+end

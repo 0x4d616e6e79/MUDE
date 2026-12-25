@@ -495,6 +495,16 @@ unsigned script_run_ready(script *s, uint64_t slice_us)
 
 int script_is_ready(const script *s) { return !link_empty(&s->ready); }
 
+int script_is_busy(const script *s, uint64_t char_id)
+{
+  const link *l;
+  for (l = s->ready.next; l != &s->ready; l = l->next) {
+    const task *t = LINK_OWNER(const task, ready, l);
+    if (t->kind != TASK_CHARGEN && t->actor == char_id) return 1;
+  }
+  return 0;
+}
+
 void script_tick(script *s)
 {
   link *l = s->tasks.next;

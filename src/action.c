@@ -64,7 +64,7 @@ err fact_push(world *w, event *e)
   e->depth = w->depth + 1;
   if (e->timer_by == 0) e->timer_by = w->charge_to;
   if (e->depth > (uint32_t)w->cfg->v[CFG_ACT_DEPTH_MAX]) { event_free(e); return doomed(w, ERR_DEPTH); }
-  if (w->facts_heard + (w->fact_count - w->fact_first) >= (size_t)w->cfg->v[CFG_ACT_QUEUE_MAX]) {
+  if (w->facts_heard + (w->fact_count - w->fact_first) >= (size_t)w->cfg->v[CFG_ACT_QUEUE_MAX] + w->facts_extra) {
     event_free(e);
     return doomed(w, ERR_LIMIT);
   }
@@ -342,6 +342,7 @@ err world_command(world *w, uint64_t actor, uint64_t charge_to, err (*fn)(void *
   undo_mark m;
   err e;
   ASSERT(w->log.depth == 0);
+  if (w->guard) w->guard(w->script, 1);
   w->doom = ERR_OK;
   w->actor = actor;
   w->charge_to = charge_to;
@@ -354,5 +355,6 @@ err world_command(world *w, uint64_t actor, uint64_t charge_to, err (*fn)(void *
   if (e == ERR_OK) world_commit(w, m);
   else { world_rollback(w, m); facts_clear(w); }
   w->actor = w->charge_to = 0;
+  if (w->guard) w->guard(w->script, 0);
   return e;
 }

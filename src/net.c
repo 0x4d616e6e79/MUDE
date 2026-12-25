@@ -57,12 +57,11 @@ static void free_session(network *n, session *s)
 
 void net_close_all(network *n)
 {
-  size_t i;
-  for (i = 0; i < n->count; i++) {
-    if (n->on_close) n->on_close(n->ctx, n->sessions[i]);
-    free_session(n, n->sessions[i]);
+  while (n->count > 0) {                                  /* out of the list first: closing may look others up */
+    session *s = n->sessions[--n->count];
+    if (n->on_close) n->on_close(n->ctx, s);
+    free_session(n, s);
   }
-  n->count = 0;
   net_close(n->listen_fd);
   net_close(n->proxy_fd);
   n->listen_fd = n->proxy_fd = -1;
@@ -103,7 +102,7 @@ static session *new_session(network *n, int fd, uint64_t now)
   s->id = ++n->next_id;
   s->fd = fd;
   s->factor = 1;
-  s->set_colors = s->set_utf8 = s->set_reader = s->set_map = -1;
+  s->set_colors = s->set_utf8 = s->set_reader = s->set_map = s->set_width = -1;
   s->connected_ms = s->input_ms = s->state_ms = s->window_ms = now;
   session_refresh_caps(s);
   return s;
@@ -377,16 +376,19 @@ static void send_to(session *s)
 
 void net_flush(network *n, uint64_t now)
 {
-  size_t i, k = 0;
-  for (i = 0; i < n->count; i++) {
+  size_t i = 0;
+  while (i < n->count) {
     session *s = n->sessions[i];
-    if (!s->dead && s->state != SESS_CLOSING && s->want_prompt && !s->at_prompt) n->on_prompt(n->ctx, s);
-    s->want_prompt = 0;
+    if (!s->dead && s->state != SESS_CLOSING && s->want_prompt) {
+      s->want_prompt = 0;
+      n->on_prompt(n->ctx, s);                            /* may want it again, to be asked next time */
+    }
     if (!s->dead && s->out.len > 0) send_to(s);
     if (s->state == SESS_CLOSING && (s->out.len == 0 || now - s->state_ms > CLOSE_MS)) s->dead = 1;
-    if (!s->dead) { n->sessions[k++] = s; continue; }
+    if (!s->dead) { i++; continue; }
+    n->count--;                                           /* out of the list first: closing may look others up */
+    memmove(n->sessions + i, n->sessions + i + 1, (n->count - i) * sizeof *n->sessions);
     if (n->on_close) n->on_close(n->ctx, s);
     free_session(n, s);
   }
-  n->count = k;
 }

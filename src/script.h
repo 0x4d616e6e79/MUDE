@@ -36,6 +36,8 @@ err script_prompt(script *s, uint64_t who, buffer *out);
 /* Tasks that can go on; stops when the slice is used. Returns how many ran. */
 unsigned script_run_ready(script *s, uint64_t slice_us);
 int script_is_ready(const script *s);
+/* A command of this character can go on right away, so a prompt would come too early. */
+int script_is_busy(const script *s, uint64_t char_id);
 /* Every tick: timers that are due, and waits that are over. */
 unsigned script_run_timers(script *s, uint64_t slice_us);
 void script_tick(script *s);
@@ -65,7 +67,7 @@ typedef struct map_hooks {
   /* 1 if this map put this object here before. NULL: nothing was. */
   int (*placed)(void *ctx, const char *map, const cellpos *at, const str *object);
   /* Remembers it; part of the running command. */
-  err (*place)(void *ctx, const char *map, const cellpos *at, str *object);
+  err (*place)(void *ctx, const char *map, const cellpos *at, const str *object);
 } map_hooks;
 err script_map(script *s, const char *name, int import, const map_hooks *hooks, buffer *report);
 

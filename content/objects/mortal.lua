@@ -1,0 +1,18 @@
+-- Carried by everything that can die.
+object { id = "mortal", name = "mortality", tags = { "trait" } }
+
+listen { activity = "death", scope = "here", handler = "on_death" }
+
+function on_death(self, event)
+  local who = self.container
+  if who.is_pc then
+    who:tell("{red}You have died.{reset}")
+    who:find_one{ object = "hit_points" }.value = 1
+    who:move_to(world.location(100, 40, 0))
+  else
+    for _, item in ipairs(who:find{ tag = "item" }) do
+      item:move_to(who.owner.container)
+    end
+    who.owner:delete()
+  end
+end
