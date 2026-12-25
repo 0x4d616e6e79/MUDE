@@ -1322,7 +1322,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 
 `play`, `admin` and `map` run a whole server, check the world after every input, and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
 
-**Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards.
+**Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards. A pause below 500 ms (`--pause`) measures the command rate each player is allowed, not the server. With `--server build/debug/mud` it also finds memory errors and leaks.
 
 What each area must survive:
 
@@ -1339,6 +1339,18 @@ What each area must survive:
 | Persistence | Disk full; busy database; truncated and altered blobs; `kill -9` at random moments, 1,000 times, with the world checked after each restart |
 
 **Limits.** Every row in section 16 that names a limit needs a test just under it, at it and just over it.
+
+**Measured** in December 2026 on a virtual machine with 4 cores at 2.1 GHz, server and players on the same machine:
+
+| Goal of section 2 | Result |
+| --- | --- |
+| 100 active players, 500 sessions, one game thread | 45 minutes with 100 active and 400 quiet people: nobody dropped, no line unanswered, 19 MB of memory from the first minutes to the last. Checking a password takes another 64 MB for that moment |
+| 99% of commands within 50 ms | 99% within 6.7 ms and all within 29 ms, of 130,751. Steady over the whole time. Speech in front of hundreds of people takes longest |
+| Everybody at once, as after a restart | 500 new people in the same instant: all are in after about 100 seconds, while 99% of the commands of those who play take less than 4 ms |
+| Nothing crashes or corrupts | Each of 20,349 points where memory, disk or network can fail was made to fail; 1,000 `kill -9`; ten million random operations; no finding by the address, undefined-behavior and thread sanitizers in 196 tests |
+| Fuzzing | Between 40 seconds and 15 minutes for each target, without a crash |
+
+Not done yet: 24 hours of soak (`--minutes 1440`), fuzzing for days, a build on macOS, and the systemd and launchd files on a real machine.
 
 ## 19. Build order
 
