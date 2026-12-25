@@ -1,0 +1,1284 @@
+# MUD server design
+
+A telnet MUD server: a small C core that knows nothing about the game, and a game built entirely from Lua scripts and data.
+
+This file is the complete specification. It replaces any earlier design or coding-standard document for this project.
+
+## Contents
+
+1. [How to use this document](#1-how-to-use-this-document)
+2. [Goals and scope](#2-goals-and-scope)
+3. [Platform](#3-platform)
+4. [Source layout](#4-source-layout)
+5. [World model](#5-world-model)
+6. [Activity and listeners](#6-activity-and-listeners)
+7. [Lua scripting](#7-lua-scripting)
+8. [Script examples](#8-script-examples)
+9. [Map, chunks and movement](#9-map-chunks-and-movement)
+10. [Network, input and output](#10-network-input-and-output)
+11. [Sessions, accounts and characters](#11-sessions-accounts-and-characters)
+12. [Administration](#12-administration)
+13. [Runtime](#13-runtime)
+14. [Persistence](#14-persistence)
+15. [Errors and recovery](#15-errors-and-recovery)
+16. [Configuration](#16-configuration)
+17. [Build](#17-build)
+18. [Tests](#18-tests)
+19. [Build order](#19-build-order)
+
+## 1. How to use this document
+
+For Claude Code, or anyone else building this:
+
+- Build in the order given in section 19. Finish a step, including its tests, before starting the next.
+- "Must" marks a requirement. Struct fields, function names and file splits are suggestions; change them when the code reads better another way.
+- C style is open: use any clear, consistent style. The fixed rules are the language rules in section 3 and the behavior described here.
+- If something here turns out to be wrong or contradictory, stop and say so, then update this file along with the code.
+- In step 1, create a short `CLAUDE.md` that points here and lists the build and test commands.
+
+## 2. Goals and scope
+
+| The C core does | Lua and data do |
+| --- | --- |
+| Connections, telnet, terminal output | Commands, wording, descriptions |
+| Accounts, passwords, sessions, administration | Character generation, stats, classes, levels |
+| Containers, references, saving | Every object: terrain, items, NPCs, afflictions, spawners |
+| Spreading actions, matching filters | What any action means |
+| Limits, rollback, logging, recovery | Combat, quests, economy, speech |
+
+Goals, to be measured in step 10:
+
+- 100 players in normal play, 500 connected sessions at most, on one game thread.
+- 99% of commands finish within 50 ms of the line arriving, with 100 active players.
+- No client input, script or disk failure can crash the server or corrupt the saved world.
+- After a crash or power loss, the world restarts consistent and at most a few seconds old.
+- New content, commands and tuning never need a C change.
+- Scripts have a rich API. Any script can reach any part of the world, talk to any player, ask questions and draw on the terminal in full color, without knowing anything about ANSI, telnet or the network.
+
+Out of scope for version 1: clustering, a web client, sound, an in-game map editor.
+
+## 3. Platform
+
+| Piece | Choice |
+| --- | --- |
+| Language | C90 plus the `<stdint.h>` types |
+| System interface | POSIX sockets, `poll`, pthreads, `clock_gettime` (Linux and macOS) |
+| Scripting | Lua 5.4.7, vendored, with one patch (section 7.3) |
+| Database | SQLite, vendored single-file source |
+| Password hashing | argon2 reference library, vendored |
+| Encryption | A TLS proxy (stunnel) in front of a second port |
+
+C90 means, in practice:
+
+- No `//` comments, no declarations after statements, no `for (int i...)`, no designated initializers, no compound literals, no `inline`, no variadic macros, no variable-length arrays.
+- No `long long` in our code. Use `uint64_t` and `int64_t`.
+- Print 64-bit values by casting to `unsigned long` with `%lu`. This is 64 bits wide on 64-bit Linux and macOS, the only supported targets. A compile-time check must enforce it: `typedef char long_is_64_bits[sizeof(long) == 8 ? 1 : -1];`
+- Compile with `-std=c90 -pedantic-errors` and `_POSIX_C_SOURCE=200809L`.
+- Include third-party headers with `-isystem`. Compile third-party sources with their own flags.
+
+Keep every direct POSIX call in `platform_*.c`, so the rest of the core can be tested with fakes.
+
+Already checked on 64-bit Linux with both gcc and clang: the headers of Lua 5.4.7, SQLite 3.54.1, argon2, sockets, `poll` and pthreads all compile together under these flags with no warnings. The Makefile in section 17 builds and links them in both modes. macOS has not been checked yet.
+
+## 4. Source layout
+
+```
+mud/
+  DESIGN.md  CLAUDE.md  Makefile
+  mud.conf.lua           configuration
+  src/                   the core
+  tests/                 unit/  fuzz/  corpus/  scripts/  fixtures/
+  third_party/           lua/  sqlite/  argon2/
+  content/               objects/  commands/  lib/  maps/  chargen.lua  prompt.lua
+  var/                   database, logs, backups (not in version control)
+```
+
+Suggested files in `src/`. Each group may use the groups above it, never the ones below.
+
+| Group | Files | Purpose |
+| --- | --- | --- |
+| Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `value`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
+| Storage | `db` | SQLite, save batches, writer thread, backups |
+| Network | `net`, `telnet`, `output`, `session`, `limits` | Bytes in, safe text out |
+| World | `object`, `container`, `chunk`, `world`, `action`, `timer` | Tiles, references, activity |
+| People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
+| Top | `script_vm`, `script_api`, `admin`, `server`, `main` | Lua, administration, main loop |
+
+Lower groups reach Lua only through callbacks that `script_vm` registers at startup.
+
+Strings are always a pointer and a length, never assumed to be null-terminated: telnet data and Lua strings can both contain zero bytes. `memory` wraps `malloc` so that it can count usage per area, enforce the limits in section 13.3, and fail on demand in tests.
+
+## 5. World model
+
+Five concepts run the game. Containers hold objects, characters perform actions, listeners on objects react, and filters decide which listener hears which action.
+
+### 5.1 Objects and references
+
+- **An object is one shared record.** The Manny Sword is object 99: its script, plus the data every copy has in common, such as name and base damage. It exists once.
+- **A reference is one copy.** A thousand Manny Swords are a thousand references to object 99.
+- **Modifiers make a copy different.** Each reference can carry values of its own, such as `durability`.
+
+Rules:
+
+1. Reads fall through: `sword.damage` is the copy's modifier if it has one, otherwise the object's value.
+2. Plain writes go to the copy. `sword.durability = 9` changes one sword. `sword.base.damage = 12` changes every sword until the object's script is next loaded.
+3. Copies stack. A reference has a `count`. Writing a modifier to a stack first splits off one copy with a new ID. References with the same object and identical modifiers merge when they meet in a container, unless they own a container, have a timer or came from a spawner. Merging happens when the outermost command commits, never while a script is running, so a script never sees a copy it holds disappear into a stack.
+4. Reference and container IDs are 64-bit and never reused. A stale ID is simply not found. IDs with the top bit set are not allocated: they name a map cell directly (its location, or its terrain), so a bare cell needs no record.
+5. Deleting a reference deletes the container it owns and everything in it.
+6. An object can be deleted only when no reference to it exists anywhere, loaded or not (`ref_total` is zero). A cell whose terrain or region is the object counts as a copy.
+7. An object can set `max_copies`. Creating one more fails.
+
+### 5.2 Containers
+
+There are exactly two kinds, and every reference is in exactly one container.
+
+| Kind | Holds | Belongs to |
+| --- | --- | --- |
+| Character | Stats, skills, afflictions, inventory | A player character, or an NPC reference |
+| Location | Items, NPCs, spawners, doors | A map cell, or a chest, bag or corpse reference (off the map) |
+
+1. Stats are objects too. A character's strength is a reference to the shared `strength` object with the modifier `value = 14`.
+2. An NPC is a reference in a location that owns a character container. A chest is a reference that owns a location container.
+3. Players use the same character container as NPCs. Only a player's is linked to an account.
+4. Player characters are not references and are never listed in a location. A separate index maps cells to the characters standing there.
+5. Moving a reference is one operation, so a copy can never be in two containers or in none. It emits `leave` in the old container and `enter` in the new one.
+6. The core must refuse to put a container inside itself, or to nest deeper than `obj.nest_max`.
+7. Containers support a fixed set of queries: by tag, by object, by reference ID, by value, and iterate.
+
+### 5.3 Values
+
+One value model is used for object data, modifiers and saves: nil, boolean, 64-bit integer, double, string, reference ID, and tables of these. Tables may not contain cycles. Size and depth are capped by configuration. Functions and other Lua types are rejected with a script error.
+
+### 5.4 Data structures
+
+```c
+typedef struct value {
+  uint8_t kind;                /* nil, bool, int, num, str, ref, table */
+  union {
+    int64_t i;                 /* also bool */
+    double n;
+    struct buffer *str;
+    uint64_t ref_id;
+    struct value_table *table;
+  } as;
+} value;
+
+typedef struct object {        /* the shared record */
+  uint32_t obj_id;
+  uint32_t name_id;            /* interned "manny_sword" */
+  uint64_t tags;               /* bitmask, at most 64 tag names in all */
+  uint64_t ref_total;          /* copies in the whole world */
+  uint64_t max_copies;         /* 0 = no limit */
+  struct value_table *base;
+  struct listener *listeners;
+  uint32_t listener_count;
+} object;
+
+typedef struct reference {     /* one copy, or a stack */
+  uint64_t ref_id;
+  uint32_t obj_id;
+  uint32_t count;
+  uint64_t container_id;       /* where it is */
+  uint64_t owns_id;            /* container it owns, 0 if none */
+  uint64_t spawner_id;         /* spawner that made it, 0 if none */
+  uint64_t timer_due_ms;       /* world time, 0 if none */
+  struct value_table *mods;    /* NULL while unmodified */
+  struct reference *next;
+  struct reference *prev;
+} reference;
+
+typedef struct container {
+  uint64_t container_id;
+  uint8_t kind;                /* character or location */
+  uint8_t is_dirty;
+  uint32_t version;            /* for migrate() */
+  uint64_t owner_ref;          /* NPC or chest that owns it, 0 if none */
+  int32_t x, y, z;             /* map cells only */
+  uint64_t tag_mask;           /* union of tags inside, to skip fast */
+  uint64_t activity_mask;      /* activity names heard inside, hashed to 64 bits */
+  reference *first;
+} container;
+```
+
+## 6. Activity and listeners
+
+Everything a listener can hear is an activity. There are two sorts.
+
+- **A request** is something a character attempts: `search`, `move`, `take`, `attack`. Scripts invent the names. Listeners run before anything happens, and any of them can cancel it.
+- **A fact** has already happened and cannot be cancelled. The core emits `create`, `delete`, `enter`, `leave`, `update` and `timer`. Scripts can emit their own, such as `death`.
+
+The core has no built-in effects. `act` returns whether the request was allowed, and Lua carries out the result.
+
+### 6.1 Actions
+
+| Property | Meaning |
+| --- | --- |
+| `action` | The name |
+| `distance` | How far it spreads, in cells. 0 is the character's own cell, and the default |
+| `direction` | One of eight compass directions, `up`, `down`, or `all` |
+| `filter` | Tags; an object must have at least one to be reached |
+| `target` | Optional: one reference or character. Replaces distance, direction and filter |
+| `data` | Optional: any value (section 5.3). Listeners read it as `event.data` |
+
+Area actions spread by symmetric shadowcasting out to `distance`. The distance between two cells is Euclidean, rounded to the nearest whole cell, so all eight neighbors are at distance 1. A direction limits this to a cone of `act.cone_degrees`. A cell that blocks actions is itself reached, but nothing behind it is. A directional action does not reach the character's own cell. `up` and `down` reach only the cell directly above or below.
+
+Area actions reach references in locations. They do not reach carried items. A targeted action reaches the target and, if the target is or owns a character container, the references inside it, so armor can react to an attack.
+
+### 6.2 Listeners
+
+A listener belongs to the shared object, so every copy listens the same way. Its filter is plain data that the core compares without entering Lua.
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `activity` | A request or fact name | Required |
+| `scope` | `self`, `here`, `reach`, or a number of cells | `reach` |
+| `actor` | `pc`, `npc`, `any` | `any` |
+| `actor_tag` | The actor must hold an object with this tag | None |
+| `handler` | Function name in the same file | Required |
+
+| Scope | Hears |
+| --- | --- |
+| `self` | Activity about this reference: its timer, its creation, a change to its values |
+| `here` | Activity that takes place in the container this reference is in |
+| `reach` | Any activity that reaches this reference |
+| A number | Activity that reaches it and began within that many cells |
+
+Activity inside an owned container also reaches the owner, as `self`. A chest hears a coin dropped into it, and a goblin hears the timer of the poison it carries. A handler that cares which one it was compares `event.subject` with `self`.
+
+### 6.3 Processing order
+
+1. Build the event. Facts have distance 0 unless the script gives one.
+2. Find the cells or containers it reaches, and skip any whose `activity_mask` lacks this activity.
+3. Collect every match before running any handler. Order by distance, then reference ID.
+4. Run each handler in protected mode inside its own undo mark. Skip references that no longer exist.
+5. If a handler fails, roll back its changes, log the error, and continue. If the activity is a request, a failed handler also cancels it, so a broken lock stays locked.
+6. **Requests run at once**, nested inside the handler that made them, because the caller needs the answer.
+7. **Facts are queued** and run in order once the current command or timer handler has finished.
+8. Every activity is one level deeper than its cause. Past `act.depth_max`, or `act.queue_max` facts, the whole command is rolled back and logged.
+9. When the queue is empty, commit: send output and mark changed containers for saving.
+
+`update` is emitted only when a value really changes. It carries `key`, `old` and `new`, so a script can react to a value crossing a line rather than being past it. `delete` carries the object's name as `key`, because the copy itself is already gone.
+
+`event.actor` is the character whose request or command caused the activity, and is nil when a timer did. `event.subject` is the reference or character it happened to.
+
+## 7. Lua scripting
+
+### 7.1 Files
+
+| Path under `content/` | Holds |
+| --- | --- |
+| `objects/*.lua` | One object each: `object { }`, its `listen { }` entries, its handlers |
+| `commands/*.lua` | One command each: `cmd_<name>(pc, args)` and an optional `command { aliases, level }` |
+| `lib/*.lua` | Shared functions, loaded with `use("lib/combat")` |
+| `maps/*.lua` | Maps for import |
+| `chargen.lua` | Character generation, and `migrate(char, from_version)` |
+| `prompt.lua` | Returns the prompt line |
+
+The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (when a word names a direction). Words starting with `@` are never passed to Lua; they belong to section 12.
+
+### 7.2 API
+
+The whole API is available in every script: commands, handlers, timers, tasks, libraries, the prompt and character generation. The only exceptions are stated where they apply.
+
+**Containers.** Characters and locations are both containers.
+
+| Member | Does |
+| --- | --- |
+| `find{ }`, `find_one{ }`, `count{ }`, `each()` | Search the contents. A list, the first match, the number of copies, an iterator |
+| `create(object, mods, n)` | Make `n` copies (default 1) and return the reference |
+| `emit(name, distance, data)` | Emit a fact here |
+| `tell(text, except)` | Write to every player here |
+
+`find` takes `tag`, `object` or `ref`. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
+
+**Locations** add:
+
+| Member | Does |
+| --- | --- |
+| `x`, `y`, `z` | Position; nil for a chest or bag |
+| `terrain`, `region` | References, or nil |
+| `set_terrain(object, mods)`, `set_region(object)` | Change the cell |
+| `characters()` | Every character here, players and NPCs |
+| `neighbor(dir)`, `exits()` | The next cell; a list of the directions a character could step |
+| `blocks_move`, `blocks_actions` | Whether anything here blocks |
+
+**Characters** add:
+
+| Member | Does |
+| --- | --- |
+| `name`, `is_pc`, `is_muted`, `level`, `idle` | Read-only facts |
+| `owner`, `location` | The NPC's reference; where it stands |
+| `act{ }`, `step(dir)`, `move_to(location)` | Section 6.1; section 9; teleport |
+| `run(line)` | Queue a command as if the player had typed it. Never an `@` command |
+| `leave_game()` | Return to the account menu |
+| Terminal members | Section 7.4. On an NPC they do nothing, so a script need not check |
+
+**References** have any value by name, and:
+
+| Member | Does |
+| --- | --- |
+| `id`, `object`, `count`, `base`, `spawned` | The ID as text, the object's name, the size of the stack, the shared values, live copies it spawned |
+| `container`, `contents`, `location`, `holder` | What it is in; the container it owns; the location it is ultimately in; the character carrying it, or nil |
+| `has_tag(tag)`, `tags()`, `values()` | Look at it. `values` is a table of everything, own and shared |
+| `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()` | Change it |
+| `after(seconds)`, `cancel_timer()`, `timer` | Its one timer; `after` replaces it. `timer` is the seconds left, or nil |
+| `emit(name, distance, data)` | Emit a fact about this reference |
+| `spawn(object, mods)` | Create beside it and count it in `spawned` |
+
+**World**
+
+| Member | Does |
+| --- | --- |
+| `location(x, y, z)`, `object(name)`, `objects(tag)` | A cell; an object's shared values; a list of object names |
+| `find{ }` | Search every loaded container. Takes `limit`, 100 by default |
+| `ref(id)` | The reference with that ID, or nil |
+| `pcs()`, `find_pc(name)`, `pcs_in_range(location, distance)` | Players in the world |
+| `cells_in_range(location, distance)`, `can_see(a, b)` | The same spreading rules as actions, so walls stop speech |
+| `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil |
+| `tell_all(text)` | Write to every player |
+| `time()`, `date()` | World seconds; the real date and time as a table |
+| `data` | A reference that always exists, for world-wide values: `world.data.season = "winter"` |
+
+**Events** have `activity`, `actor`, `subject`, `origin`, `distance`, `depth`, `key`, `old`, `new`, `late`, `data` and `cancel()`. An event is usable only until its handler returns.
+
+**Global functions**
+
+| Function | Does |
+| --- | --- |
+| `random(low, high)`, `chance(percent)`, `pick(list)`, `shuffle(list)`, `dice("2d6+1")` | Chance |
+| `use(path)`, `log(text)` | A shared library; a line in the script log |
+| `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
+| `text` | Building text, section 7.4 |
+
+### 7.3 Sandbox
+
+1. One Lua state, used only on the main thread. Each file has its own environment.
+2. Script globals are read-only after loading. Anything to be remembered must be a modifier, because rollback covers containers and not Lua variables.
+3. Available: `string` without `dump`, `table`, `math` without its random functions, `utf8`, and the basic functions without `load`, `loadfile`, `dofile`, `require` and `collectgarbage`. No `io`, `os`, `debug`, `package` or `coroutine`. Refuse `__gc` in metatables. The shared libraries and the string metatable are read-only, so one script cannot change them for another.
+4. Load source text only, never precompiled bytecode.
+5. Proxies are userdata holding an ID, never a pointer. Every access looks the ID up. Using a deleted copy is a script error.
+6. World data is read/write. Core data (account level, names, sessions, configuration) is read-only. Password hashes and addresses are not exposed at all.
+
+A handler or command must not be able to run for long. That takes all of these limits together:
+
+| Limit | How |
+| --- | --- |
+| Instructions, per handler and per command | A count hook every 1,000 instructions |
+| Wall-clock deadline per command | Checked in the same hook |
+| Total Lua memory | The allocator passed to `lua_newstate` |
+| Largest single block, 4 MiB | The same allocator; keeps any one string operation short |
+| Work inside C library loops | A step counter patched into `lstrlib.c` and `ltablib.c` |
+| Allocation between two hooks | The allocator asks for the hook at once after 8 MiB |
+
+These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
+
+- **Standard `pcall` swallows the limit.** A script looping on `pcall(function() while true do end end)` survives every trip. Replace `pcall` and `xpcall` with versions that re-raise when a "limit tripped" flag is set. A trip of a command limit stays set until the next command. A trip of a handler limit is cleared by the core, and only the core, once that handler has been rolled back.
+- **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`. The patch is `third_party/lua/mud-steps.patch`.
+- **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. The allocator therefore asks for an early hook.
+
+Commands, tasks and character generation run as coroutines created by the core. Hooks belong to a single coroutine, so set the hook on each of them.
+
+Lua reports errors by jumping out of C with `longjmp`, which skips cleanup. Every C function callable from Lua must first call an ordinary core function, let it finish and release everything, and only then raise the Lua error.
+
+### 7.4 Terminal input and output
+
+Scripts describe what they want. The core knows what each player's terminal can do and produces it. No script ever contains an escape code, and none has to ask what the client supports.
+
+**Color and style** are written in braces inside any text, anywhere text is accepted.
+
+| Markup | Means |
+| --- | --- |
+| `{red}` `{bright_green}` `{gray}` `{orange}` | A named color: the 16 classic ones and about 30 more |
+| `{#ff8800}` `{#f80}` `{208}` | Any RGB color, or one of the 256 indexed colors |
+| `{on_blue}` `{on_#202020}` `{on_17}` | The same, as background |
+| `{bold}` `{dim}` `{italic}` `{underline}` `{blink}` `{reverse}` `{strike}` | Styles |
+| `{bold white on_red}` | Several at once |
+| `{/}` | Back to how it was before the last markup |
+| `{reset}` | Back to plain text |
+| `{{` | One brace |
+
+Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none. Style never leaks from one `tell` into the next. Anything else in braces is printed as it is.
+
+**Writing**, on any character. Text is wrapped to the player's own screen width.
+
+| Member | Does |
+| --- | --- |
+| `tell(text)` | A line, or several |
+| `write(text)` | The same without the line end |
+| `box(text, { title, color, width, border })` | Text in a frame |
+| `table(rows, { headers, align, color, border })` | Aligned columns |
+| `columns(list, { width })` | A list in as many columns as fit |
+| `bar(value, max, { width, color, label })` | `HP [######----] 12/20` |
+| `rule(title, { color })` | A line across the screen |
+| `page(text)` | Long text, one screen at a time |
+| `clear()`, `bell()` | Clear the screen; ring the bell |
+| `draw_map()` | Section 10.5 |
+| `screen` | `width`, `height`, `colors`, `utf8`, `reader`, `map`, for the few scripts that care |
+| `set_screen{ }` | Let a player override what their client reported |
+
+**Reading.** Each of these shows a question, waits, and returns the answer.
+
+| Member | Returns |
+| --- | --- |
+| `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. `secret` hides typing |
+| `ask_number(prompt, { min, max, default })` | A number; asks again until it is one |
+| `confirm(prompt, default)` | true or false |
+| `menu(title, choices)` | The choice and its number. A choice is text, or `{ label, value }` |
+| `ask_lines(prompt, { max })` | Several lines, ended by a line with a single dot |
+| `pause(prompt)` | Nothing; waits for Enter |
+
+```lua
+function cmd_sell(pc, args)
+  local item = pc:menu("What will you sell?", names_of(pc:find{ tag = "item" }))
+  local price = pc:ask_number("For how much? ", { min = 1, max = 10000 })
+  if pc:confirm("Sell the " .. item .. " for {gold}" .. price .. "{/} coins?") then
+    pc:box("Sold!", { color = "gold" })
+  end
+end
+```
+
+**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `bar`, `rule`, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)`, `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
+
+Text typed by a player reaches scripts already escaped, so it can be shown as it is and never acts as markup.
+
+### 7.5 Waiting and tasks
+
+A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`. Each wait is a commit point. What the command did so far is final, and the rest runs later as a new command with its own limits. So a script that waited must check again anything that could have changed.
+
+1. While a question is open, the player's next line is the answer. Other commands run normally during a `wait`. Lines starting with `@` always go to section 12.
+2. Handlers, the prompt and code called from them cannot wait, because their caller needs a result now. They use `start(fn, ...)`, which runs `fn` as a task as soon as the current command has committed. If the command is rolled back, the task never starts.
+3. A task may do everything a command may. Its time is charged to the player whose command started it.
+4. Two scripts asking one player at once take turns.
+5. When the player asked leaves, the waiting script ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
+6. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
+
+## 8. Script examples
+
+These double as acceptance tests. They must work as written.
+
+**Secret door.** Searches reach every wall; only this one answers.
+
+```lua
+-- commands/search.lua
+function cmd_search(pc, args)
+  pc:tell("You search carefully.")
+  pc:act{ action = "search", distance = 2,
+          direction = args.dir or "all", filter = { "wall" } }
+end
+```
+
+```lua
+-- objects/secret_door.lua
+object { id = "secret_door", name = "brick wall", tags = { "wall" }, glyph = "#",
+         blocks_move = true, blocks_actions = true, difficulty = 12 }
+
+listen { activity = "search", actor = "pc", handler = "on_search" }
+
+function on_search(self, event)
+  local skill = event.actor:find_one{ object = "perception" }
+  if skill and skill.value >= self.difficulty then
+    event.actor:tell("Part of the wall swings inward.")
+    self:replace("open_doorway")
+  end
+end
+```
+
+**Locked door.** It cancels a request, and the movement command respects the answer.
+
+```lua
+-- commands/move.lua
+command { aliases = { "go", "walk" } }
+
+function cmd_move(pc, args)
+  if not args.dir then pc:tell("Which way?") return end
+  if pc:act{ action = "move", distance = 1,
+             direction = args.dir, filter = { "door" } } then
+    pc:step(args.dir)
+  end
+end
+```
+
+```lua
+-- objects/locked_door.lua
+object { id = "locked_door", name = "oak door", tags = { "door" }, glyph = "+",
+         blocks_move = true, blocks_actions = true }
+
+listen { activity = "move", handler = "on_move" }
+
+function on_move(self, event)
+  event.actor:tell("The door is locked.")
+  event:cancel()
+end
+```
+
+**Poison.** An affliction is an object placed in a character, beside the stats it affects.
+
+```lua
+-- objects/poison.lua
+object { id = "poison", name = "poison", tags = { "affliction" },
+         damage = 1, interval = 5, ticks = 6 }
+
+listen { activity = "create", scope = "self", handler = "on_create" }
+listen { activity = "timer", scope = "self", handler = "on_timer" }
+
+function on_create(self, event)
+  self:after(self.interval)
+end
+
+function on_timer(self, event)
+  local hp = self.container:find_one{ object = "hit_points" }
+  if hp then hp.value = hp.value - self.damage end
+  self.ticks = self.ticks - 1
+  if self.ticks > 0 then self:after(self.interval) else self:delete() end
+end
+```
+
+```lua
+-- objects/hit_points.lua
+object { id = "hit_points", name = "hit points", tags = { "stat" }, value = 10, max = 10 }
+
+listen { activity = "update", scope = "self", handler = "on_update" }
+
+function on_update(self, event)
+  if event.key == "value" and event.old > 0 and self.value <= 0 then
+    self.container:emit("death")
+  end
+end
+```
+
+**Combat and death.** Swords and poison both end at the same `death`.
+
+```lua
+-- commands/attack.lua
+command { aliases = { "kill", "hit" } }
+
+function cmd_attack(pc, args)
+  local foe = pc.location:find_one{ tag = "creature", name = args.text }
+  if not foe then pc:tell("You see no such creature here.") return end
+  if not pc:act{ action = "attack", target = foe } then return end
+
+  local weapon = pc:find_one{ tag = "weapon", wielded = true }
+  local damage = random(1, weapon and weapon.damage or 2)
+  local hp = foe.contents:find_one{ object = "hit_points" }
+  pc:tell("You hit the " .. foe.name .. " for " .. damage .. ".")
+  hp.value = hp.value - damage
+end
+```
+
+```lua
+-- objects/mortal.lua: carried by everything that can die
+object { id = "mortal", name = "mortality", tags = { "trait" } }
+
+listen { activity = "death", scope = "here", handler = "on_death" }
+
+function on_death(self, event)
+  local who = self.container
+  if who.is_pc then
+    who:tell("{red}You have died.{reset}")
+    who:find_one{ object = "hit_points" }.value = 1
+    who:move_to(world.location(100, 40, 0))
+  else
+    for _, item in ipairs(who:find{ tag = "item" }) do
+      item:move_to(who.owner.container)
+    end
+    who.owner:delete()
+  end
+end
+```
+
+**Spawner.** It refills when its goblin is gone. A copy stops counting once a player takes it.
+
+```lua
+-- objects/goblin_spawner.lua
+object { id = "goblin_spawner", name = "goblin den", tags = { "spawner" },
+         spawns = "goblin", cap = 2, interval = 60 }
+
+listen { activity = "create", scope = "self", handler = "refill" }
+listen { activity = "timer", scope = "self", handler = "refill" }
+
+function refill(self, event)
+  local missing = self.cap - self.spawned
+  for _ = 1, missing do
+    self:spawn(self.spawns)
+  end
+  self:after(self.interval)
+end
+```
+
+`self.spawned` and `self:spawn(object, mods)` exist on every reference. `spawn` creates a copy in the same container and records the spawner; `spawned` is the live count. Creating a creature also creates its character container, filled from the object's `carries` list:
+
+```lua
+-- objects/goblin.lua
+object { id = "goblin", name = "goblin", tags = { "creature" }, glyph = "g",
+         color = "green",
+         carries = { { "hit_points", { value = 8, max = 8 } }, { "mortal" }, { "dagger" } } }
+```
+
+An object with `carries` owns a character container. An object with `holds` (same form) owns a location container, such as a chest.
+
+## 9. Map, chunks and movement
+
+The world is a grid of cells at (x, y, z), stored in chunks of 32 × 32 cells on one level. x and y run from −8,388,608 to 8,388,607 and z from −8,192 to 8,191. Nothing exists outside, and a step there is refused.
+
+```c
+#define CHUNK_SIDE 32
+#define CHUNK_CELLS (CHUNK_SIDE * CHUNK_SIDE)
+
+typedef struct chunk {
+  int32_t cx, cy, cz;
+  uint8_t is_dirty;
+  uint64_t last_used_ms;
+  uint32_t terrain[CHUNK_CELLS];             /* object ID; 0 = nothing, blocks */
+  uint32_t region[CHUNK_CELLS];              /* object ID; 0 = none */
+  struct container *location[CHUNK_CELLS];   /* NULL while bare terrain */
+} chunk;
+```
+
+1. **Terrain is one object per cell.** Walls are terrain.
+2. **Locations are created on demand.** A bare cell has no container record. One is made when something is placed there and freed when it is empty again.
+3. **Terrain can listen.** Its handler gets a temporary reference for that cell. It becomes a real stored reference only if the script gives it a modifier or a timer. Replacing it changes the cell's terrain.
+4. **Regions are objects**, painted on cells. When a character crosses between regions, the old one receives `leave` and the new one `enter`.
+5. **Blocking.** A cell blocks movement if its terrain or anything in it has `blocks_move`, and blocks actions likewise with `blocks_actions`. Both are ordinary values, so an open door sets its own modifier to `false`. Iron bars block only movement; a curtain blocks only actions.
+6. **Movement.** `step(dir)` checks the cell, moves the character, and emits `leave` and `enter`. A diagonal step is refused when both adjoining cells block. Any number of characters may share a cell. NPCs move the same way.
+
+Loading:
+
+- A chunk loads when a character enters it or a script asks for a cell in it. If it is not in memory, the main thread reads it at once, so scripts never see a half-loaded world.
+- A loader thread fetches neighboring chunks early. This is only for speed; correctness must not depend on it.
+- A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved. Containers owned by its NPCs and chests go with it.
+- A location timer that came due while its chunk was unloaded fires once on load, with `event.late` in seconds. A character's timers pause while they are offline.
+
+Maps are text, imported by an admin with `@map import`:
+
+```lua
+-- maps/harbor.lua
+map {
+  origin = { x = 98, y = 38, z = 0 },
+  region = "the_rusty_anchor",
+  legend = {
+    ["#"] = "brick_wall",
+    ["S"] = "secret_door",
+    ["."] = "plank_floor",
+    ["+"] = { "plank_floor", "wooden_door" },
+    ["g"] = { "plank_floor", "goblin_spawner" },
+  },
+  rows = {
+    "#########",
+    "#...#...#",
+    "#...S.g.#",
+    "#...#...#",
+    "##+######",
+  },
+}
+```
+
+`origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the cell alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before.
+
+## 10. Network, input and output
+
+### 10.1 Connections
+
+- `net.port` accepts plain telnet. `net.proxy_port` accepts connections only from loopback, from the TLS proxy.
+- The proxy port expects a PROXY protocol version 1 line first, which stunnel sends with `protocol = proxy`. It supplies the player's real address. Close the connection if the line is missing, malformed or late. Never accept one on the plain port.
+- A connection is **secure** if it came through the proxy port or from loopback.
+- Per-address limits on new and concurrent connections, and address bans, apply before a session is created.
+
+### 10.2 Input
+
+All client input is hostile. No amount of it may grow any buffer.
+
+1. Each session gets one raw buffer and one line buffer, allocated when it connects. `net` reads at most the free space; the rest waits in the kernel, and TCP slows the sender.
+2. Telnet is parsed one byte at a time by a state machine that survives commands split across reads. A subnegotiation longer than `input.subneg_max` is discarded whole.
+3. Characters are filtered through a 256-entry table:
+
+| Byte | Treatment |
+| --- | --- |
+| `0x20`–`0x7E` | Accepted |
+| CR, LF, CR LF, CR NUL | One end of line |
+| `0x08`, `0x7F` | Erase the previous character |
+| Tab | Becomes a space |
+| Everything else | Dropped and counted; too many in a minute earns a warning, then a disconnect |
+
+4. A line longer than `input.line_max` is dropped whole and the player is told. It is never cut short, because a shortened line could be a different, valid command.
+
+### 10.3 Rate limits and the time budget
+
+- **Commands:** a token bucket with a burst and a steady rate. Early lines wait in a short queue; past that they are discarded.
+- **Bytes:** a second bucket, applied by not reading the socket.
+- **Time:** the server measures the time each command takes, including all the Lua it causes, and charges it to that session. A timer is charged to the player whose command set it, if they are online; otherwise to the world.
+- **Hold:** a session over its time budget runs no commands for a while and is told so: "You are moving too quickly. Please wait 10 seconds." Each further hold within 10 minutes is longer, and too many disconnect the player.
+- **Fairness:** the main loop runs at most one command per session per round.
+
+Admin sessions follow the same rules with higher limits.
+
+### 10.4 Telnet options
+
+| Option | Use | Without it |
+| --- | --- | --- |
+| NAWS | Screen size, clamped to 40–250 × 10–100 | 80 × 24 |
+| TTYPE, MTTS | Color depth, UTF-8, screen reader | 16 colors, ASCII |
+| ECHO | Server turns it on while a password is typed, so the client stops showing keys | The prompt warns that typing is visible |
+
+Refuse every other option once, then ignore repeats so negotiation cannot loop.
+
+### 10.5 Output
+
+- Plain scrolling text with color, never cursor positioning. The one exception is `clear()`, which does nothing for a screen reader.
+- Scripts write the markup of section 7.4. The core converts it to what the client supports, or removes it.
+- **Text that came from a player must never be read as markup.** The API gives scripts player text already escaped, and escaping happens once.
+- Byte 255 is sent doubled.
+- Output waits in a per-session buffer. Past `net.output_max`, disconnect that session. A script never waits for the network.
+- `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`.
+- When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction.
+
+## 11. Sessions, accounts and characters
+
+### 11.1 Session states
+
+| State | Input means | Can move to |
+| --- | --- | --- |
+| `negotiate` | Ignored; 2 seconds at most | `login` |
+| `login` | Account name, or `new` | `password`, `signup` |
+| `password` | The password | `wait` |
+| `signup` | Name, then the password twice | `wait` |
+| `wait` | Ignored while a helper thread works | `account_menu`, `new_password`, `login` |
+| `new_password` | The new password twice | `wait` |
+| `account_menu` | A menu choice; `@` commands for admins | `playing`, `chargen`, `new_password`, `login` |
+| `chargen` | Answers for the chargen script | `playing`, `account_menu` |
+| `playing` | Game commands, or the answer to a script's question; `@` commands for admins | `account_menu`, `hold` |
+| `hold` | Nothing runs | `playing` |
+| `closing` | Ignored; output is flushed | Closed |
+
+Any state can move to `closing`. Not signed in within 60 seconds: closed. Idle for 30 minutes in play: signed out.
+
+Account menu: list characters, play one, create one, delete one, change password, sign out. Changing a password asks for the current one first, unless an admin reset it. Admins also see an Administration entry that lists the commands in section 12.
+
+### 11.2 Account rules
+
+- Account and character names are 3–16 ASCII letters, unique regardless of case. `new`, `here`, `all` and `none` are reserved, because they mean something where a name is expected. The database's unique index makes the final decision when two people ask at once.
+- Passwords are 12–128 characters and must not be on a supplied list of common passwords.
+- Hash with argon2id (64 MiB, 3 passes, 1 lane) on the auth thread. Store the settings with the hash, and rehash at the next sign-in when they change.
+- One message for every failed sign-in. Verify unknown accounts against a dummy hash, so timing gives nothing away.
+- After 5 failures an account waits 1 minute, doubling to at most 1 hour. Failures also count per address.
+- One session per account. A new sign-in takes over the old session's character.
+- A lost connection leaves the character in the world for 60 seconds.
+- Passwords are erased from memory after use and never logged.
+
+### 11.3 Character generation
+
+`chargen.lua` runs as a coroutine the core resumes with each answer. `session` has every terminal member of section 7.4 and `ask_name`. It returns a description, and only then does the core create anything, all at once.
+
+```lua
+-- chargen.lua
+function chargen(session)
+  local race = session:menu("Choose your people:", { "Human", "Dwarf", "Elf" })
+  local name = session:ask_name("What is your name? ")
+  return {
+    name = name,
+    start = { x = 100, y = 40, z = 0 },
+    version = 1,
+    carries = {
+      { "strength", { value = race == "Dwarf" and 16 or 12 } },
+      { "perception", { value = race == "Elf" and 16 or 12 } },
+      { "hit_points", { value = 20, max = 20 } },
+      { "mortal" },
+      { "manny_sword" },
+    },
+  }
+end
+```
+
+The core checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play.
+
+## 12. Administration
+
+Administration is part of the C core, so it still works when the scripts are broken.
+
+### 12.1 Access rules
+
+1. An account's level is an integer: 0 is a player, 100 is an admin. Every command in 12.3 requires 100.
+2. All of them go through one table and one dispatcher, which checks the level, the connection, any password check and the audit entry before the command runs. No command does its own access check, and nothing can call a command around the dispatcher.
+3. The level is read from the live account record each time. Demoting an admin takes effect on their next command.
+4. A player who types an `@` command gets the same "Unknown command." as for any other mistake, and the attempt is written to the audit log.
+5. Admin commands require a secure connection while `admin.require_tls` is on.
+6. Lua can read a character's level but can never change it, run an `@` command, or define a command starting with `@`.
+7. An admin cannot demote, lock, ban or delete their own account, and the last unlocked admin account cannot be demoted, locked or deleted by anyone.
+8. The first admin is created on the host, with the server stopped: `mud --make-admin <account>` creates or promotes an account.
+
+### 12.2 How commands behave
+
+- Form: `@noun verb arguments`. `@help` lists everything; `@help account` explains one group with examples.
+- They work from the account menu and during play. Those marked *play* need a character in the world.
+- Names are matched exactly, never by prefix. `here` and `me` work where a place or character is expected.
+- **C** in the table means the command first shows exactly what it will affect and asks for `yes`.
+- **P** means it also asks for the admin's password, unless given in the last 5 minutes on this session.
+- Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done.
+- Durations are `30m`, `12h`, `7d` or `forever`.
+
+### 12.3 Commands
+
+**Server**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@status` | Version, mode, uptime, players online, last save, last backup, maintenance state | |
+| `@stats [memory\|time\|db\|scripts]` | Memory per area, loop timing and slowest commands, save queue and duration, script errors and costs | |
+| `@save` | Save now and report when committed | |
+| `@backup now` / `@backup list` | Make a verified backup, or list them | |
+| `@db check` | Check database integrity on a helper thread | |
+| `@config list [prefix]` / `@config get <key>` | Show settings, their defaults and what needs a restart | |
+| `@config set <key> <value>` | Change a setting until the next reload or restart | C |
+| `@config reload` | Read the file again; all of it applies or none | C |
+| `@maintenance on [message]` / `off` | Refuse sign-in to everyone but admins | C |
+| `@motd show` / `set <text>` / `clear` | The message shown at sign-in | |
+| `@shutdown <minutes> [reason]` / `cancel` | Warn players, count down, save, stop | C P |
+| `@restart <minutes> [reason]` / `cancel` | The same, but exit with a code that tells the supervisor to start again | C P |
+
+**Accounts**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@account list [filter]` | Search by name, level, locked, or last seen | |
+| `@account show <account>` | Level, state, characters, created, last seen, recent failed sign-ins | |
+| `@account create <account>` | Create with a one-time password | P |
+| `@account lock <account> <duration> [reason]` / `unlock` | Block sign-in and disconnect | C |
+| `@account mute <account> <duration> [reason]` / `unmute` | Set `is_muted`, which speech scripts must respect | |
+| `@account password <account>` | Set a one-time password, shown once; it must be changed at sign-in | C P |
+| `@account level <account> <player\|admin>` | Change the level | C P |
+| `@account rename <account> <new>` | Rename | C |
+| `@account delete <account>` | Delete it and all its characters | C P |
+| `@account note <account> [text]` | Read or add dated staff notes | |
+
+**Characters**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@char list [filter]` | Search all characters, online or not | |
+| `@char show <char>` | Account, position, last played, and full contents | |
+| `@char rename <char> <new>` | Rename | C |
+| `@char transfer <char> <account>` | Move to another account | C P |
+| `@char move <char> <x> <y> <z>` | Set position, online or not; frees a stuck character | |
+| `@char give <char> <object> [count]` | Create an object in an online character | |
+| `@char take <char> <ref>` | Delete a reference from an online character | C |
+| `@char delete <char>` | Delete a character | C P |
+
+**Sessions and network**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@who` | Everyone connected: account, character, state, address, secure, idle, time used, holds | |
+| `@session show <id>` | One session in detail, including terminal options and buffers | |
+| `@session kick <id\|char> [reason]` | Disconnect | |
+| `@session hold <id\|char> <duration>` / `release` | Start or end a hold | |
+| `@session watch <id\|char>` / `stop` | See what that player sees. Never shows password prompts | P |
+| `@ban add <address or range> <duration> [reason]` | Refuse connections | C |
+| `@ban list` / `@ban remove <address or range>` | Show or lift bans | |
+| `@say <text>` | Send a server message to everyone | |
+| `@tell <char> <text>` | Send a private staff message | |
+
+**World**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@look [here\|x y z]` | A cell in full: terrain, region, blocking, every reference with its ID | *play* for `here` |
+| `@goto <char\|x y z>` | Move yourself there | *play* |
+| `@summon <char>` | Bring a character to you | *play* |
+| `@ref show <ref>` | One reference: values, container, contents, timer, spawner | |
+| `@ref set <ref> <key> <value>` / `unset <ref> <key>` | Change a modifier | |
+| `@ref move <ref> <char\|x y z>` | Move it | |
+| `@ref delete <ref>` | Delete it and what it owns | C |
+| `@spawn <object> [count] [x y z]` | Create references | |
+| `@object list [filter]` / `@object show <object>` | Objects, copy counts, limits, listeners | |
+| `@object find <object>` | Where its loaded copies are | |
+| `@object delete <object>` | Remove an unused object whose script is gone | C P |
+| `@terrain set <object> [x y z]` / `@region set <object> [x y z]` | Change a cell | |
+| `@map list` / `@map check <map>` | Maps, and a trial run that reports what an import would change | |
+| `@map import <map>` | Import | C |
+| `@chunk list` / `@chunk show [x y z]` | Loaded chunks, their size and activity | |
+
+**Scripts**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@script list [filter]` | Loaded files, when loaded, errors, time used | |
+| `@script check <file\|all>` | Load without switching, and report problems | |
+| `@script reload <file\|all>` | Switch to the new version, only if all of it loads | |
+| `@script errors [file]` | Recent errors with file, line and the activity that caused them | |
+| `@script disable <file>` / `enable` | Stop a file's listeners or command from running | C |
+| `@script trace <char\|ref> <seconds>` | Show each activity, which listeners matched and what they did | |
+
+**Logs**
+
+| Command | Does | |
+| --- | --- | --- |
+| `@log server [n] [filter]` / `@log script [n] [filter]` | Recent log lines | |
+| `@audit [account] [action] [since]` | Search the audit log | |
+
+World changes made by these commands use the same operations as scripts: they emit the same facts, can be rolled back, and are saved the same way.
+
+### 12.4 Audit log
+
+- Every admin command except plain viewing writes an entry: time, admin, address, command with its arguments, what it affected, and whether it succeeded, failed or was refused. `@session watch`, `@char show` and `@audit` are recorded although they only view.
+- Passwords are never included.
+- The entry and the change are saved in one transaction. If the entry cannot be written, the change does not happen.
+- No command edits or deletes audit entries, and the server never removes them by itself.
+- Sign-ins, failed sign-ins, level changes and refused `@` commands are recorded for every account.
+
+## 13. Runtime
+
+### 13.1 Threads
+
+| Thread | Does |
+| --- | --- |
+| Main | Network, commands, Lua, world, timers. The only thread that touches game state |
+| Writer | Save batches, backups, integrity checks |
+| Auth | Password hashing |
+| Loader | Reads neighboring chunks |
+
+They talk through fixed-size queues guarded by a mutex and a condition variable. Messages carry bytes and IDs, never pointers into the world. A pipe wakes the main thread's `poll` when a result is ready. If a queue is full, the caller waits its turn or refuses the work; it never blocks the main thread.
+
+### 13.2 Main loop
+
+1. `poll` until a socket is ready, a helper has a result, or a tick is due.
+2. Accept connections; read ready sockets.
+3. Handle results from helpers.
+4. Run commands round-robin, one per session per round, until there are none or the time slice is used.
+5. On each tick (100 ms): fire due timers within their own time slice, refill rate limits, check idle sessions, end holds, start a save batch if due.
+6. Send waiting output.
+
+Use the monotonic clock everywhere except for recorded dates.
+
+### 13.3 Memory limits
+
+| Area | Limit | When reached |
+| --- | --- | --- |
+| Lua | 128 MiB | The script fails and is rolled back |
+| World | 256 MiB | Unload idle chunks; if still short, the command fails |
+| Sessions | 64 MiB | Refuse new connections |
+| Undo log | 32 MiB | The command fails and is rolled back |
+
+### 13.4 Undo log
+
+Every change to the world first records how to reverse it, including changes made from Lua. If the record cannot be made, the change must not happen.
+
+- Marks nest: one around each command or timer, one around each handler inside it.
+- Rolling back to a mark reverses changes newest first. It must need no memory, disk or Lua, so it cannot fail.
+- Deleted references and containers are kept until the outermost commit.
+- Text to players, disconnections and audit entries wait in the log and are released on commit. A rolled-back command shows only a short generic apology.
+
+## 14. Persistence
+
+The live world is in memory. SQLite holds a copy that is always consistent and at most one save interval old.
+
+1. A change marks its container, chunk or character dirty. Nothing is written yet.
+2. Every `db.save_ms`, between commands, the main thread encodes everything dirty into one batch. No command is half-done then, so the batch is a consistent picture.
+3. The writer commits the batch as one transaction. Both sides of a trade are saved together or not at all.
+4. One batch at a time. If one is still being written, changes gather for the next. A failed batch is kept and retried with a growing delay, and admins online are told.
+5. Nothing is unloaded until the batch with its last change has committed.
+6. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
+
+Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main and writer threads each have their own connection.
+
+```sql
+CREATE TABLE meta (
+  key   TEXT PRIMARY KEY,          -- schema_version, next_id, world_time_ms
+  value INTEGER NOT NULL
+);
+CREATE TABLE settings (
+  key   TEXT PRIMARY KEY,          -- motd, maintenance message
+  value TEXT NOT NULL
+);
+CREATE TABLE accounts (
+  account_id    INTEGER PRIMARY KEY,
+  name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  pass_hash     TEXT NOT NULL,     -- argon2 encoded form: settings, salt, hash
+  must_change   INTEGER NOT NULL DEFAULT 0,
+  level         INTEGER NOT NULL DEFAULT 0,
+  locked_until  INTEGER NOT NULL DEFAULT 0,   -- 0 no, -1 forever
+  lock_reason   TEXT,
+  muted_until   INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  last_seen_at  INTEGER
+);
+CREATE TABLE account_notes (
+  note_id    INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  author     TEXT NOT NULL,
+  at         INTEGER NOT NULL,
+  body       TEXT NOT NULL
+);
+CREATE TABLE bans (
+  range      TEXT PRIMARY KEY,     -- address or CIDR range
+  until      INTEGER NOT NULL,     -- -1 forever
+  reason     TEXT,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE objects (
+  obj_id    INTEGER PRIMARY KEY,   -- e.g. 99; permanent
+  name      TEXT NOT NULL UNIQUE,
+  ref_total INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE containers (          -- characters and off-map locations
+  container_id INTEGER PRIMARY KEY,
+  kind         INTEGER NOT NULL,
+  owner_ref    INTEGER NOT NULL DEFAULT 0,
+  version      INTEGER NOT NULL,
+  data         BLOB NOT NULL
+);
+CREATE TABLE characters (
+  char_id        INTEGER PRIMARY KEY,
+  account_id     INTEGER NOT NULL REFERENCES accounts(account_id),
+  name           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  container_id   INTEGER NOT NULL REFERENCES containers(container_id),
+  x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL,
+  created_at     INTEGER NOT NULL,
+  last_played_at INTEGER
+);
+CREATE TABLE chunks (
+  cx INTEGER NOT NULL, cy INTEGER NOT NULL, cz INTEGER NOT NULL,
+  data BLOB NOT NULL,              -- terrain, regions, on-map locations
+  PRIMARY KEY (cx, cy, cz)
+) WITHOUT ROWID;
+CREATE TABLE map_placements (      -- so importing again adds no duplicates
+  map TEXT NOT NULL, object TEXT NOT NULL,
+  x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL,
+  PRIMARY KEY (map, x, y, z, object)
+) WITHOUT ROWID;
+CREATE TABLE audit (
+  audit_id INTEGER PRIMARY KEY,
+  at       INTEGER NOT NULL,
+  account  TEXT,                   -- name, so it outlives the account
+  address  TEXT,
+  action   TEXT NOT NULL,
+  target   TEXT,
+  outcome  TEXT NOT NULL
+);
+CREATE INDEX audit_at ON audit (at);
+CREATE INDEX audit_account ON audit (account, at);
+```
+
+**Encoding.** Every `data` blob has a format number, a checksum, the key names it uses, then its references and modifiers. Integers are little-endian with fixed widths. Objects are stored by `obj_id`.
+
+**Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
+
+**Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
+
+**Backups** use SQLite's backup API daily and on request, keep the last 14, and are opened and checked after writing.
+
+## 15. Errors and recovery
+
+- Every call that can fail reports it, and every caller checks. Handle an error at the lowest level that can do something useful.
+- A failure affects the smallest unit possible: one handler, one command, one session, one save batch, one sign-in, one chunk, one reload.
+- When a later step fails, undo the earlier ones in reverse order.
+- When a permission or password check cannot finish, the answer is no.
+- Check every argument that comes from a client, a script, the database or a file. Use assertions only for the core's own mistakes.
+- Players see a short generic message. Details go to the log once, where the error is handled.
+- Ignore `SIGPIPE`. `SIGTERM` and `SIGINT` start a clean shutdown.
+
+Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Escape player text so it cannot forge a line. Rotate by size.
+
+**Startup**, where any failure undoes the earlier steps and reports why:
+
+1. Read and check configuration.
+2. Start logging.
+3. Open the database, take the lock, check it, migrate.
+4. Load every script; give new objects permanent IDs. Any script error stops startup.
+5. Start helper threads, open ports, enter the loop.
+
+**Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
+
+**Shutdown** stops new commands, saves a final batch, waits for it to commit, then closes everything in reverse order.
+
+**After a crash**, a supervisor (systemd or launchd) restarts the server and the world resumes from the last committed batch.
+
+Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`, `--check-content`, `--check-db`, `--version`.
+
+## 16. Configuration
+
+`mud.conf.lua` returns one table and is read in an empty Lua environment with an instruction limit. Every key has a type, range and default in the core. A file with an unknown key or bad value is rejected whole, with every problem listed. Keys marked R need a restart.
+
+| Key | Start with | Meaning |
+| --- | --- | --- |
+| `net.port` R | 4000 | Plain telnet |
+| `net.proxy_port` R | 4001 | From the TLS proxy, loopback only |
+| `net.max_sessions` R | 500 | Connected sessions |
+| `net.output_max` | 65536 | Output bytes waiting per session |
+| `admin.require_tls` | true | Admin commands need a secure connection |
+| `input.raw_bytes` R | 2048 | Raw buffer per session |
+| `input.line_max` R | 512 | Longest line |
+| `input.subneg_max` R | 64 | Longest telnet subnegotiation |
+| `input.dropped_per_min` | 50 | Bad characters before a warning, then a disconnect |
+| `rate.cmd_burst` / `rate.cmd_per_sec` | 10 / 4 | Command rate |
+| `rate.cmd_queue` | 20 | Lines that may wait |
+| `rate.bytes_per_sec` | 1024 | Input rate |
+| `rate.conn_per_ip_min` | 10 | New connections per address per minute |
+| `rate.sessions_per_ip` | 5 | Concurrent sessions per address |
+| `rate.admin_factor` | 5 | Admin limits are this many times higher |
+| `budget.window_ms` / `budget.cpu_ms` | 10000 / 250 | Server time allowed per window |
+| `hold.base_sec` / `hold.max_strikes` | 10 / 3 | First hold, and holds before a disconnect |
+| `act.cone_degrees` | 60 | Width of a directional action |
+| `act.distance_max` | 20 | Farthest spread |
+| `act.depth_max` / `act.queue_max` | 16 / 1000 | Chain limits per command |
+| `obj.mods_max` | 32 | Modifiers per reference |
+| `obj.refs_max` | 1000 | References per container |
+| `obj.nest_max` | 8 | Containers inside containers |
+| `value.bytes_max` / `value.depth_max` | 4096 / 8 | Size and depth of one value |
+| `script.handler_instr` | 200000 | Instructions per handler |
+| `script.command_instr` | 2000000 | Instructions per command, everything included |
+| `script.command_ms` | 100 | Deadline per command |
+| `script.pattern_steps` | 1000000 | Steps inside C library loops per command |
+| `script.tasks_max` / `script.tasks_per_pc` | 2000 / 10 | Commands and tasks waiting |
+| `script.memory_mb` R | 128 | Lua memory |
+| `world.memory_mb` R | 256 | World memory |
+| `world.tick_ms` | 100 | Tick length |
+| `world.command_ms` / `world.timer_ms` | 50 / 20 | Time slices |
+| `world.unload_sec` | 300 | Idle time before a chunk unloads |
+| `db.save_ms` | 5000 | Save interval |
+| `db.backup_keep` | 14 | Backups kept |
+| `log.bytes_max` / `log.keep` | 10485760 / 10 | Rotation |
+
+## 17. Build
+
+Two modes, DEBUG and RELEASE, chosen by one macro. DEBUG adds assertions, fault injection and sanitizers. Checks that protect against bad input are in both.
+
+```makefile
+# See DESIGN.md, section 17.
+
+MODE := debug
+SAN  := address,undefined
+CC   := clang
+# One vendored copy of the libraries per mode; test and fuzz builds share it.
+V    := build/vendor-$(MODE)
+ifeq ($(MODE)-$(SAN),debug-address,undefined)
+  B  := build/debug
+else ifeq ($(MODE),debug)
+  comma := ,
+  B  := build/debug-$(subst $(comma),-,$(SAN))
+else
+  B  := build/$(MODE)
+endif
+
+SRC   := $(wildcard src/*.c)
+TSRC  := $(wildcard tests/unit/*.c)
+VSRC  := $(wildcard third_party/lua/*.c) \
+         third_party/sqlite/sqlite3.c \
+         $(addprefix third_party/argon2/src/,argon2.c core.c encoding.c ref.c thread.c blake2/blake2b.c)
+OBJ   := $(SRC:%.c=$(B)/%.o)
+TOBJ  := $(TSRC:%.c=$(B)/%.o)
+VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
+CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
+
+INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
+          -isystem third_party/argon2/include
+CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
+          -Wstrict-prototypes -Wmissing-prototypes \
+          -D_POSIX_C_SOURCE=200809L -MMD -MP $(INC)
+VFLAGS := -O2 -g -w -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
+          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX $(INC)
+LDLIBS := -lm -lpthread
+
+ifeq ($(MODE),debug)
+  CFLAGS  += -DBUILD_DEBUG -O1 -g3 -fno-omit-frame-pointer -fsanitize=$(SAN)
+  LDFLAGS += -fsanitize=$(SAN)
+  VFLAGS  += -DLUA_USE_APICHECK
+  ifneq ($(findstring undefined,$(SAN)),)
+    CFLAGS += -fno-sanitize-recover=undefined
+  endif
+else ifeq ($(MODE),release)
+  CFLAGS  += -DBUILD_RELEASE -O2 -g -fstack-protector-strong
+else
+  $(error MODE must be debug or release)
+endif
+
+$(B)/mud: $(OBJ) $(VOBJ)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(B)/mudtest: $(CORE) $(TOBJ)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE)
+	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
+
+$(V)/%.o: third_party/%.c
+	@mkdir -p $(@D)
+	$(CC) $(VFLAGS) -c $< -o $@
+
+$(B)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# The fuzzer needs coverage from the core too, so it gets its own build of it.
+FUZZSAN := address,undefined,fuzzer-no-link
+
+.PHONY: test fuzz clean
+.SECONDARY:
+test: $(B)/mudtest
+	$< $(ARGS)
+fuzz:
+	@mkdir -p tests/corpus/$(T) build/corpus/$(T)
+	$(MAKE) MODE=debug SAN=$(FUZZSAN) build/debug-address-undefined-fuzzer-no-link/fuzz_$(T)
+	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+clean:
+	rm -rf build
+
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d)
+```
+
+| Command | Does |
+| --- | --- |
+| `make` / `make MODE=release` | Build the server |
+| `make test` | Build and run all tests |
+| `make test ARGS="--filter telnet --seed 42"` | Run some tests, or replay a failure |
+| `make test ARGS=--sweep` | Fault sweep (section 18) |
+| `make test SAN=thread` | ThreadSanitizer, in its own build directory |
+| `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
+
+The fuzzer builds the core a second time with coverage. Without that it would see only the target's own few lines and search blindly. New inputs go to `build/corpus/`; keep the useful ones in `tests/corpus/`.
+
+On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu). On macOS, Apple's clang has no libFuzzer; install LLVM and pass its `clang` as `CC` for `make fuzz`.
+
+## 18. Tests
+
+Tests exist to break the code. For every test that confirms normal behavior, write at least three that attack it.
+
+**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them.
+
+**Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
+
+**Fuzz targets.** Telnet parser, line input, command splitting, admin command parsing, PROXY line, markup, config reader, blob decoder, map importer.
+
+What each area must survive:
+
+| Area | Attacks |
+| --- | --- |
+| Input | Every byte value; lines at `line_max` −1, 0 and +1, split at every point; megabytes with no newline; IAC sequences split across reads; endless subnegotiation; negotiation loops; 1,000 commands in one packet; one byte per second; a client that never reads |
+| Output | Markup and escape codes inside player names and speech; unclosed braces; wide and combining characters; boxes and tables narrower than their borders; width 0 and 65535 |
+| Accounts | Two sign-ups for one name at once; 10,000 wrong guesses; a timing comparison of unknown accounts and wrong passwords; 50 sessions on one account; disconnect at every step |
+| Administration | Every command as a player, before sign-in, during chargen and over an insecure connection; demotion while signed in; removing the last admin; skipping the password check; a failed audit write; `@` commands sent from Lua |
+| Containers | Random operations checked against a simple model; a bag into itself, directly and three deep; splitting a stack of 1; overflowing a count; deleting a reference inside its own handler; stale IDs |
+| Activity | Handlers that delete their neighbors, move the actor, or trigger themselves; a failing handler on a request; chain and queue limits |
+| Scripts | Everything in 7.3, including the `pcall` loop, the slow pattern and the other C loops; a script that waits forever, asks a player who leaves, or waits inside a handler; infinite recursion; memory bombs; errors in `__index`, `__close` and `__tostring`; reaching forbidden libraries; writing core data; a reload with a syntax error |
+| Map | World edges, negative coordinates, chunk corners, an unload racing a change, a map imported twice |
+| Persistence | Disk full; busy database; truncated and altered blobs; `kill -9` at random moments, 1,000 times, with the world checked after each restart |
+
+**Limits.** Every row in section 16 that names a limit needs a test just under it, at it and just over it.
+
+## 19. Build order
+
+A step is done when its tests pass under AddressSanitizer and UndefinedBehaviorSanitizer and its check works.
+
+| Step | Build | Check |
+| --- | --- | --- |
+| 1 | Repository, Makefile, vendored libraries, `CLAUDE.md`, `platform_*`, test runner | A deliberate segfault, hang and leak are each reported; it all builds on Linux and macOS |
+| 2 | The rest of Base | The fault sweep passes over all of it |
+| 3 | Network | An echo server survives 500 hostile fake clients |
+| 4 | `object`, `container`, undo of world changes | Ten million random operations match the model |
+| 5 | `script_vm`, `script_api`, terminal API, tasks, the step patch | Every hostile script is stopped and leaves no trace |
+| 6 | `chunk` in memory, `world`, `action`, `timer`, map import | Over telnet, with a temporary test character: walk the harbor map, find the secret door, fight a goblin, die of poison |
+| 7 | `db`, chunk loading and unloading, save batches | 1,000 random kills always leave a consistent world |
+| 8 | Accounts, auth, audit, characters, chargen | A new player signs up, creates a character, plays, leaves and returns |
+| 9 | All of section 12, reloads, backups, shutdown, the stunnel setup | An admin finds and fixes a broken script without anyone disconnecting; a player can run none of it |
+| 10 | Long fuzzing, a 24-hour soak, tuning | The goals in section 2 are measured and met |
+
+Step 6 is the first playable moment. It comes before accounts and saving so that real scripts test the world model while it is still cheap to change.

@@ -1,0 +1,80 @@
+# See DESIGN.md, section 17.
+
+MODE := debug
+SAN  := address,undefined
+CC   := clang
+# One vendored copy of the libraries per mode; test and fuzz builds share it.
+V    := build/vendor-$(MODE)
+ifeq ($(MODE)-$(SAN),debug-address,undefined)
+  B  := build/debug
+else ifeq ($(MODE),debug)
+  comma := ,
+  B  := build/debug-$(subst $(comma),-,$(SAN))
+else
+  B  := build/$(MODE)
+endif
+
+SRC   := $(wildcard src/*.c)
+TSRC  := $(wildcard tests/unit/*.c)
+VSRC  := $(wildcard third_party/lua/*.c) \
+         third_party/sqlite/sqlite3.c \
+         $(addprefix third_party/argon2/src/,argon2.c core.c encoding.c ref.c thread.c blake2/blake2b.c)
+OBJ   := $(SRC:%.c=$(B)/%.o)
+TOBJ  := $(TSRC:%.c=$(B)/%.o)
+VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
+CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
+
+INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
+          -isystem third_party/argon2/include
+CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
+          -Wstrict-prototypes -Wmissing-prototypes \
+          -D_POSIX_C_SOURCE=200809L -MMD -MP $(INC)
+VFLAGS := -O2 -g -w -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
+          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX $(INC)
+LDLIBS := -lm -lpthread
+
+ifeq ($(MODE),debug)
+  CFLAGS  += -DBUILD_DEBUG -O1 -g3 -fno-omit-frame-pointer -fsanitize=$(SAN)
+  LDFLAGS += -fsanitize=$(SAN)
+  VFLAGS  += -DLUA_USE_APICHECK
+  ifneq ($(findstring undefined,$(SAN)),)
+    CFLAGS += -fno-sanitize-recover=undefined
+  endif
+else ifeq ($(MODE),release)
+  CFLAGS  += -DBUILD_RELEASE -O2 -g -fstack-protector-strong
+else
+  $(error MODE must be debug or release)
+endif
+
+$(B)/mud: $(OBJ) $(VOBJ)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(B)/mudtest: $(CORE) $(TOBJ)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE)
+	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
+
+$(V)/%.o: third_party/%.c
+	@mkdir -p $(@D)
+	$(CC) $(VFLAGS) -c $< -o $@
+
+$(B)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# The fuzzer needs coverage from the core too, so it gets its own build of it.
+FUZZSAN := address,undefined,fuzzer-no-link
+
+.PHONY: test fuzz clean
+.SECONDARY:
+test: $(B)/mudtest
+	$< $(ARGS)
+fuzz:
+	@mkdir -p tests/corpus/$(T) build/corpus/$(T)
+	$(MAKE) MODE=debug SAN=$(FUZZSAN) build/debug-address-undefined-fuzzer-no-link/fuzz_$(T)
+	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+clean:
+	rm -rf build
+
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d)

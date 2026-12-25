@@ -1,0 +1,235 @@
+#include "platform_file.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "fault.h"
+
+err file_read_all(const char *path, size_t max, char **data, size_t *len)
+{
+  struct stat st;
+  char *buf;
+  size_t size, got = 0;
+  int fd;
+  *data = NULL;
+  *len = 0;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return errno == ENOENT ? ERR_NOT_FOUND : ERR_IO;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { (void)close(fd); return ERR_IO; }
+  if (st.st_size < 0 || (uint64_t)st.st_size > max) { (void)close(fd); return ERR_LIMIT; }
+  size = (size_t)st.st_size;
+  buf = fault_hit(FAULT_ALLOC) ? NULL : malloc(size + 1);
+  if (!buf) { (void)close(fd); return ERR_NOMEM; }
+  while (got < size) {
+    ssize_t r = read(fd, buf + got, size - got);
+    if (r < 0 && errno == EINTR) continue;
+    if (r < 0) { free(buf); (void)close(fd); return ERR_IO; }
+    if (r == 0) break;
+    got += (size_t)r;
+  }
+  (void)close(fd);
+  buf[got] = 0;
+  *data = buf;
+  *len = got;
+  return ERR_OK;
+}
+
+err file_open_append(const char *path, int *fd)
+{
+  *fd = -1;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  *fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
+  return *fd < 0 ? ERR_IO : ERR_OK;
+}
+
+err file_append(int fd, const char *data, size_t len)
+{
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  while (len > 0) {
+    ssize_t r = write(fd, data, len);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return ERR_IO;
+    data += r;
+    len -= (size_t)r;
+  }
+  return ERR_OK;
+}
+
+void file_close(int fd) { if (fd >= 0) (void)close(fd); }
+
+err file_write_all(const char *path, const char *data, size_t len)
+{
+  err e;
+  int fd;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+  if (fd < 0) return ERR_IO;
+  e = file_append(fd, data, len);
+  if (close(fd) != 0 && e == ERR_OK) e = ERR_IO;
+  return e;
+}
+
+int file_exists(const char *path)
+{
+  struct stat st;
+  return stat(path, &st) == 0;
+}
+
+int64_t file_size(const char *path)
+{
+  struct stat st;
+  if (stat(path, &st) != 0) return -1;
+  return (int64_t)st.st_size;
+}
+
+err file_remove(const char *path)
+{
+  if (unlink(path) == 0) return ERR_OK;
+  return errno == ENOENT ? ERR_NOT_FOUND : ERR_IO;
+}
+
+err file_rename(const char *from, const char *to)
+{
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  return rename(from, to) == 0 ? ERR_OK : ERR_IO;
+}
+
+err dir_make(const char *path)
+{
+  char part[PATH_TEXT_MAX];
+  size_t n = strlen(path), i;
+  struct stat st;
+  if (n == 0 || n >= sizeof part) return ERR_ARG;
+  memcpy(part, path, n + 1);
+  for (i = 1; i <= n; i++) {
+    if (part[i] != '/' && part[i] != 0) continue;
+    part[i] = 0;
+    if (mkdir(part, 0750) != 0 && errno != EEXIST) return ERR_IO;
+    if (i < n) part[i] = '/';
+  }
+  if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return ERR_IO;
+  return ERR_OK;
+}
+
+static int by_name(const void *a, const void *b)
+{
+  return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx)
+{
+  DIR *d;
+  struct dirent *ent;
+  char **names = NULL;
+  size_t count = 0, cap = 0, i, slen = strlen(suffix);
+  err e = ERR_OK;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  d = opendir(path);
+  if (!d) return errno == ENOENT ? ERR_NOT_FOUND : ERR_IO;
+  while ((ent = readdir(d)) != NULL) {
+    size_t n = strlen(ent->d_name);
+    char full[PATH_TEXT_MAX], *copy;
+    struct stat st;
+    if (ent->d_name[0] == '.' || n <= slen || strcmp(ent->d_name + n - slen, suffix) != 0)
+      continue;
+    if ((size_t)snprintf(full, sizeof full, "%s/%s", path, ent->d_name) >= sizeof full) continue;
+    if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+    if (count == cap) {
+      size_t ncap = cap ? cap * 2 : 32;
+      char **grown = realloc(names, ncap * sizeof *names);
+      if (!grown) { e = ERR_NOMEM; break; }
+      names = grown;
+      cap = ncap;
+    }
+    copy = malloc(n + 1);
+    if (!copy) { e = ERR_NOMEM; break; }
+    memcpy(copy, ent->d_name, n + 1);
+    names[count++] = copy;
+  }
+  (void)closedir(d);
+  if (count > 1) qsort(names, count, sizeof *names, by_name);
+  for (i = 0; i < count; i++) {
+    if (e == ERR_OK) e = fn(ctx, names[i]);
+    free(names[i]);
+  }
+  free(names);
+  return e;
+}
+
+err file_lock(const char *path, int *fd)
+{
+  struct flock lk;
+  *fd = -1;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  *fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0640);
+  if (*fd < 0) return ERR_IO;
+  memset(&lk, 0, sizeof lk);
+  lk.l_type = F_WRLCK;
+  lk.l_whence = SEEK_SET;
+  if (fcntl(*fd, F_SETLK, &lk) != 0) {
+    int held = errno == EACCES || errno == EAGAIN;
+    (void)close(*fd);
+    *fd = -1;
+    return held ? ERR_BUSY : ERR_IO;
+  }
+  return ERR_OK;
+}
+
+void file_unlock(int fd) { file_close(fd); }
+
+err sys_random(void *out, size_t n)
+{
+  char *p = out;
+  int fd;
+  if (fault_hit(FAULT_FILE)) return ERR_IO;
+  fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return ERR_IO;
+  while (n > 0) {
+    ssize_t r = read(fd, p, n);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) { (void)close(fd); return ERR_IO; }
+    p += r;
+    n -= (size_t)r;
+  }
+  (void)close(fd);
+  return ERR_OK;
+}
+
+void sys_wipe(void *p, size_t n)
+{
+  volatile char *v = p;
+  while (n--) *v++ = 0;
+}
+
+static volatile sig_atomic_t stop_requested;
+static wake_pipe *signal_wake;
+
+static void on_stop(int sig)
+{
+  (void)sig;
+  stop_requested = 1;
+  if (signal_wake) wake_signal(signal_wake);
+}
+
+err signals_install(wake_pipe *w)
+{
+  struct sigaction sa;
+  signal_wake = w;
+  memset(&sa, 0, sizeof sa);
+  sigemptyset(&sa.sa_mask);
+  sa.sa_handler = SIG_IGN;
+  if (sigaction(SIGPIPE, &sa, NULL) != 0) return ERR_IO;
+  sa.sa_handler = w ? on_stop : SIG_DFL;
+  if (sigaction(SIGTERM, &sa, NULL) != 0 || sigaction(SIGINT, &sa, NULL) != 0) return ERR_IO;
+  return ERR_OK;
+}
+
+int signals_stop_requested(void) { return stop_requested != 0; }

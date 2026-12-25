@@ -1,0 +1,149 @@
+--- a/lstrlib.c
++++ b/lstrlib.c
+@@ -24,6 +24,7 @@
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
++#include "lmudstep.h"
+ 
+ 
+ /*
+@@ -160,6 +161,7 @@
+     size_t totallen = (size_t)n * l + (size_t)(n - 1) * lsep;
+     luaL_Buffer b;
+     char *p = luaL_buffinitsize(L, &b, totallen);
++    if (totallen == 0) n = 1;  /* MUD patch: nothing to copy, do not loop */
+     while (n-- > 1) {  /* first n-1 copies (followed by separator) */
+       memcpy(p, s, l * sizeof(char)); p += l;
+       if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
+@@ -410,6 +412,7 @@
+     case '[': {
+       if (*p == '^') p++;
+       do {  /* look for a ']' */
++        lmud_charge(ms->L, 1);  /* MUD patch */
+         if (l_unlikely(p == ms->p_end))
+           luaL_error(ms->L, "malformed pattern (missing ']')");
+         if (*(p++) == L_ESC && p < ms->p_end)
+@@ -469,6 +472,7 @@
+ 
+ static int singlematch (MatchState *ms, const char *s, const char *p,
+                         const char *ep) {
++  lmud_charge(ms->L, 1 + ((ep - p) >> 3));  /* MUD patch */
+   if (s >= ms->src_end)
+     return 0;
+   else {
+@@ -493,6 +497,7 @@
+     int e = *(p+1);
+     int cont = 1;
+     while (++s < ms->src_end) {
++      lmud_charge(ms->L, 1);  /* MUD patch */
+       if (*s == e) {
+         if (--cont == 0) return s+1;
+       }
+@@ -560,6 +565,7 @@
+   size_t len;
+   l = check_capture(ms, l);
+   len = ms->capture[l].len;
++  lmud_charge(ms->L, len >> 4);  /* MUD patch */
+   if ((size_t)(ms->src_end-s) >= len &&
+       memcmp(ms->capture[l].init, s, len) == 0)
+     return s+len;
+@@ -571,6 +577,7 @@
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
+   init: /* using goto to optimize tail recursion */
++  lmud_charge(ms->L, 1);  /* MUD patch */
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {
+       case '(': {  /* start capture */
+@@ -670,7 +677,7 @@
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+@@ -680,6 +687,7 @@
+     l1 = l1-l2;  /* 's2' cannot be found after that */
+     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
+       init++;   /* 1st char is already checked */
++      lmud_charge(L, 1 + (l2 >> 4));  /* MUD patch */
+       if (memcmp(init, s2+1, l2) == 0)
+         return init-1;
+       else {  /* correct 'l1' and 's1' to try again */
+@@ -782,7 +790,7 @@
+   /* explicit request or no special characters? */
+   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
++    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
+     if (s2) {
+       lua_pushinteger(L, (s2 - s) + 1);
+       lua_pushinteger(L, (s2 - s) + lp);
+--- a/ltablib.c
++++ b/ltablib.c
+@@ -18,6 +18,7 @@
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
++#include "lmudstep.h"
+ 
+ 
+ /*
+@@ -74,6 +75,7 @@
+       luaL_argcheck(L, (lua_Unsigned)pos - 1u < (lua_Unsigned)e, 2,
+                        "position out of bounds");
+       for (i = e; i > pos; i--) {  /* move up elements */
++        lmud_charge(L, 1);  /* MUD patch */
+         lua_geti(L, 1, i - 1);
+         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
+       }
+@@ -97,6 +99,7 @@
+                      "position out of bounds");
+   lua_geti(L, 1, pos);  /* result = t[pos] */
+   for ( ; pos < size; pos++) {
++    lmud_charge(L, 1);  /* MUD patch */
+     lua_geti(L, 1, pos + 1);
+     lua_seti(L, 1, pos);  /* t[pos] = t[pos + 1] */
+   }
+@@ -128,12 +131,14 @@
+                   "destination wrap around");
+     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
+       for (i = 0; i < n; i++) {
++        lmud_charge(L, 1);  /* MUD patch */
+         lua_geti(L, 1, f + i);
+         lua_seti(L, tt, t + i);
+       }
+     }
+     else {
+       for (i = n - 1; i >= 0; i--) {
++        lmud_charge(L, 1);  /* MUD patch */
+         lua_geti(L, 1, f + i);
+         lua_seti(L, tt, t + i);
+       }
+@@ -145,6 +150,7 @@
+ 
+ 
+ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
++  lmud_charge(L, 1);  /* MUD patch */
+   lua_geti(L, 1, i);
+   if (l_unlikely(!lua_isstring(L, -1)))
+     luaL_error(L, "invalid value (%s) at index %I in table for 'concat'",
+@@ -201,6 +207,7 @@
+                  !lua_checkstack(L, (int)(++n))))
+     return luaL_error(L, "too many results to unpack");
+   for (; i < e; i++) {  /* push arg[i..e - 1] (to avoid overflows) */
++    lmud_charge(L, 1);  /* MUD patch */
+     lua_geti(L, 1, i);
+   }
+   lua_geti(L, 1, e);  /* push last element */
+@@ -273,6 +280,7 @@
+ ** index 'b' (according to the order of the sort).
+ */
+ static int sort_comp (lua_State *L, int a, int b) {
++  lmud_charge(L, 1);  /* MUD patch */
+   if (lua_isnil(L, 2))  /* no function? */
+     return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
+   else {  /* function */

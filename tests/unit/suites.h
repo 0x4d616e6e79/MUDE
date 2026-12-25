@@ -1,0 +1,2 @@
+SUITE(runner)
+SUITE(platform)

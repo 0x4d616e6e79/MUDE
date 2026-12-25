@@ -1,0 +1,362 @@
+/*
+ * The test runner. Every test runs in its own process with a timeout, so a
+ * crash or a hang is a reported failure and nothing leaks into the next test.
+ *
+ *   mudtest [--filter text] [--seed n] [--sweep] [--jobs n] [--list] [--repeat n]
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "test.h"
+
+#include "fault.h"
+#include "memory.h"
+#include "platform_time.h"
+
+#define SUITE(name) extern const test_case suite_##name[];
+#include "suites.h"
+#undef SUITE
+
+typedef struct suite { const char *name; const test_case *cases; } suite;
+static const suite suites[] = {
+#define SUITE(name) { #name, suite_##name },
+#include "suites.h"
+#undef SUITE
+  { NULL, NULL }
+};
+
+/* Exit codes of a test process. */
+enum { X_PASS = 0, X_CHECK = 41, X_LEAK = 42, X_FAULT_UNUSED = 43 };
+
+static uint64_t rng;
+static unsigned long seed;
+static int sweeping;
+static char test_dir[512];
+static pid_t runner_pid;
+
+void test_failed(const char *file, int line, const char *what)
+{
+  fprintf(stderr, "  %s:%d: failed: %s\n", file, line, what);
+  if (sweeping) fprintf(stderr, "  (fault at call %lu)\n", fault_calls());
+  fflush(stderr);
+  _exit(X_CHECK);
+}
+
+void test_note(const char *what, unsigned long a, unsigned long b)
+{
+  fprintf(stderr, "  %s: %lu (%ld) and %lu (%ld)\n", what, a, (long)a, b, (long)b);
+}
+
+int test_sweeping(void) { return sweeping; }
+
+uint64_t test_random(void)
+{
+  uint64_t z = (rng += (uint64_t)0x9e3779b97f4a7c15ul);
+  z = (z ^ (z >> 30)) * (uint64_t)0xbf58476d1ce4e5b9ul;
+  z = (z ^ (z >> 27)) * (uint64_t)0x94d049bb133111ebul;
+  return z ^ (z >> 31);
+}
+
+uint64_t test_below(uint64_t n) { return n ? test_random() % n : 0; }
+
+static void remove_tree(const char *path)
+{
+  DIR *d = opendir(path);
+  struct dirent *ent;
+  if (d) {
+    while ((ent = readdir(d)) != NULL) {
+      char full[1024];
+      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+      if ((size_t)snprintf(full, sizeof full, "%s/%s", path, ent->d_name) >= sizeof full) continue;
+      if (unlink(full) != 0) remove_tree(full);
+    }
+    (void)closedir(d);
+  }
+  (void)rmdir(path);
+}
+
+static void dir_name(char *out, size_t n, pid_t pid)
+{
+  const char *base = getenv("TMPDIR");
+  (void)snprintf(out, n, "%s/mudtest-%ld-%ld", base && *base ? base : "/tmp",
+                 (long)runner_pid, (long)pid);
+}
+
+const char *test_path(const char *name)
+{
+  static char out[8][1024];
+  static int next;
+  char *p = out[next];
+  next = (next + 1) % 8;
+  if (!test_dir[0]) {
+    dir_name(test_dir, sizeof test_dir, getpid());
+    (void)mkdir(test_dir, 0700);
+  }
+  (void)snprintf(p, sizeof out[0], "%s/%s", test_dir, name);
+  return p;
+}
+
+typedef struct job {
+  pid_t pid;
+  const char *suite;
+  const test_case *t;
+  unsigned long fault_at;
+  uint64_t deadline;
+  int timed_out;
+  int err_fd;
+} job;
+
+typedef struct result { int ok; int fault_unused; char why[128]; } result;
+
+static void child(const job *j)
+{
+  uint64_t before;
+  size_t i;
+  /* The same test gets the same numbers whichever others are run. */
+  rng = seed;
+  for (i = 0; j->t->name[i]; i++) rng = rng * 31u + (unsigned char)j->t->name[i];
+  before = mem_blocks();
+  sweeping = j->fault_at != 0;
+  fault_arm(sweeping ? FAULT_ALL : 0, j->fault_at);
+  j->t->fn();
+  if (sweeping && fault_fired() == 0) _exit(X_FAULT_UNUSED);
+  fault_arm(0, 0);
+  if (mem_blocks() != before) {
+    unsigned a;
+    fprintf(stderr, "  leaked %lu blocks:", UL(mem_blocks() - before));
+    for (a = 0; a < MEM_AREAS; a++)
+      if (mem_used((mem_area)a))
+        fprintf(stderr, " %s %lu bytes", mem_area_name((mem_area)a), UL(mem_used((mem_area)a)));
+    fprintf(stderr, "\n");
+    if (sweeping) fprintf(stderr, "  (fault at call %lu)\n", j->fault_at);
+    _exit(X_LEAK);
+  }
+  /* exit, not _exit: LeakSanitizer looks for what the counters cannot see. */
+  exit(X_PASS);
+}
+
+static int start(job *j, unsigned long timeout_ms)
+{
+  int fds[2];
+  char tmpl[] = "/tmp/mudtest-out-XXXXXX";
+  fflush(stdout);
+  fflush(stderr);
+  fds[0] = mkstemp(tmpl);
+  if (fds[0] < 0) { perror("mkstemp"); return 0; }
+  (void)unlink(tmpl);
+  j->pid = fork();
+  if (j->pid < 0) { perror("fork"); (void)close(fds[0]); return 0; }
+  if (j->pid == 0) {
+    (void)dup2(fds[0], 1);
+    (void)dup2(fds[0], 2);
+    (void)close(fds[0]);
+    (void)setpgid(0, 0);
+    child(j);
+  }
+  (void)setpgid(j->pid, j->pid);
+  j->err_fd = fds[0];
+  j->timed_out = 0;
+  j->deadline = time_mono_ms() + timeout_ms;
+  return 1;
+}
+
+static void show_output(int fd)
+{
+  char buf[4096];
+  ssize_t n;
+  (void)lseek(fd, 0, SEEK_SET);
+  while ((n = read(fd, buf, sizeof buf)) > 0) (void)fwrite(buf, 1, (size_t)n, stdout);
+}
+
+static result judge(const job *j, int status)
+{
+  result r;
+  int flags = j->t->flags;
+  int crashed = WIFSIGNALED(status) ||
+                (WIFEXITED(status) && WEXITSTATUS(status) != X_PASS && WEXITSTATUS(status) < X_CHECK) ||
+                (WIFEXITED(status) && WEXITSTATUS(status) > X_FAULT_UNUSED);
+  int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  memset(&r, 0, sizeof r);
+  if (j->timed_out) {
+    r.ok = (flags & T_HANGS) != 0;
+    strcpy(r.why, "timed out");
+  } else if (crashed) {
+    r.ok = (flags & T_CRASHES) != 0;
+    if (WIFSIGNALED(status)) (void)snprintf(r.why, sizeof r.why, "killed by signal %d", WTERMSIG(status));
+    else (void)snprintf(r.why, sizeof r.why, "exited with code %d (sanitizer report?)", code);
+  } else if (code == X_LEAK) {
+    r.ok = (flags & T_LEAKS) != 0;
+    strcpy(r.why, "leaked memory");
+  } else if (code == X_CHECK) {
+    r.ok = (flags & T_FAILS) != 0;
+    strcpy(r.why, "a check failed");
+  } else {
+    r.ok = (flags & (T_HANGS | T_CRASHES | T_LEAKS | T_FAILS)) == 0;
+    strcpy(r.why, "passed, but was meant to be caught");
+  }
+  r.fault_unused = code == X_FAULT_UNUSED;
+  return r;
+}
+
+static void cleanup_dir(pid_t pid)
+{
+  char path[512];
+  struct stat st;
+  dir_name(path, sizeof path, pid);
+  if (stat(path, &st) == 0) remove_tree(path);
+}
+
+int main(int argc, char **argv)
+{
+  const char *filters[16];
+  size_t nfilters = 0;
+  unsigned long jobs_max = 0, repeat = 1;
+  int sweep = 0, list = 0, i;
+  job *running;
+  size_t nrunning = 0, passed = 0, failed = 0, runs = 0;
+  size_t si = 0, ci = 0;
+  unsigned long next_fault = 1, rep = 0;
+  int sweep_done = 0;
+  uint64_t t0 = time_mono_ms();
+
+  runner_pid = getpid();
+  seed = (unsigned long)time_wall_sec();
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc && nfilters < 16) filters[nfilters++] = argv[++i];
+    else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = strtoul(argv[++i], NULL, 10);
+    else if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) jobs_max = strtoul(argv[++i], NULL, 10);
+    else if (strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) repeat = strtoul(argv[++i], NULL, 10);
+    else if (strcmp(argv[i], "--sweep") == 0) sweep = 1;
+    else if (strcmp(argv[i], "--list") == 0) list = 1;
+    else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
+  }
+  if (jobs_max == 0) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    jobs_max = n > 0 ? (unsigned long)n : 1;
+  }
+  running = calloc(jobs_max, sizeof *running);
+  if (!running) return 2;
+  if (!list) printf("seed %lu%s\n", seed, sweep ? ", fault sweep" : "");
+
+  for (;;) {
+    size_t k;
+    int status;
+    pid_t pid;
+    /* Start as many as fit. In a sweep each run is one test with one fault. */
+    while (nrunning < jobs_max && suites[si].name) {
+      const test_case *t = &suites[si].cases[ci];
+      size_t f;
+      int wanted = nfilters == 0;
+      char full[256];
+      if (!t->name) { si++; ci = 0; continue; }
+      (void)snprintf(full, sizeof full, "%s.%s", suites[si].name, t->name);
+      for (f = 0; f < nfilters; f++) if (strstr(full, filters[f])) wanted = 1;
+      if (sweep && !(t->flags & T_SWEEP)) wanted = 0;
+      if (!wanted) { ci++; continue; }
+      if (list) { printf("%s\n", full); ci++; continue; }
+      if (sweep && sweep_done) {
+        /* Runs of the last test may still be going; that is fine. */
+        printf("ok    %s: %lu faults\n", full, next_fault - 1);
+        ci++;
+        next_fault = 1;
+        sweep_done = 0;
+        continue;
+      }
+      running[nrunning].suite = suites[si].name;
+      running[nrunning].t = t;
+      running[nrunning].fault_at = sweep ? next_fault++ : 0;
+      if (!start(&running[nrunning], (t->flags & T_HANGS) ? 1000u : (t->flags & T_LONG) ? 600000u : 60000u))
+        return 2;
+      nrunning++;
+      runs++;
+      if (!sweep) {
+        if (++rep >= repeat) { rep = 0; ci++; }
+      } else if (nrunning == jobs_max) break;
+    }
+    if (nrunning == 0) break;
+    pid = waitpid(-1, &status, WNOHANG);
+    if (pid <= 0) {
+      uint64_t now = time_mono_ms();
+      for (k = 0; k < nrunning; k++) {
+        if (!running[k].timed_out && now > running[k].deadline) {
+          running[k].timed_out = 1;
+          (void)kill(-running[k].pid, SIGKILL);
+        }
+      }
+      time_sleep_ms(1);
+      continue;
+    }
+    for (k = 0; k < nrunning; k++) {
+      result r;
+      if (running[k].pid != pid) continue;
+      (void)kill(-pid, SIGKILL);   /* anything the test left running */
+      r = judge(&running[k], status);
+      if (r.fault_unused) {
+        const test_case *t = suites[si].name ? &suites[si].cases[ci] : NULL;
+        if (t == running[k].t && !sweep_done) {
+          sweep_done = 1;
+          next_fault = running[k].fault_at;
+        }
+        r.ok = 1;
+      }
+      if (r.ok) {
+        passed++;
+        if (!sweep && repeat == 1) printf("ok    %s.%s\n", running[k].suite, running[k].t->name);
+      } else {
+        failed++;
+        printf("FAIL  %s.%s: %s\n", running[k].suite, running[k].t->name, r.why);
+        if (running[k].fault_at) printf("  (sweep, fault at call %lu)\n", running[k].fault_at);
+        show_output(running[k].err_fd);
+      }
+      fflush(stdout);
+      (void)close(running[k].err_fd);
+      cleanup_dir(pid);
+      running[k] = running[--nrunning];
+      break;
+    }
+  }
+  free(running);
+  if (list) return 0;
+  printf("%lu runs, %lu passed, %lu failed, %lu ms, seed %lu\n",
+         UL(runs), UL(passed), UL(failed), UL(time_mono_ms() - t0), seed);
+  return failed ? 1 : 0;
+}
+
+/* The runner checks itself: each of these must be caught. */
+
+static void t_segfault(void) { *(volatile int *)8 = 1; }
+static void t_hang(void) { for (;;) time_sleep_ms(1000); }
+static void t_leak(void) { CHECK(mem_alloc(MEM_GENERAL, 100) != NULL); }
+static void t_check(void) { CHECK(1 + 1 == 3); }
+static void t_abort(void) { abort(); }
+static void t_seed(void)
+{
+  uint64_t a = test_random(), b = test_random();
+  CHECK(a != b);
+  CHECK(test_below(10) < 10);
+}
+static void t_sweep(void)
+{
+  void *p = mem_alloc(MEM_GENERAL, 10), *q;
+  if (!p) return;
+  q = mem_alloc(MEM_GENERAL, 10);
+  mem_free(p);
+  mem_free(q);
+}
+
+const test_case suite_runner[] = {
+  { "reports_segfault", t_segfault, T_CRASHES },
+  { "reports_hang", t_hang, T_HANGS },
+  { "reports_leak", t_leak, T_LEAKS },
+  { "reports_failed_check", t_check, T_FAILS },
+  { "reports_abort", t_abort, T_CRASHES },
+  { "random_is_seeded", t_seed, T_PLAIN },
+  { "sweep_finds_every_call", t_sweep, T_SWEEP },
+  { NULL, NULL, 0 }
+};
