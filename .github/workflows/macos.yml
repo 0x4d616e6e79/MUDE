@@ -21,10 +21,10 @@ jobs:
       - name: Show the tools
         run: sw_vers && uname -m && clang --version && make --version | head -1 && sysctl -n hw.ncpu
       - name: Build the debug server and the tests
-        run: make -j "$(sysctl -n hw.ncpu)" build/debug/mud build/debug/mudtest
+        run: make -k -j "$(sysctl -n hw.ncpu)" build/debug/mud build/debug/mudtest
       - name: Run every test
         run: make test
       - name: Build the release server
-        run: make -j "$(sysctl -n hw.ncpu)" MODE=release
+        run: make -k -j "$(sysctl -n hw.ncpu)" MODE=release
       - name: Load the game with the release server
         run: build/release/mud --version && build/release/mud --check-content

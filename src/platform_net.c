@@ -1,3 +1,4 @@
+#define _DARWIN_C_SOURCE   /* macOS hides INADDR_LOOPBACK from strict POSIX */
 #include "platform_net.h"
 
 #include <arpa/inet.h>
