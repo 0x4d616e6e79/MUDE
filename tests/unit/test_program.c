@@ -583,7 +583,7 @@ static void t_modes(void)
   content();
   (void)umask(0);
   if (test_row() % 2) CHECK(mkdir(test_path("var"), 0777) == 0);           /* somebody made it for the server */
-  (void)umask(masks[before]);
+  (void)umask((mode_t)masks[before]);
   launch(&r, "--make-admin boss", 0);
   ends(&r, 0);
   (void)look_at_modes(test_path("var"));
