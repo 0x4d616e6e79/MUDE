@@ -97,12 +97,14 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 
 | Group | Files | Purpose |
 | --- | --- | --- |
-| Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `value`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
+| Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db` | SQLite, save batches, writer thread, backups |
-| Network | `net`, `telnet`, `output`, `session`, `limits` | Bytes in, safe text out |
+| Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `ratelimit` | Bytes in, safe text out |
 | World | `object`, `container`, `chunk`, `world`, `action`, `timer` | Tiles, references, activity |
 | People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
 | Top | `script_vm`, `script_api`, `admin`, `server`, `main` | Lua, administration, main loop |
+
+A file must not be called `limits.h`: it would hide the system header that Lua needs.
 
 Lower groups reach Lua only through callbacks that `script_vm` registers at startup.
 
@@ -408,7 +410,7 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `box(text, { title, color, width, border })` | Text in a frame |
 | `table(rows, { headers, align, color, border })` | Aligned columns |
 | `columns(list, { width })` | A list in as many columns as fit |
-| `bar(value, max, { width, color, label })` | `HP [######----] 12/20` |
+| `bar(value, max, { width, color, label })` | `HP [######....] 12/20`, or solid blocks where the client has them |
 | `rule(title, { color })` | A line across the screen |
 | `page(text)` | Long text, one screen at a time |
 | `clear()`, `bell()` | Clear the screen; ring the bell |
@@ -1100,6 +1102,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 
 | Key | Start with | Meaning |
 | --- | --- | --- |
+| `dir.content` R / `dir.var` R | content / var | Scripts and maps; database, logs and backups. Relative to the file |
 | `net.port` R | 4000 | Plain telnet |
 | `net.proxy_port` R | 4001 | From the TLS proxy, loopback only |
 | `net.max_sessions` R | 500 | Connected sessions |
@@ -1137,6 +1140,9 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `db.save_ms` | 5000 | Save interval |
 | `db.backup_keep` | 14 | Backups kept |
 | `log.bytes_max` / `log.keep` | 10485760 / 10 | Rotation |
+| `session.login_sec` / `session.idle_sec` | 60 / 1800 | Time to sign in, and idle time in play |
+| `session.linkdead_sec` | 60 | Time a character stays after a lost connection |
+| `auth.memory_kb` / `auth.passes` | 65536 / 3 | Argon2id settings |
 
 ## 17. Build
 

@@ -129,6 +129,7 @@ err net_connect_loopback(unsigned port, int *fd)
     (void)close(c);
     return ERR_IO;
   }
+  set_option(c, IPPROTO_TCP, TCP_NODELAY);
   *fd = c;
   return ERR_OK;
 }
