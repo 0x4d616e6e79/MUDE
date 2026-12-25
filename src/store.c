@@ -188,27 +188,41 @@ err store_load_body(store *s, uint64_t container_id, pc *p)
 
 /* Opening ------------------------------------------------------------------ */
 
+/* Half of all numbers. No world gets there in its lifetime, and what is left lasts as long again. */
+#define COUNTER_MAX ((int64_t)1 << 61)
+
 static err read_counters(store *s, buffer *why)
 {
   db_rows q;
   err e;
+  int seen = 0;
   db_ask(&q, db_main(s->d), READ_META);
   while ((e = db_next(&q)) == ERR_OK) {
     size_t n;
     const char *key = db_text(&q, 0, &n);
     int64_t v = db_int(&q, 1);
     if (n == 7 && memcmp(key, "next_id", 7) == 0) {
-      if (v < (int64_t)FIRST_FREE_ID || ID_KIND((uint64_t)v) != ID_REAL) { e = ERR_CORRUPT; break; }
+      if (v < (int64_t)FIRST_FREE_ID || v > COUNTER_MAX) { e = ERR_CORRUPT; break; }
       s->w->next_id = (uint64_t)v;
+      seen |= 1;
     }
     if (n == 13 && memcmp(key, "world_time_ms", 13) == 0) {
-      if (v < 1) { e = ERR_CORRUPT; break; }
+      if (v < 1 || v > COUNTER_MAX) { e = ERR_CORRUPT; break; }
       s->w->now_ms = (uint64_t)v;
+      seen |= 2;
     }
   }
   db_end(&q);
-  if (e == ERR_NOT_FOUND) return ERR_OK;
+  if (e == ERR_NOT_FOUND) {
+    /* Without them, or with old ones, numbers would be given out a second time. */
+    db_ask(&q, db_main(s->d), READ_IN_USE);
+    e = db_next(&q);
+    if (e == ERR_OK && (db_int(&q, 0) >= (int64_t)s->w->next_id || (seen != 3 && (db_int(&q, 0) || db_int(&q, 1))))) e = ERR_CORRUPT;
+    db_end(&q);
+  }
+  if (e == ERR_OK) return ERR_OK;
   buf_addf(why, "the counters of the world cannot be read: %s\n", err_text(e));
+  if (e == ERR_CORRUPT) buf_add_z(why, "put a backup in its place, or repair next_id and world_time_ms in the table meta with the sqlite3 program\n");
   return e;
 }
 
@@ -216,21 +230,31 @@ static err read_objects(store *s, buffer *why)
 {
   db_rows q;
   err e;
+  int any = 0;
   db_ask(&q, db_main(s->d), READ_OBJECTS);
   while ((e = db_next(&q)) == ERR_OK) {
     size_t n;
     const char *name = db_text(&q, 1, &n);
     int64_t id = db_int(&q, 0), total = db_int(&q, 2);
     object *o;
+    any = 1;
     if (id < 1 || id >= 0xffffffffL || total < 0) { e = ERR_CORRUPT; break; }
+    if ((id == WORLD_DATA_OBJECT) != (n == sizeof WORLD_DATA_NAME - 1 && memcmp(name, WORLD_DATA_NAME, n) == 0)) { e = ERR_CORRUPT; break; }
     e = object_add(s->w, (uint32_t)id, name, n, &o);
     if (e == ERR_ARG || e == ERR_EXISTS) e = ERR_CORRUPT;
     if (e != ERR_OK) break;
     o->ref_total = (uint64_t)total;
   }
   db_end(&q);
+  if (e == ERR_NOT_FOUND && !any) {            /* fine for a new world; what is stored would else get the numbers of other objects */
+    db_ask(&q, db_main(s->d), READ_IN_USE);
+    e = db_next(&q);
+    if (e == ERR_OK && (db_int(&q, 0) || db_int(&q, 1))) e = ERR_CORRUPT; else if (e == ERR_OK) e = ERR_NOT_FOUND;
+    db_end(&q);
+  }
   if (e == ERR_NOT_FOUND) return ERR_OK;
   buf_addf(why, "the list of objects cannot be read: %s\n", err_text(e));
+  if (e == ERR_CORRUPT) buf_add_z(why, "put a backup in its place, or repair the table objects with the sqlite3 program\n");
   return e;
 }
 
@@ -593,7 +617,8 @@ err store_flush(store *s, unsigned ms)
       e = store_save(s);
       if (e != ERR_OK) return e;
     }
-    if (s->failed) { if (now >= end) return s->failed->result; try_again(s); }
+    /* A damaged file does not get better by waiting. */
+    if (s->failed) { if (now >= end || s->failed->result == ERR_CORRUPT) return s->failed->result; try_again(s); }
     if (!db_wait_idle(s->d, now < end ? (unsigned)(end - now) : 0)) return ERR_TIMEOUT;
   }
 }

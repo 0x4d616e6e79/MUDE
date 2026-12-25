@@ -99,7 +99,7 @@ err audit_flush(audit *a, unsigned ms)
   while (a->next || a->failed || a->in_flight) {
     uint64_t now = time_mono_ms();
     if (a->failed) {
-      if (now >= end) return a->failed->result;
+      if (now >= end || a->failed->result == ERR_CORRUPT) return a->failed->result;
       time_sleep_ms(50);
       a->retry_ms = 0;
     }

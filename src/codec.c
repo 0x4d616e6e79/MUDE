@@ -165,6 +165,7 @@ err dec_init(dec *d, const void *data, size_t n, uint16_t kind, unsigned depth_m
   uint32_t crc, count, i;
   const unsigned char *head;
   memset(d, 0, sizeof *d);
+  if (n == 0) return ERR_CORRUPT;
   d->p = data;
   d->end = d->p + n;
   d->depth_max = depth_max;

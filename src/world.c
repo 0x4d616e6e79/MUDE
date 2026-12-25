@@ -45,12 +45,11 @@ int world_tired(world *w, size_t units) { return w->tired && w->tired(w->script,
 /* world.data: one reference in a container of its own, always there. */
 err world_make_data(world *w)
 {
-  static const char name[] = "world_data";
   object *o = object_by_id(w, WORLD_DATA_OBJECT);
   container *c = world_container(w, WORLD_DATA_CONTAINER);
   ref r, *made;
   err e = ERR_OK;
-  if (!o) e = object_add(w, WORLD_DATA_OBJECT, name, sizeof name - 1, &o);
+  if (!o) e = object_add(w, WORLD_DATA_OBJECT, WORLD_DATA_NAME, sizeof WORLD_DATA_NAME - 1, &o);
   if (e != ERR_OK) return e;
   if (!o->has_def) { object_def d; memset(&d, 0, sizeof d); object_define(w, o, &d); }
   if (world_ref(w, WORLD_DATA_REF)) return ERR_OK;

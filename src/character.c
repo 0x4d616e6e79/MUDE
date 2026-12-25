@@ -166,7 +166,7 @@ static err load(characters *cs, uint64_t account_id, uint64_t id, character **ou
     c->p.created_at = db_int(&q, 5);
     c->p.played_at = db_int(&q, 6);
     if (c->p.account_id != account_id) e = ERR_NOT_FOUND;
-    else if (!player_name_valid(name, n)) e = ERR_CORRUPT;
+    else if (!player_name_valid(name, n) || !db_int(&q, 8)) e = ERR_CORRUPT;
     for (i = 0; i < 3; i++) if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) e = ERR_CORRUPT;
     c->p.at.x = (int32_t)v[0];
     c->p.at.y = (int32_t)v[1];

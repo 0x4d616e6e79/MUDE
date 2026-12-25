@@ -916,6 +916,7 @@ err admin_open(admin *a, buffer *why)
   if (e == ERR_OK) { e = read_setting(a, "maintenance", a->sn->closed_text, &there); a->sn->closed = there; }
   if (e == ERR_OK) e = read_bans(a);
   if (e != ERR_OK) buf_addf(why, "the settings of the server cannot be read: %s\n", err_text(e));
+  if (e == ERR_CORRUPT) buf_add_z(why, "put a backup in its place, or repair the tables settings and bans with the sqlite3 program\n");
   a->started_ms = a->minute_ms = time_mono_ms();
   if (e == ERR_OK) backup_look(a);
   if (a->sn->closed) log_warn("maintenance is on: only admins can sign in");

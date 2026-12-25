@@ -25,7 +25,9 @@ TOBJ  := $(TSRC:%.c=$(B)/%.o)
 VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
 CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
 # A whole server, for the fuzz targets that need one.
-FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o unit/game.o unit/client.o)
+FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/client.o)
+# The tests replay what the fuzzer found.
+REPLAY := $(patsubst %.c,$(B)/%.o,$(wildcard tests/fuzz/fuzz_*.c)) $(B)/tests/fuzz/whole.o
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
@@ -55,7 +57,7 @@ endif
 $(B)/mud: $(OBJ) $(VOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/mudtest: $(CORE) $(TOBJ)
+$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
@@ -67,6 +69,10 @@ $(B)/soak: $(B)/tests/soak/soak.o $(CORE)
 $(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(VFLAGS) -c $< -o $@
+
+$(B)/tests/fuzz/fuzz_%.o: tests/fuzz/fuzz_%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DLLVMFuzzerTestOneInput=fuzz_$* -c $< -o $@
 
 $(B)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -89,4 +95,4 @@ soak:
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(REPLAY:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)

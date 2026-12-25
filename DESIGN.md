@@ -1046,7 +1046,7 @@ The live world is in memory. SQLite holds a copy that is always consistent and a
 6. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
 7. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
 
-Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `fullfsync=ON` (for macOS; it does nothing elsewhere), `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged or belongs to another program.
+Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `fullfsync=ON` (for macOS; it does nothing elsewhere), `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged, belongs to another program or cannot be written. The counters in `meta` must be there and above every number in use, or numbers would be given out twice; and a world that has something in it must have its list of objects. Every refusal names the file or the table and what to do.
 
 ```sql
 CREATE TABLE meta (
@@ -1129,9 +1129,9 @@ CREATE INDEX audit_account ON audit (account, at);
 
 **Encoding.** Every `data` blob has a format number, a checksum, the key names it uses, then its references and modifiers. Integers are little-endian with fixed widths. Objects are stored by `obj_id`. A blob also names the container or chunk it belongs to, so that one put in another's place is noticed. A chunk holds runs of equal terrain and regions, then the locations that have something in them. What a chest or NPC contains is in the row of that container, and its `owner_ref` names the copy that owns it.
 
-**Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. The same goes for one that is sound by itself but does not fit the rest: a copy that exists twice, an ID that was never given out, a container inside itself, a wrong owner. The owner of such a container can be moved, but not deleted or replaced, until it is repaired.
+**Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. The same goes for one that is sound by itself but does not fit the rest: a copy that exists twice, an ID that was never given out, a container inside itself, a wrong owner. The owner of such a container can be moved, but not deleted or replaced, until it is repaired. A character without its account, or with a container that is not its own, cannot be played: SQLite would refuse to save it, and with it the whole batch, every time.
 
-**The whole check.** `store_check` reads everything that is stored and reports copies in two places, containers with no owner or two, IDs never given out, and totals that do not match. Tests run it after every kill, and `@db check` does for admins. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
+**The whole check.** `store_check` reads everything that is stored and reports copies in two places, containers with no owner or two, IDs never given out, and totals that do not match. Tests run it after every kill, and `@db check` does for admins, together with SQLite's `integrity_check` and `foreign_key_check`. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
@@ -1250,7 +1250,9 @@ TOBJ  := $(TSRC:%.c=$(B)/%.o)
 VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
 CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
 # A whole server, for the fuzz targets that need one.
-FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o unit/game.o unit/client.o)
+FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/client.o)
+# The tests replay what the fuzzer found.
+REPLAY := $(patsubst %.c,$(B)/%.o,$(wildcard tests/fuzz/fuzz_*.c)) $(B)/tests/fuzz/whole.o
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
@@ -1280,7 +1282,7 @@ endif
 $(B)/mud: $(OBJ) $(VOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/mudtest: $(CORE) $(TOBJ)
+$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
@@ -1292,6 +1294,10 @@ $(B)/soak: $(B)/tests/soak/soak.o $(CORE)
 $(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(VFLAGS) -c $< -o $@
+
+$(B)/tests/fuzz/fuzz_%.o: tests/fuzz/fuzz_%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DLLVMFuzzerTestOneInput=fuzz_$* -c $< -o $@
 
 $(B)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -1314,7 +1320,7 @@ soak:
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(REPLAY:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
 ```
 
 | Command | Does |
@@ -1349,9 +1355,13 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `door` | Each question the server ever asks, from the account name to a menu of a script: some 80 hostile lines, raw telnet, one byte at a time, and a connection that ends in mid-line. Nobody else may notice, nothing secret may reach a log, and nobody becomes an admin |
 | `admin.examples`, `admin.orders` | Every example of `@help` in the real game, where it must work, and every admin command with 16 hostile words in every place |
 | `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
+| `bounds` | Every setting just under, at and over its limits and as some other kind of value, in the file and after `@config set`; and a whole server with each setting as low and as high as it goes, where people can play and nothing stored is lost |
+| `wire` | Each of the 256 telnet options: every way to say up to five things about it, broken subnegotiations, clients that answer everything in the same way forever, and random streams compared with a second, simpler parser |
+| `damage` | Every column of the database with every kind of wrong value, rows and tables that are gone or changed, and files that are cut off or have wrong bytes. The server says why it does not start, or it runs and whoever is not touched by the damage plays on. Afterwards nothing is worse than before |
+| `replay` | Every input in `tests/corpus` through its fuzz target, and then with random damage that is different every time |
 | `freeze` | Every way that was found to hold up the server |
 
-With `MUD_MESSAGES=file`, `files` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
+With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 
 **Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
 

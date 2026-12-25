@@ -8,33 +8,7 @@
 
 #define PLAYER "Fuzzy"
 
-/* What the test runner gives to tests ------------------------------------- */
-
-void test_failed(const char *file, int line, const char *what)
-{
-  fprintf(stderr, "  %s:%d: failed: %s\n", file, line, what);
-  abort();                                                /* so that the fuzzer keeps the input */
-}
-
-void test_note(const char *what, unsigned long a, unsigned long b) { fprintf(stderr, "  %s: %lu and %lu\n", what, a, b); }
-int test_sweeping(void) { return 0; }
-
-static unsigned long turn;
-
-const char *test_path(const char *name)
-{
-  static char dir[200], out[8][600];
-  static int next;
-  static uint64_t mine;                                   /* different in every process */
-  char *p = out[next = (next + 1) % 8];
-  if (!mine) mine = time_mono_us();
-  (void)snprintf(dir, sizeof dir, "build/fuzz-%lu/%lu", UL(mine), turn);
-  (void)dir_make(dir);
-  (void)snprintf(p, sizeof out[0], "%s/%s", dir, name);
-  return p;
-}
-
-/* -------------------------------------------------------------------------- */
+unsigned long whole_worlds;
 
 static config usual;
 
@@ -58,11 +32,23 @@ static void remove_world(void)
 
 static void no_stop(void *ctx, int code) { (void)ctx; (void)code; }
 
+static whole *last;
+
+void whole_end(void)
+{
+  if (!last || !last->g.v) return;
+  client_close(&last->c);
+  game_close(&last->g);
+  remove_world();
+}
+
 void whole_new(whole *w, int admin)
 {
   game *g = &w->g;
-  if (g->v) { client_close(&w->c); game_close(g); remove_world(); }
-  turn++;
+  CHECK(!last || last == w);
+  whole_end();
+  last = w;
+  whole_worlds++;
   w->news++;
   w->admin = admin;
   game_config(g);

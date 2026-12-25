@@ -7,6 +7,7 @@
 
 #include "lauxlib.h"
 #include "lmudstep.h"
+#include "log.h"
 #include "lua.h"
 #include "platform_file.h"
 
@@ -85,7 +86,7 @@ void config_show_default(config_id id, buffer *out)
 
 void config_show_range(config_id id, buffer *out)
 {
-  if (keys[id].type == T_TEXT) buf_add_z(out, "text");
+  if (keys[id].type == T_TEXT) buf_addf(out, "text of 1 to %d bytes", CONFIG_TEXT_MAX - 1);
   else if (keys[id].type == T_BOOL) buf_add_z(out, "true or false");
   else buf_addf(out, "%ld to %ld", (long)keys[id].low, (long)keys[id].high);
 }
@@ -106,7 +107,9 @@ static err set_number(config *c, config_id id, int64_t v, buffer *problems)
 
 static err set_text(config *c, config_id id, const char *s, size_t n, buffer *problems)
 {
-  if (n == 0 || n >= CONFIG_TEXT_MAX || memchr(s, 0, n)) { bad_value(id, problems); return ERR_ARG; }
+  size_t i;
+  for (i = 0; i < n && (unsigned char)s[i] >= ' ' && s[i] != 127; i++) { }
+  if (n == 0 || n >= CONFIG_TEXT_MAX || i < n) { bad_value(id, problems); return ERR_ARG; }
   memcpy(text_slot(c, id), s, n);
   text_slot(c, id)[n] = 0;
   return ERR_OK;
@@ -167,7 +170,7 @@ static void read_entry(reader *r, lua_State *L, const char *name, unsigned depth
   if (id == CFG_COUNT) {
     if (lua_istable(L, -1) && depth < 4) { read_table(r, L, name, depth + 1); return; }
     buf_add_z(r->problems, "unknown key ");
-    buf_add(r->problems, name, strlen(name));
+    log_escape(r->problems, name, strlen(name));
     buf_add_c(r->problems, '\n');
     r->bad++;
     return;
@@ -256,6 +259,7 @@ err config_read_text(config *c, const char *src, size_t n, buffer *problems)
   r.bad = 0;
   a.src = src;
   a.n = n;
+  if (n >= 3 && memcmp(src, "\xef\xbb\xbf", 3) == 0) { a.src += 3; a.n -= 3; }  /* the mark that some editors begin a file with */
   a.r = &r;
   L = lua_newstate(lua_memory, &used);
   if (!L) return ERR_NOMEM;

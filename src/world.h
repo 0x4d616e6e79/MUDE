@@ -40,6 +40,7 @@ enum { ID_REAL = 0, ID_REGION = 1, ID_CELL = 2, ID_TERRAIN = 3 };
 #define WORLD_DATA_CONTAINER 1u
 #define WORLD_DATA_REF 2u
 #define WORLD_DATA_OBJECT 1u           /* object number */
+#define WORLD_DATA_NAME "world_data"
 
 int cell_valid(const cellpos *p);
 uint64_t cell_id(unsigned kind, const cellpos *p);

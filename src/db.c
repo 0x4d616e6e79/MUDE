@@ -237,13 +237,15 @@ static err examine(sqlite3 *h, const char *sql, buffer *why)
   return err_of(rc) == ERR_OK ? ERR_DB : err_of(rc);
 }
 
-err db_examine(db_conn *c, buffer *report) { return examine(c->h, "PRAGMA integrity_check(20)", report); }
-
-static err look_over(sqlite3 *h, buffer *why)
+err db_examine(db_conn *c, buffer *report)
 {
-  err e = examine(h, "PRAGMA quick_check(3)", why);
-  if (e != ERR_OK) buf_add_z(why, "put a backup in its place, or repair it with the sqlite3 program\n");
-  return e;
+  err e = examine(c->h, "PRAGMA integrity_check(20)", report), f;
+  size_t after = report->len;
+  if (e != ERR_OK && e != ERR_CORRUPT) return e;
+  /* Rows that name others which are not there: somebody has changed them by hand. */
+  f = examine(c->h, "SELECT format('row %d of %s names one of %s that is not there', rowid, \"table\", parent) FROM pragma_foreign_key_check LIMIT 20", report);
+  if (f == ERR_CORRUPT && report->len == after) f = ERR_OK;            /* it has no row that says ok */
+  return e == ERR_OK ? f : e;
 }
 
 err db_backup(db_conn *c, const char *path, buffer *why)
@@ -266,6 +268,19 @@ err db_backup(db_conn *c, const char *path, buffer *why)
   (void)sqlite3_close(h);
   if (e == ERR_OK) { e = file_rename(part, path); if (e != ERR_OK) buf_addf(why, "the backup cannot be given its name: %s\n", err_text(e)); }
   if (e != ERR_OK) (void)file_remove(part);
+  return e;
+}
+
+/* Better known now than when the first players have done something. */
+static err can_write(sqlite3 *h, buffer *why)
+{
+  int rc = run_sql(h, "BEGIN IMMEDIATE");
+  err e;
+  if (rc == SQLITE_OK) rc = run_sql(h, "UPDATE meta SET value = value WHERE key = 'schema_version'");
+  if (rc == SQLITE_OK) rc = run_sql(h, "COMMIT");
+  if (rc == SQLITE_OK) return ERR_OK;
+  e = complain(why, "the database cannot be written", h, rc);
+  if (!sqlite3_get_autocommit(h)) (void)sqlite3_exec(h, "ROLLBACK", NULL, NULL, NULL);
   return e;
 }
 
@@ -297,11 +312,12 @@ err db_open(db **out, const char *var_dir, wake_pipe *wake, buffer *why)
     else if (strcmp((const char *)sqlite3_column_text(st, 0), "wal") != 0) { buf_add_z(why, "the database cannot use a write-ahead log here\n"); e = ERR_DB; }
     (void)sqlite3_finalize(st);
   }
-  if (e == ERR_OK) e = look_over(d->main.h, why);
+  if (e == ERR_OK) e = examine(d->main.h, "PRAGMA quick_check(3)", why);
   if (e == ERR_OK) e = migrate(d, d->main.h, why);
   if (e == ERR_OK && run_sql(d->main.h, "PRAGMA query_only=ON") != SQLITE_OK) e = complain(why, "cannot set up the database", d->main.h, SQLITE_ERROR);
   if (e == ERR_OK) e = conn_prepare(&d->main, 0, why);
   if (e == ERR_OK) e = conn_open(&d->writer, d->path, 0, why);
+  if (e == ERR_OK) e = can_write(d->writer.h, why);
   if (e == ERR_OK) e = conn_prepare(&d->writer, 1, why);
   if (e == ERR_OK) e = conn_open(&d->loader, d->path, 1, why);
   if (e == ERR_OK) e = conn_prepare(&d->loader, 0, why);
@@ -314,6 +330,7 @@ err db_open(db **out, const char *var_dir, wake_pipe *wake, buffer *why)
     if (e == ERR_OK) e = thread_start(&d->load_thread, load_loop, d);
     if (e != ERR_OK) buf_addf(why, "cannot start the threads of the database: %s\n", err_text(e));
   }
+  if (e == ERR_CORRUPT) buf_addf(why, "put a backup in the place of %.700s, or repair it with the sqlite3 program\n", d->path);
   if (e != ERR_OK) { db_close(d); return e; }
   *out = d;
   return ERR_OK;

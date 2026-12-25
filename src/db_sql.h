@@ -21,7 +21,8 @@ WRITE(OBJECT_DELETE, 0, "DELETE FROM objects WHERE obj_id = ?1")
 WRITE(CONTAINER_PUT, 1, "INSERT INTO containers(container_id, kind, owner_ref, version, data) VALUES(?1, ?2, ?3, ?4, ?5) "
                         "ON CONFLICT(container_id) DO UPDATE SET kind = excluded.kind, owner_ref = excluded.owner_ref, "
                         "version = excluded.version, data = excluded.data")
-WRITE(CONTAINER_DELETE, 0, "DELETE FROM containers WHERE container_id = ?1")
+/* A character that wrongly claims the container would make the whole batch fail, now and every time. */
+WRITE(CONTAINER_DELETE, 0, "DELETE FROM containers WHERE container_id = ?1 AND NOT EXISTS(SELECT 1 FROM characters WHERE container_id = ?1)")
 WRITE(CHUNK_PUT, 1, "INSERT INTO chunks(cx, cy, cz, data) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(cx, cy, cz) DO UPDATE SET data = excluded.data")
 WRITE(PLACED, 0, "INSERT INTO map_placements(map, x, y, z, object) VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING")
 
@@ -30,6 +31,8 @@ READ(OBJECTS, "SELECT obj_id, name, ref_total FROM objects")
 READ(CONTAINER, "SELECT kind, owner_ref, version, data FROM containers WHERE container_id = ?1")
 READ(CHUNK, "SELECT data FROM chunks WHERE cx = ?1 AND cy = ?2 AND cz = ?3")
 READ(IS_PLACED, "SELECT 1 FROM map_placements WHERE map = ?1 AND x = ?2 AND y = ?3 AND z = ?4 AND object = ?5")
+/* What needs the counters: the highest number in use, and whether there is anything at all. */
+READ(IN_USE, "SELECT coalesce(max(container_id), 0), EXISTS(SELECT 1 FROM objects) OR EXISTS(SELECT 1 FROM chunks) FROM containers")
 READ(ANY_CHUNK, "SELECT 1 FROM chunks LIMIT 1")
 READ(ALL_CHUNKS, "SELECT cx, cy, cz, data FROM chunks")
 READ(ALL_CONTAINERS, "SELECT container_id, kind, owner_ref, version, data FROM containers")
@@ -81,7 +84,9 @@ WRITE(CHARACTER_PUT, 1, "INSERT INTO characters(char_id, account_id, name, conta
 WRITE(CHARACTER_AT, 1, "UPDATE characters SET x = ?2, y = ?3, z = ?4, last_played_at = ?5, name = ?6, account_id = ?7 WHERE char_id = ?1")
 WRITE(CHARACTER_DELETE, 0, "DELETE FROM characters WHERE char_id = ?1")
 
-READ(CHARACTER_BY_ID, "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name FROM characters WHERE char_id = ?1")
+/* The last column: it has an account, and a container that is its own. Otherwise it could never be saved. */
+READ(CHARACTER_BY_ID, "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name, container_id = char_id AND EXISTS(SELECT 1 FROM accounts a "
+                      "WHERE a.account_id = c.account_id) AND (SELECT count(*) FROM characters o WHERE o.container_id = c.char_id) = 1 FROM characters c WHERE char_id = ?1")
 READ(CHARACTERS_LIKE, "SELECT c.name, a.name, c.x, c.y, c.z, c.last_played_at FROM characters c JOIN accounts a USING (account_id) "
                       "WHERE instr(lower(c.name), ?1) > 0 ORDER BY c.name COLLATE NOCASE LIMIT 1000")
 READ(CHARACTERS_OF, "SELECT char_id, name, last_played_at FROM characters WHERE account_id = ?1 ORDER BY char_id")
