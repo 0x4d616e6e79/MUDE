@@ -1154,7 +1154,7 @@ Logs: the server log and the script log are separate files with time, level, sou
 
 **Startup**, where any failure undoes the earlier steps and reports why:
 
-1. Read and check configuration.
+1. Take a seed for random numbers and for hashing from the system, then read and check configuration.
 2. Start logging.
 3. Open the database, take the lock, check it, migrate.
 4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script. A new database gets its world from the map files, and only then; when that cannot be saved, the server does not start.

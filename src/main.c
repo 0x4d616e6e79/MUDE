@@ -9,6 +9,7 @@
 #include "log.h"
 #include "platform_file.h"
 #include "platform_net.h"
+#include "random.h"
 #include "server.h"
 #include "store.h"
 
@@ -77,7 +78,8 @@ int main(int argc, char **argv)
   server *v;
   buffer why;
   err e = process_init();
-  if (e != ERR_OK) return 1;
+  if (e == ERR_OK) e = random_init();                      /* or every start would roll the same dice */
+  if (e != ERR_OK) { fprintf(stderr, "the system does not work as it should: %s\n", err_text(e)); return 1; }
   for (i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) file = argv[++i];
     else if (strcmp(argv[i], "--check-config") == 0) check_cfg = 1;

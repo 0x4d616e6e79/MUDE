@@ -1488,6 +1488,58 @@ static void t_closing(void)
   game_close(&g);
 }
 
+/* A server that runs for days. */
+static void t_uptime(void)
+{
+  static const struct { unsigned minutes; const char *shown; } rows[] = {
+    { 2, "2 min" }, { 59, "59 min" }, { 60, "1 h 0 min" }, { 1439, "23 h 59 min" },
+    { 1440, "1 days 0 h" }, { 3180, "2 days 5 h" }, { 1440 * 45, "45 days 0 h" }
+  };
+  game g;
+  client c;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  time_test_advance_ms(rows[test_row()].minutes * 60000u);
+  boss_plays(&g, &c, "boss");
+  buf_clear(&c.in);
+  SEND(&c, "@status\r\n");
+  CHECK(wait_either(&g, &c, rows[test_row()].shown, rows[test_row()].shown));
+  client_close(&c);
+  game_close(&g);
+}
+
+/* The one whom an order is about leaves at any moment between the yes and the end. */
+static void t_just_ended(void)
+{
+  static const char *const orders[] = { "@session kick %lu", "@session show %lu", "@session hold %lu 5m", "@session watch %lu" };
+  game g;
+  client a, b;
+  session *bob;
+  char line[80];
+  int i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  plays(&g, &b, "bob");
+  bob = newest(&g);
+  (void)sprintf(line, orders[test_row() % 4], UL(bob->id));
+  buf_clear(&a.in);
+  client_send(&a, line, strlen(line));
+  SEND(&a, "\r\n");
+  CHECK(wait_either(&g, &a, "Type yes to do it: ", "> "));
+  if (client_saw(&a, "Type yes")) SEND(&a, "yes\r\n");
+  for (i = (int)test_row() / 4; i > 0; i--) { time_sleep_ms(1); server_round(g.v, 0); }
+  if (server_net(g.v)->count == 2) session_close(bob, "Bye.", time_mono_ms());
+  client_close(&b);
+  rounds(&g, 30);
+  CHECK(wait_either(&g, &a, "> ", "> "));
+  buf_clear(&a.in);
+  SEND(&a, "@status\r\n");                                 /* the admin works on */
+  CHECK(wait_either(&g, &a, "Running for", "Running for"));
+  client_close(&a);
+  game_close(&g);
+}
+
 /* The ban is stored, and the server ends before it reads that. */
 static void t_late_ban(void)
 {
@@ -2241,6 +2293,8 @@ const test_case suite_admin[] = {
   { "examples", t_examples, T_ROWS(ORDERS) },
   { "closing", t_closing, T_ROWS(8 * ORDERS) },
   { "late_ban", t_late_ban, T_ROWS(10) },
+  { "uptime", t_uptime, T_ROWS(7) },
+  { "just_ended", t_just_ended, T_ROWS(32) },
   { "orders", t_orders, T_ROWS(ORDERS * ARRAY_LEN(hostile_words)) },
   { "gone", t_gone, T_PLAIN },
   { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },

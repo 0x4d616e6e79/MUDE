@@ -524,6 +524,35 @@ static void t_admin(void)
   buf_free(&r.said);
 }
 
+/* Tests choose their own seed, so only the program shows that it takes one from
+ * the system: else every start would roll the same dice. */
+static void t_dice(void)
+{
+  static const char code[] = "function cmd_dice(pc) local t = {} for i = 1, 8 do t[i] = tostring(random(1000000)) end pc:tell('rolled ' .. table.concat(t, ' ') .. ' over') end\n";
+  char rolled[4][200];
+  int i, k;
+  content();
+  CHECK_OK(file_write_all(test_path("content/commands/dice.lua"), code, sizeof code - 1));
+  for (i = 0; i < 4; i++) {
+    run r;
+    client a;
+    const char *at;
+    launch(&r, "", 0);
+    visit(&a, listens(&r), "Anna", i == 0);
+    buf_clear(&a.in);
+    answer(&a, "dice", " over");
+    buf_add_c(&a.in, 0);
+    at = strstr(a.in.data, "rolled ");
+    CHECK(at != NULL && strstr(at, " over") - at < (long)sizeof rolled[0]);
+    (void)snprintf(rolled[i], sizeof rolled[i], "%.*s", (int)(strstr(at, " over") - at), at);
+    for (k = 0; k < i; k++) if (strcmp(rolled[k], rolled[i]) == 0) { fprintf(stderr, "  start %d and start %d: %s\n", k + 1, i + 1, rolled[i]); CHECK(0); }
+    client_close(&a);
+    CHECK(kill(r.pid, SIGTERM) == 0);
+    ends(&r, 0);
+    buf_free(&r.said);
+  }
+}
+
 /* The database has the hashes of the passwords, and logs have addresses. */
 static unsigned look_at_modes(const char *dir)
 {
@@ -579,5 +608,6 @@ const test_case suite_program[] = {
   { "few_files", t_few_files, T_WAITS | T_ROWS(36) },
   { "admin", t_admin, T_WAITS | T_ROWS(2) },
   { "modes", t_modes, T_ROWS(10) },
+  { "dice", t_dice, T_PLAIN },
   { NULL, NULL, 0 }
 };
