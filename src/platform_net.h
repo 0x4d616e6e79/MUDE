@@ -26,12 +26,12 @@ typedef struct net_poll_item {
   int got;       /* NET_IN, NET_OUT, NET_HUP */
 } net_poll_item;
 
-/* Port 0 picks a free one. *port receives the port in use. */
+/* Port 0 picks a free one. *port receives the port in use. ERR_BUSY: another
+ * program has it. */
 err net_listen(unsigned *port, int loopback_only, int *fd);
 /* ERR_BUSY when nobody is waiting. */
 err net_accept(int listen_fd, int *fd, net_addr *addr);
 err net_connect_loopback(unsigned port, int *fd);
-err net_socketpair(int fds[2]);
 long net_read(int fd, char *buf, size_t n);
 long net_write(int fd, const char *buf, size_t n);
 void net_shutdown_write(int fd);

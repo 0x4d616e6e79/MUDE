@@ -59,8 +59,9 @@ static err listen_on(int family, unsigned *port, int loopback_only, int *out)
   }
   if (prepare(fd) != 0 || bind(fd, sa, len) != 0 || listen(fd, 128) != 0 ||
       getsockname(fd, sa, &len) != 0) {
+    err e = errno == EADDRINUSE ? ERR_BUSY : ERR_IO;
     (void)close(fd);
-    return ERR_IO;
+    return e;
   }
   *port = ntohs(family == AF_INET6 ? a6.sin6_port : a4.sin_port);
   *out = fd;
@@ -71,8 +72,12 @@ err net_listen(unsigned *port, int loopback_only, int *fd)
 {
   if (fault_hit(FAULT_SOCKET)) return ERR_IO;
   if (*port > 65535u) return ERR_ARG;
-  /* One IPv6 socket serves both families where the system has IPv6. */
-  if (!loopback_only && listen_on(AF_INET6, port, 0, fd) == ERR_OK) return ERR_OK;
+  /* One IPv6 socket serves both families where the system has IPv6. If another
+   * server has the port, macOS would still give us the IPv4 half of it. */
+  if (!loopback_only) {
+    err e = listen_on(AF_INET6, port, 0, fd);
+    if (e == ERR_OK || e == ERR_BUSY) return e;
+  }
   return listen_on(AF_INET, port, loopback_only, fd);
 }
 
@@ -133,17 +138,6 @@ err net_connect_loopback(unsigned port, int *fd)
   }
   set_option(c, IPPROTO_TCP, TCP_NODELAY);
   *fd = c;
-  return ERR_OK;
-}
-
-err net_socketpair(int fds[2])
-{
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return ERR_IO;
-  if (prepare(fds[0]) != 0 || prepare(fds[1]) != 0) {
-    (void)close(fds[0]);
-    (void)close(fds[1]);
-    return ERR_IO;
-  }
   return ERR_OK;
 }
 

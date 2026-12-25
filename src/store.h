@@ -36,6 +36,7 @@ typedef struct store {
   int in_flight;                       /* a batch is with the writer */
   int hurry;                           /* save without waiting for the interval */
   unsigned tries;
+  int hasty;                           /* the server is stopping: no long waits between tries */
   uint64_t retry_ms, saved_ms, looked_ms, warned_ms;
   rider *riders, *riding;              /* waiting; with the batch that is on its way */
   uint64_t sent_ms, took_ms;           /* how long the last batch took, from here to there and back */

@@ -17,7 +17,8 @@ enum {
   T_HANGS = 4,     /* passes only if the runner reports a timeout */
   T_LEAKS = 8,     /* passes only if the runner reports a leak */
   T_FAILS = 16,    /* passes only if a check fails */
-  T_LONG = 32      /* allow much more time */
+  T_LONG = 32,     /* allow much more time */
+  T_WAITS = 64     /* sleeps nearly all the time, so four run in the place of one */
 };
 
 typedef struct test_case {
@@ -39,6 +40,8 @@ void test_note(const char *what, unsigned long a, unsigned long b);
 int test_sweeping(void);
 /* A path in a directory made for this test and removed after it. */
 const char *test_path(const char *name);
+/* The server that was built with these tests. */
+const char *test_program(void);
 /* Random numbers that --seed replays. */
 uint64_t test_random(void);
 uint64_t test_below(uint64_t n);

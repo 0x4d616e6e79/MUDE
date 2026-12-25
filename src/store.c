@@ -481,7 +481,7 @@ static int batch_done(void *ctx, db_job *j)
     drop_sent(s);
     return 0;
   }
-  wait = 1000u << (s->tries < 6 ? s->tries : 6);
+  wait = 1000u << (s->hasty ? 0 : s->tries < 6 ? s->tries : 6);
   s->tries++;
   s->failed = j;
   s->retry_ms = time_mono_ms() + wait;
@@ -606,9 +606,8 @@ void store_tick(store *s, uint64_t now)
   }
 }
 
-err store_flush(store *s, unsigned ms)
+static err flush(store *s, uint64_t end)
 {
-  uint64_t end = time_mono_ms() + ms;
   for (;;) {
     uint64_t now = time_mono_ms();
     if (!s->in_flight && !s->failed) {
@@ -618,9 +617,24 @@ err store_flush(store *s, unsigned ms)
       if (e != ERR_OK) return e;
     }
     /* A damaged file does not get better by waiting. */
-    if (s->failed) { if (now >= end || s->failed->result == ERR_CORRUPT) return s->failed->result; try_again(s); }
+    if (s->failed) {
+      if (now >= end || s->failed->result == ERR_CORRUPT) return s->failed->result;
+      if (now < s->retry_ms) { time_sleep_ms(s->retry_ms - now < 50 ? (unsigned)(s->retry_ms - now) : 50); continue; }
+      try_again(s);
+    }
     if (!db_wait_idle(s->d, now < end ? (unsigned)(end - now) : 0)) return ERR_TIMEOUT;
   }
+}
+
+err store_flush(store *s, unsigned ms)
+{
+  uint64_t now = time_mono_ms();
+  err e;
+  s->hasty = 1;
+  s->retry_ms = now;
+  e = flush(s, now + ms);
+  s->hasty = 0;
+  return e;
 }
 
 /* What maps have placed ---------------------------------------------------- */

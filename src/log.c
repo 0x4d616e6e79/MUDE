@@ -17,6 +17,9 @@ typedef struct log_file {
   int fd;
   int open;
   uint64_t size;
+  unsigned long missing;   /* lines since the last one that was written */
+  int torn;                /* it may end with a part of a line */
+  int64_t tried;           /* when it could not be opened again, once a second */
   char *ring[RING];        /* zero-terminated lines; NULL when unused */
   size_t next;
 } log_file;
@@ -65,7 +68,8 @@ err log_open(const char *dir, uint64_t bytes_max, unsigned keep)
     if ((size_t)snprintf(f->path, sizeof f->path, "%s/%s", dir, names[i]) >= sizeof f->path) e = ERR_ARG;
     else e = file_open_append(f->path, &f->fd);
     if (e != ERR_OK) {
-      while (i-- > 0) { file_close(files[i].fd); files[i].open = 0; }
+      f->path[0] = 0;
+      while (i-- > 0) { file_close(files[i].fd); files[i].open = 0; files[i].path[0] = 0; }
       return e;
     }
     size = file_size(f->path);
@@ -81,6 +85,9 @@ void log_close(void)
   for (i = 0; i < LOG_KINDS; i++) {
     if (files[i].open) file_close(files[i].fd);
     files[i].open = 0;
+    files[i].path[0] = 0;
+    files[i].missing = 0;
+    files[i].torn = 0;
     for (k = 0; k < RING; k++) { mem_free(files[i].ring[k]); files[i].ring[k] = NULL; }
     files[i].next = 0;
   }
@@ -96,6 +103,15 @@ void log_context(unsigned long session, const char *account)
   (void)snprintf(ctx_account, sizeof ctx_account, "%s", account ? account : "");
 }
 
+static void reopen(log_file *f)
+{
+  int64_t size;
+  if (file_open_append(f->path, &f->fd) != ERR_OK) return;
+  size = file_size(f->path);
+  f->size = size > 0 ? (uint64_t)size : 0;
+  f->open = 1;
+}
+
 static void rotate(log_file *f)
 {
   char from[PATH_TEXT_MAX + 16], to[PATH_TEXT_MAX + 16];
@@ -109,11 +125,23 @@ static void rotate(log_file *f)
     if (file_exists(from)) (void)file_rename(from, to);
   }
   if (max_keep == 0) (void)file_remove(f->path);
-  if (file_open_append(f->path, &f->fd) == ERR_OK) {
-    int64_t size = file_size(f->path);
-    f->open = 1;
-    f->size = size > 0 ? (uint64_t)size : 0;
+  reopen(f);
+}
+
+/* A line that says how many are missing comes first. */
+static err put(log_file *f, const char *when, const buffer *line)
+{
+  err e = ERR_OK;
+  if (f->missing) {
+    char note[TIME_TEXT_MAX + 120];
+    size_t n = (size_t)sprintf(note, "%s%s WARN  %s:%d %lu lines before this one could not be written\n", f->torn ? "\n" : "", when, __FILE__, __LINE__, f->missing);
+    e = file_append(f->fd, note, n);
+    f->torn = e != ERR_OK;
+    if (e == ERR_OK) { f->size += n; f->missing = 0; }
   }
+  if (e == ERR_OK) e = file_append(f->fd, line->data, line->len);
+  if (e == ERR_OK) f->size += line->len; else f->torn = 1;
+  return e;
 }
 
 static void emit(log_kind kind, log_level level, const char *file, int line, const char *text, size_t n)
@@ -143,10 +171,10 @@ static void emit(log_kind kind, log_level level, const char *file, int line, con
     f->ring[f->next] = copy;
     f->next = (f->next + 1) % RING;
   }
-  if (f->open) {
-    if (f->size > 0 && f->size + b.len > max_bytes) rotate(f);
-    if (f->open && file_append(f->fd, b.data, b.len) == ERR_OK) f->size += b.len;
-    else lost++;
+  if (f->path[0]) {
+    if (!f->open && f->tried != now) { f->tried = now; reopen(f); }
+    if (f->open && f->size > 0 && f->size + b.len > max_bytes) rotate(f);
+    if (!f->open || put(f, when, &b) != ERR_OK) { lost++; f->missing++; }
   }
   buf_free(&b);
 }

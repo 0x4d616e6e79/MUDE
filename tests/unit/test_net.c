@@ -2,6 +2,11 @@
 #include "test.h"
 
 #include <stdlib.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "client.h"
 #include "log.h"
@@ -438,7 +443,7 @@ static err echo_start(echo *e)
   e->cfg.v[CFG_RATE_SESSIONS_PER_IP] = 4000;
   r = wake_open(&e->wake);
   if (r != ERR_OK) return r;
-  r = signals_install(NULL);              /* SIGPIPE is ignored, as in the server */
+  r = process_init();                     /* SIGPIPE is ignored, as in the server */
   if (r == ERR_OK) r = net_open(&e->n, &e->cfg, &e->wake);
   if (r != ERR_OK) { wake_close(&e->wake); log_close(); return r; }
   e->n.ctx = e;
@@ -834,7 +839,94 @@ static void t_hostile_crowd(void)
   echo_stop(&e);
 }
 
+/* A second server finds the port taken. It gives everything back, and the first
+ * one goes on. */
+static void t_port_taken(void)
+{
+  const size_t row = test_row();
+  echo a, b;
+  client c;
+  err r;
+  uint64_t used;
+  CHECK_OK(echo_start(&a));
+  used = mem_used(MEM_SESSION);
+  memset(&b, 0, sizeof b);
+  config_defaults(&b.cfg);
+  CHECK_OK(wake_open(&b.wake));
+  b.cfg.v[CFG_NET_PORT] = (int64_t)(row == 0 || row == 2 ? a.n.port : row == 3 ? a.n.proxy_port : 0);
+  b.cfg.v[CFG_NET_PROXY_PORT] = (int64_t)(row == 1 || row == 2 ? a.n.proxy_port : row == 4 ? a.n.port : 0);
+  r = net_open(&b.n, &b.cfg, &b.wake);
+  if (row < 3) CHECK(r == ERR_BUSY);
+  /* A port on one address and the same port on all of them: macOS allows it. */
+  if (r == ERR_OK) net_close_all(&b.n);
+  wake_close(&b.wake);
+  CHECK_U(mem_used(MEM_SESSION), used);
+  CHECK_OK(client_open(&c, a.n.port));
+  SETTLE(&c);
+  CHECK(wait_for(&a, &c, "Welcome."));
+  SEND(&c, "still here\r\n");
+  CHECK(wait_for(&a, &c, "still here\r\n> "));
+  client_close(&c);
+  echo_stop(&a);
+}
+
+/* The server asks for as many open files as its sessions need. */
+static void t_file_limit(void)
+{
+  static const unsigned long soft[] = { 64, 100, 256, 500, 563, 564, 565, 700 };
+  const unsigned long cur = soft[test_row() / 2];
+  const int fixed = test_row() % 2;
+  struct rlimit r, now;
+  echo e;
+  CHECK(getrlimit(RLIMIT_NOFILE, &r) == 0);
+  r.rlim_cur = cur;
+  if (fixed) r.rlim_max = cur;
+  CHECK(setrlimit(RLIMIT_NOFILE, &r) == 0);
+  CHECK_OK(echo_start(&e));
+  CHECK(getrlimit(RLIMIT_NOFILE, &now) == 0);
+  CHECK_U(now.rlim_cur, fixed || cur > 564 ? cur : 564);
+  echo_stop(&e);
+}
+
+/* An address of version 6, where there is one. */
+static void t_version_6(void)
+{
+  echo e;
+  client c;
+  struct sockaddr_in6 a;
+  char text[NET_ADDR_TEXT];
+  CHECK_OK(echo_start(&e));
+  memset(&c, 0, sizeof c);
+  buf_init(&c.in, MEM_GENERAL, 0);
+  memset(&a, 0, sizeof a);
+  a.sin6_family = AF_INET6;
+  a.sin6_port = htons((uint16_t)e.n.port);
+  a.sin6_addr = in6addr_loopback;
+  c.fd = socket(AF_INET6, SOCK_STREAM, 0);
+  if (c.fd < 0 || connect(c.fd, (struct sockaddr *)&a, (socklen_t)sizeof a) != 0) {
+    if (c.fd >= 0) (void)close(c.fd);
+    buf_free(&c.in);
+    echo_stop(&e);                                         /* this machine has none */
+    return;
+  }
+  SEND(&c, "\377\374\037\377\374\030");
+  CHECK(wait_for(&e, &c, "Welcome."));
+  net_addr_format(&e.n.sessions[0]->addr, text);
+  CHECK(strcmp(text, "::1") == 0 && net_addr_is_loopback(&e.n.sessions[0]->addr) && e.n.sessions[0]->secure);
+  client_close(&c);
+  CHECK_OK(client_open(&c, e.n.port));                     /* and version 4 on the same port */
+  SETTLE(&c);
+  CHECK(wait_for(&e, &c, "Welcome."));
+  net_addr_format(&e.n.sessions[e.n.count - 1]->addr, text);
+  CHECK(strcmp(text, "127.0.0.1") == 0);
+  client_close(&c);
+  echo_stop(&e);
+}
+
 const test_case suite_net[] = {
+  { "port_taken", t_port_taken, T_ROWS(5) },
+  { "file_limit", t_file_limit, T_ROWS(16) },
+  { "version_6", t_version_6, T_PLAIN },
   { "telnet_options", t_telnet_options, 0 },
   { "telnet_no_loops", t_telnet_no_loops, 0 },
   { "telnet_bad_sub", t_telnet_bad_sub, 0 },

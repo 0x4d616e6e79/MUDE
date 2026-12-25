@@ -211,7 +211,7 @@ void sys_wipe(void *p, size_t n)
 }
 
 static volatile sig_atomic_t stop_requested;
-static wake_pipe *signal_wake;
+static wake_pipe *volatile signal_wake;
 
 static void on_stop(int sig)
 {
@@ -220,17 +220,36 @@ static void on_stop(int sig)
   if (signal_wake) wake_signal(signal_wake);
 }
 
-err signals_install(wake_pipe *w)
+err process_init(void)
 {
   struct sigaction sa;
+  int fd;
+  /* A socket or a log file in the place of a closed stderr would receive what
+   * is meant for the terminal. */
+  do fd = open("/dev/null", O_RDWR); while (fd >= 0 && fd < 3);
+  if (fd < 0) return ERR_IO;
+  (void)close(fd);
+  memset(&sa, 0, sizeof sa);
+  sigemptyset(&sa.sa_mask);
+  sa.sa_handler = SIG_IGN;                                 /* the call that failed says so */
+  return sigaction(SIGPIPE, &sa, NULL) == 0 && sigaction(SIGXFSZ, &sa, NULL) == 0 ? ERR_OK : ERR_IO;
+}
+
+err signals_install(wake_pipe *w)
+{
+  struct sigaction sa, before;
   signal_wake = w;
   memset(&sa, 0, sizeof sa);
   sigemptyset(&sa.sa_mask);
-  sa.sa_handler = SIG_IGN;
-  if (sigaction(SIGPIPE, &sa, NULL) != 0) return ERR_IO;
   sa.sa_handler = w ? on_stop : SIG_DFL;
   if (sigaction(SIGTERM, &sa, NULL) != 0 || sigaction(SIGINT, &sa, NULL) != 0) return ERR_IO;
+  /* The terminal was closed, unless nohup asked to go on then. */
+  if (sigaction(SIGHUP, NULL, &before) != 0) return ERR_IO;
+  if (before.sa_handler != SIG_IGN && sigaction(SIGHUP, &sa, NULL) != 0) return ERR_IO;
   return ERR_OK;
 }
+
+/* The handler runs on the main thread only, so it is not in the middle of it. */
+void signals_quiet(void) { signal_wake = NULL; }
 
 int signals_stop_requested(void) { return stop_requested != 0; }

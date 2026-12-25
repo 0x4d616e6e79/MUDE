@@ -398,7 +398,69 @@ done:
   game_close(&g);
 }
 
+/* Any number of different names of values in one chunk and one container. */
+static void t_many_names(void)
+{
+  static const int counts[] = { 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200 };
+  const int n = counts[test_row()];
+  game g;
+  client c;
+  char want[80];
+  bag_content(&g);
+  write_file(&g, "commands/fill.lua", "command {} function cmd_fill(pc, args) local most = tonumber(args.text) for _, to in ipairs{ pc:create('bag'), pc.location:create('bag') } do for i = 1, most do to['k' .. i] = i end end pc:tell('Filled.') end");
+  write_file(&g, "commands/sum.lua", "command {} function cmd_sum(pc) local s, n = 0, 0 for _, all in ipairs{ pc, pc.location } do for b in all:each{ object = 'bag' } do for k, v in pairs(b:values()) do\n"
+             "  if k == 'k' .. tostring(v) then s = s + v n = n + 1 end end end end pc:tell(n .. ' values, sum ' .. s .. '.') end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &c, "anna");
+  enter_new(&g, &c, "anna");
+  (void)sprintf(want, "fill %d", n);
+  /* One too many, and none of them stays. */
+  expect(&g, &c, want, n <= g.cfg.v[CFG_OBJ_MODS_MAX] ? "Filled." : "Something went wrong");
+  if (n > g.cfg.v[CFG_OBJ_MODS_MAX]) (void)strcpy(want, "0 values, sum 0.");
+  else (void)sprintf(want, "%d values, sum %d.", 2 * n, n * (n + 1));
+  expect(&g, &c, "sum", want);
+  client_close(&c);
+  game_close(&g);
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &c, "anna");
+  expect(&g, &c, "1", "Here you are.");
+  expect(&g, &c, "sum", want);
+  client_close(&c);
+  game_close(&g);
+}
+
+/* A thing that goes on for ever when somebody leaves cannot keep them. */
+static void t_trapped(void)
+{
+  static const char *const handlers[] = { "self:emit('again')", "while true do end", "error('stay')", "pc = nil world.location(0, 0, 0):create('coin', {}, 5) error('stay')", "local function f() return f() end f()", "for p in ipairs(world.pcs()) do end self:delete() self.x = 1" };
+  game g;
+  client a, b;
+  char file[600];
+  bag_content(&g);
+  (void)sprintf(file, "object { id = 'trap' }\nfunction on(self, event) %s end\nlisten { activity = 'leave', scope = 'here', handler = 'on' }\nlisten { activity = 'again', handler = 'on' }", handlers[test_row()]);
+  write_file(&g, "objects/trap.lua", file);
+  write_file(&g, "commands/trap.lua", "command {} function cmd_trap(pc) pc.location:create('trap') pc:tell('Set.') end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &a, "anna");
+  enter_new(&g, &a, "anna");
+  sign_up(&g, &b, "bert");
+  enter_new(&g, &b, "bert");
+  expect(&g, &a, "trap", "Set.");
+  expect(&g, &a, "quit", "Choose 1-");
+  CHECK(!player(&g, "Anna"));
+  hang_up(&g, &b);
+  seconds(&g, 70);
+  CHECK(!player(&g, "Bert"));
+  expect(&g, &a, "1", "Here you are.");
+  expect(&g, &a, "count", "coins 3 purse 1 bag 7.");
+  expect(&g, &a, "quit", "Choose 1-");
+  client_close(&a);
+  game_close(&g);
+}
+
 const test_case suite_game[] = {
+  { "many_names", t_many_names, T_ROWS(15) },
+  { "trapped", t_trapped, T_ROWS(6) },
   { "readme", t_readme, T_PLAIN },
   { "harbor", t_harbor, T_PLAIN },
   { "poison", t_poison, T_PLAIN },

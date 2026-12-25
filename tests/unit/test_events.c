@@ -181,7 +181,25 @@ static void t_heard(void)
   stage_close(&g);
 }
 
+/* Only a terminal that can do it is cleared, and never a screen reader. */
+static void t_clear(void)
+{
+  const size_t row = test_row();
+  stage g;
+  const char *seen;
+  stage_basic(&g);
+  stage_must_load(&g);
+  g.at[ALICE].tn.caps.colors = row & 1 ? 16 : 0;
+  g.at[ALICE].tn.caps.reader = (uint8_t)(row >> 1);
+  g.at[ALICE].caps = g.at[ALICE].tn.caps;
+  seen = stage_run(&g, "local pc = world.find_pc('Alice') pc:tell('before') pc:clear() pc:tell('after')");
+  CHECK(strstr(seen, "before") && strstr(seen, "after"));
+  CHECK((strstr(seen, "\033[2J\033[H") != NULL) == (row == 1));
+  stage_close(&g);
+}
+
 const test_case suite_events[] = {
+  { "clear", t_clear, T_ROWS(4) },
   { "heard", t_heard, T_ROWS(ARRAY_LEN(rows)) },
   { NULL, NULL, 0 }
 };

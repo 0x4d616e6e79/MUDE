@@ -70,7 +70,6 @@ err vtable_seal(vtable *t);
 vtable *vtable_ref(vtable *t);                 /* NULL is fine */
 void vtable_unref(vtable *t);                 /* NULL is fine */
 const value *vtable_get(const vtable *t, const char *key, size_t n);   /* t may be NULL */
-const value *vtable_geti(const vtable *t, int64_t key);
 /* A copy of t (which may be NULL) with one key changed; nil removes it. *out
  * is NULL when nothing is left. key and val gain their own counts. */
 err vtable_with(const vtable *t, str *key, const value *val, vtable **out);

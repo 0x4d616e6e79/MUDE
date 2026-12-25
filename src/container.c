@@ -69,7 +69,6 @@ ref *container_ref(const container *c, uint64_t id)
   return NULL;
 }
 
-int container_is_character(const container *c) { return c->kind == CONT_CHARACTER; }
 
 static uint8_t may_block(const ref *r)
 {

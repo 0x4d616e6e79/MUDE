@@ -51,7 +51,7 @@ static int done(void *ctx, db_job *j)
     return 0;
   }
   log_error("the audit log cannot be written: %s (%s)", err_text(j->result), j->why);
-  a->retry_ms = time_mono_ms() + (1000u << (a->tries < 6 ? a->tries : 6));
+  a->retry_ms = time_mono_ms() + (1000u << (a->hasty ? 0 : a->tries < 6 ? a->tries : 6));
   a->tries++;
   a->failed = j;
   return 1;
@@ -95,13 +95,13 @@ void audit_send(audit *a, uint64_t now)
 
 err audit_flush(audit *a, unsigned ms)
 {
-  uint64_t end = time_mono_ms() + ms;
-  while (a->next || a->failed || a->in_flight) {
-    uint64_t now = time_mono_ms();
+  uint64_t now = time_mono_ms(), end = now + ms;
+  a->hasty = 1;                                            /* until audit_free */
+  a->retry_ms = now;
+  for (; a->next || a->failed || a->in_flight; now = time_mono_ms()) {
     if (a->failed) {
       if (now >= end || a->failed->result == ERR_CORRUPT) return a->failed->result;
-      time_sleep_ms(50);
-      a->retry_ms = 0;
+      if (now < a->retry_ms) { time_sleep_ms(a->retry_ms - now < 50 ? (unsigned)(a->retry_ms - now) : 50); continue; }
     }
     audit_send(a, now);
     if (!db_wait_idle(a->d, now < end ? (unsigned)(end - now) : 0)) return ERR_TIMEOUT;

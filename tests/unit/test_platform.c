@@ -81,7 +81,7 @@ static void t_same_port_twice(void)
   unsigned port = 0;
   int a, b;
   CHECK_OK(net_listen(&port, 1, &a));
-  CHECK(net_listen(&port, 1, &b) == ERR_IO);
+  CHECK(net_listen(&port, 1, &b) == ERR_BUSY);
   net_close(a);
 }
 

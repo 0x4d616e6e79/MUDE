@@ -38,7 +38,7 @@ err net_open(network *n, const config *cfg, wake_pipe *wake)
   e = net_listen(&n->port, 0, &n->listen_fd);
   if (e == ERR_OK) e = net_listen(&n->proxy_port, 1, &n->proxy_fd);
   if (e != ERR_OK) {
-    log_error("cannot listen on ports %u and %u", n->port, n->proxy_port);
+    log_error("cannot listen on port %u%s", n->listen_fd < 0 ? n->port : n->proxy_port, e == ERR_BUSY ? ": another program uses it" : "");
     net_close_all(n);
   }
   return e;

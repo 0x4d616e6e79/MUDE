@@ -35,7 +35,8 @@ struct server {
   uint64_t last_ms, tick_ms;
 };
 
-#define SAVE_ALL_MS 60000u
+#define FIRST_SAVE_MS 60000u
+#define LAST_SAVE_MS 40000u            /* the supervisors in setup/ wait for 60 seconds */
 #define UNDO_BYTES 33554432u           /* of one command: DESIGN.md section 13.3 */
 #define CFG(v, key) ((uint64_t)(v)->cfg.v[key])
 
@@ -352,7 +353,6 @@ void server_run(server *v)
   while (!v->stop && !signals_stop_requested()) server_round(v, 1000);
 }
 
-void server_stop(server *v) { v->stop = 1; }
 int server_exit_code(const server *v) { return v->exit_code; }
 
 /* Opening and closing ------------------------------------------------------ */
@@ -390,7 +390,12 @@ static err import_maps(server *v, buffer *why)
   config_path(&v->cfg, v->cfg.content_dir, "maps", dir, sizeof dir);
   e = dir_each(dir, ".lua", import_one, &im);
   if (e != ERR_OK) return e == ERR_NOT_FOUND ? ERR_OK : e;
-  e = store_flush(&v->st, SAVE_ALL_MS);
+  /* What fails here will fail again, so it is not tried again. */
+  while (e == ERR_OK && store_is_dirty(&v->st)) {
+    e = store_save(&v->st);
+    if (e == ERR_OK && !db_wait_idle(v->d, FIRST_SAVE_MS)) e = ERR_TIMEOUT;
+    if (v->st.failed) e = v->st.failed->result;
+  }
   if (e != ERR_OK) buf_addf(why, "the new world cannot be saved: %s\n", err_text(e));
   return e;
 }
@@ -507,11 +512,13 @@ void server_close(server *v)
   err e;
   if (!v) return;
   if (v->has_net) {
+    uint64_t start = time_mono_ms(), took;
     net_close_all(&v->net);
     while (!link_empty(&v->w.all_pcs)) leave_world(v, character_of(LINK_OWNER(pc, all, v->w.all_pcs.next)), NULL);
-    e = store_flush(&v->st, SAVE_ALL_MS);
+    e = store_flush(&v->st, LAST_SAVE_MS);
     if (e != ERR_OK) log_error("the last changes could not be saved: %s", err_text(e));
-    e = audit_flush(&v->log, SAVE_ALL_MS);
+    took = time_since(time_mono_ms(), start);
+    e = audit_flush(&v->log, took + 1000u < LAST_SAVE_MS ? LAST_SAVE_MS - (unsigned)took : 1000u);
     if (e != ERR_OK) log_error("the last entries of the audit log could not be saved: %s", err_text(e));
   }
   if (v->scripts) script_close(v->scripts);
@@ -531,6 +538,5 @@ unsigned server_port(const server *v) { return v->net.port; }
 world *server_world(server *v) { return &v->w; }
 network *server_net(server *v) { return &v->net; }
 wake_pipe *server_wake(server *v) { return &v->wake; }
-db *server_db(server *v) { return v->d; }
 store *server_store(server *v) { return &v->st; }
 admin *server_admin(server *v) { return &v->adm; }

@@ -50,7 +50,7 @@ void small_content(game *g)
 
 err game_open(game *g)
 {
-  err e = signals_install(NULL);
+  err e = process_init();
   buf_clear(&g->why);
   if (e == ERR_OK) e = server_open(&g->v, &g->cfg, &g->why);
   if (e != ERR_OK && !test_sweeping()) fprintf(stderr, "%.*s", (int)g->why.len, g->why.data ? g->why.data : "");

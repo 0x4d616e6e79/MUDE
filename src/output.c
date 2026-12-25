@@ -60,6 +60,7 @@ static char plain_char(uint32_t cp)
     return '+';
   }
   if (cp >= 0x2581 && cp <= 0x258f) return '#';
+  if (cp >= 0xc0 && cp <= 0xff) return "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty"[cp - 0xc0];
   switch (cp) {
     case 0x2580: case 0x2588: case 0x2590: case 0x2593: return '#';
     case 0x2591: return '.';
@@ -70,19 +71,10 @@ static char plain_char(uint32_t cp)
     case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2212: return '-';
     case 0x2026: return '.';
     case 0x2022: case 0x25cf: case 0x2605: case 0x2606: return '*';
-    case 0xd7: return 'x';
     case 0x2190: return '<';
     case 0x2192: return '>';
     case 0x2191: return '^';
     case 0x2193: return 'v';
-    case 0xe0: case 0xe1: case 0xe2: case 0xe3: case 0xe4: case 0xe5: return 'a';
-    case 0xe8: case 0xe9: case 0xea: case 0xeb: return 'e';
-    case 0xec: case 0xed: case 0xee: case 0xef: return 'i';
-    case 0xf2: case 0xf3: case 0xf4: case 0xf5: case 0xf6: case 0xf8: return 'o';
-    case 0xf9: case 0xfa: case 0xfb: case 0xfc: return 'u';
-    case 0xf1: return 'n';
-    case 0xe7: return 'c';
-    case 0xc9: return 'E';
     default: return '?';
   }
 }

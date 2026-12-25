@@ -107,6 +107,9 @@ const char *test_path(const char *name)
   return p;
 }
 
+static char program[1024];
+const char *test_program(void) { return program; }
+
 typedef struct job {
   pid_t pid;
   const char *suite;
@@ -247,6 +250,9 @@ static void cleanup_dir(pid_t pid)
   if (stat(path, &st) == 0) remove_tree(path);
 }
 
+/* How much of the machine a test takes, in quarters of a job. */
+static size_t quarters(const test_case *t, unsigned long jobs) { return (t->flags & T_WAITS) && jobs > 1 ? 1 : 4; }
+
 int main(int argc, char **argv)
 {
   const char *filters[16];
@@ -254,13 +260,19 @@ int main(int argc, char **argv)
   unsigned long jobs_max = 0, repeat = 1;
   int sweep = 0, list = 0, i;
   job *running;
-  size_t nrunning = 0, passed = 0, failed = 0, runs = 0;
+  size_t nrunning = 0, passed = 0, failed = 0, runs = 0, taken = 0;
   size_t si = 0, ci = 0, ri = 0;
   unsigned long next_fault = 1, rep = 0, only_fault = 0;
   int sweep_done = 0;
   uint64_t t0 = time_mono_ms();
 
   runner_pid = getpid();
+  {
+    const char *slash = strrchr(argv[0], '/');
+    char here[700];
+    if (!getcwd(here, sizeof here)) return 2;                 /* the program runs in other directories */
+    (void)snprintf(program, sizeof program, "%s%s%.*smud", argv[0][0] == '/' ? "" : here, argv[0][0] == '/' ? "" : "/", slash ? (int)(slash - argv[0]) + 1 : 0, argv[0]);
+  }
   /* Room for repeats to count up from it, and different in runs side by side. */
   seed = ((unsigned long)time_wall_sec() % 1000000u * 100000u + (unsigned long)getpid() % 100000u) * 1000u;
   for (i = 1; i < argc; i++) {
@@ -277,7 +289,7 @@ int main(int argc, char **argv)
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     jobs_max = n > 0 ? (unsigned long)n + (unsigned long)n / 2 : 1;       /* many tests wait for something */
   }
-  running = calloc(jobs_max, sizeof *running);
+  running = calloc(jobs_max * 4, sizeof *running);
   if (!running) return 2;
   if (!list) printf("seed %lu%s\n", seed, sweep ? ", fault sweep" : "");
 
@@ -286,7 +298,7 @@ int main(int argc, char **argv)
     int status;
     pid_t pid;
     /* Start as many as fit. In a sweep each run is one test with one fault. */
-    while (nrunning < jobs_max && suites[si].name) {
+    while (taken < jobs_max * 4 && suites[si].name) {
       const test_case *t = &suites[si].cases[ci];
       size_t f;
       int wanted = nfilters == 0;
@@ -305,6 +317,8 @@ int main(int argc, char **argv)
         sweep_done = 0;
         continue;
       }
+      if (taken + quarters(t, jobs_max) > jobs_max * 4) break;
+      taken += quarters(t, jobs_max);
       running[nrunning].suite = suites[si].name;
       running[nrunning].t = t;
       running[nrunning].row = ri;
@@ -316,7 +330,7 @@ int main(int argc, char **argv)
       runs++;
       if (!sweep) {
         if (++rep >= repeat) { rep = 0; if (++ri >= rows_of(t)) { ri = 0; ci++; } }
-      } else if (nrunning == jobs_max) break;
+      }
     }
     if (nrunning == 0) break;
     pid = waitpid(-1, &status, WNOHANG);
@@ -367,6 +381,7 @@ int main(int argc, char **argv)
       fflush(stdout);
       (void)close(running[k].err_fd);
       cleanup_dir(pid);
+      taken -= quarters(running[k].t, jobs_max);
       running[k] = running[--nrunning];
       break;
     }

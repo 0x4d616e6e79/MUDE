@@ -359,7 +359,6 @@ void db_close(db *d)
   mem_free(d);
 }
 
-const char *db_path(const db *d) { return d->path; }
 
 /* Reading ------------------------------------------------------------------ */
 
@@ -389,7 +388,6 @@ err db_next(db_rows *q)
 }
 
 int64_t db_int(const db_rows *q, int column) { return sqlite3_column_int64(q->stmt, column); }
-int db_is_null(const db_rows *q, int column) { return sqlite3_column_type(q->stmt, column) == SQLITE_NULL; }
 
 const char *db_text(const db_rows *q, int column, size_t *n)
 {

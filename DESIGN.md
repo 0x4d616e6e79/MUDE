@@ -726,7 +726,7 @@ map {
 
 ### 10.1 Connections
 
-- `net.port` accepts plain telnet. `net.proxy_port` accepts connections only from loopback, from the TLS proxy.
+- `net.port` accepts plain telnet. `net.proxy_port` accepts connections only from loopback, from the TLS proxy. The server does not start while another program uses one of them.
 - The proxy port expects a PROXY protocol version 1 line first, which stunnel sends with `protocol = proxy`. It supplies the player's real address. Close the connection if the line is missing, malformed or late. Never accept one on the plain port.
 - `setup/stunnel.conf` is a complete setup for stunnel.
 - A connection is **secure** if it came through the proxy port or from loopback.
@@ -1145,21 +1145,22 @@ CREATE INDEX audit_account ON audit (account, at);
 - When a permission or password check cannot finish, the answer is no.
 - Check every argument that comes from a client, a script, the database or a file. Use assertions only for the core's own mistakes.
 - Players see a short generic message. Details go to the log once, where the error is handled.
-- Ignore `SIGPIPE`. `SIGTERM` and `SIGINT` start a clean shutdown.
+- Ignore `SIGPIPE` and `SIGXFSZ`: the call that failed says so. `SIGTERM`, `SIGINT` and `SIGHUP` start a clean shutdown; `SIGHUP` not when it was ignored before, as under `nohup`.
+- When stdin, stdout or stderr is closed at the start, `/dev/null` takes its place. A log or a connection in the place of stderr would receive what is meant for the terminal.
 
-Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size.
+Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size. A file that cannot be opened again is tried once a second, and the first line that can be written says how many are missing before it.
 
 **Startup**, where any failure undoes the earlier steps and reports why:
 
 1. Read and check configuration.
 2. Start logging.
 3. Open the database, take the lock, check it, migrate.
-4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script. A new database gets its world from the map files, and only then.
+4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script. A new database gets its world from the map files, and only then; when that cannot be saved, the server does not start.
 5. Start helper threads, open ports, enter the loop.
 
 **Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
 
-**Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order.
+**Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order. When the save fails it is tried again every second, for 40 seconds at most: the supervisors in `setup/` wait for 60. Then the server stops without it, and the log says so.
 
 **After a crash** or `@restart`, a supervisor (`setup/mud.service` for systemd, `setup/mud.plist` for launchd) restarts the server and the world resumes from the last committed batch.
 
@@ -1282,7 +1283,8 @@ endif
 $(B)/mud: $(OBJ) $(VOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY)
+# Some tests run the program itself.
+$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY) | $(B)/mud
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
@@ -1360,7 +1362,9 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `damage` | Every column of the database with every kind of wrong value, rows and tables that are gone or changed, and files that are cut off or have wrong bytes. The server says why it does not start, or it runs and whoever is not touched by the damage plays on. Afterwards nothing is worse than before |
 | `replay` | Every input in `tests/corpus` through its fuzz target, and then with random damage that is different every time |
 | `random` | Programs that a grammar of the whole script API makes up, with handlers that answer every change by making more. One that fails, by itself, at its end or wherever its instructions run out, leaves the world exactly as it was; one that works leaves a world that is the same after a restart. And random texts, which every layout function must keep whole and inside its width |
-| `storm` | Six people who trade the same coins and bags while the server is killed again and again: nothing is ever lost or there twice. And a crowd that signs up, plays, floods, hangs up and never reads, while an admin reloads broken scripts, makes backups and throws people out: one person in the middle plays on as if nothing happened |
+| `storm` | Six people who trade the same coins and bags while the server is killed again and again: nothing is ever lost or there twice. And a crowd that signs up, plays, floods, hangs up and never reads, while an admin reloads broken scripts, makes backups and throws people out: one person in the middle plays on as if nothing happened. The same crowd again while calls that need memory, files, the database or the network keep failing: the server stays up, and nobody loses anything |
+| `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, any number of file descriptors from 4 to 39, and a full disk at 16 sizes. It says why it does not start, or it goes on; afterwards the database is good |
+| `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `freeze` | Every way that was found to hold up the server |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
@@ -1394,6 +1398,8 @@ What each area must survive:
 | Scripts | Everything in 7.3, including the `pcall` loop, the slow pattern and the other C loops; a script that waits forever, asks a player who leaves, or waits inside a handler; infinite recursion; memory bombs; errors in `__index`, `__close` and `__tostring`; reaching forbidden libraries; writing core data; a reload with a syntax error |
 | Map | World edges, negative coordinates, chunk corners, an unload racing a change, a map imported twice |
 | Persistence | Disk full; busy database; truncated and altered blobs; `kill -9` at random moments, 1,000 times, with the world checked after each restart |
+
+Two more areas: the world check itself, which every test relies on, has to notice 26 kinds of damage, one at a time; and logs whose file cannot be written for a while must lose no line without saying so.
 
 **Limits.** Every row in section 16 that names a limit needs a test just under it, at it and just over it.
 

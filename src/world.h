@@ -346,7 +346,6 @@ const container *container_root(const container *c);
 int container_where(const container *c, cellpos *out);
 ref *container_ref(const container *c, uint64_t id);
 void container_masks(world *w, container *c);        /* brings them up to date */
-int container_is_character(const container *c);
 
 void container_dirty(world *w, container *c);
 void object_dirty(world *w, object *o);

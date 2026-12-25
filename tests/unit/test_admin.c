@@ -1980,7 +1980,192 @@ static void t_typing_errors(void)
   game_close(&g);
 }
 
+/* What was right when it was asked for may be wrong when it is confirmed. */
+static void t_too_late(void)
+{
+  static const char *const lines[][3] = {
+    { "@session kick $", "Type yes to do it: ", "That session has just ended." },
+    { "@session show $", NULL, "That session has just ended." },
+    { "@session watch $", "Type yes to do it: ", "That session has just ended." },
+    { "@char goto anna", NULL, "" }
+  };
+  const char *const *l = lines[test_row()];
+  game g;
+  client a, b;
+  char line[80];
+  const char *at = strchr(l[0], '$');
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  (void)sprintf(line, "%.*s%lu", (int)(at ? (size_t)(at - l[0]) : strlen(l[0])), l[0], UL(of(&g, "anna")->id));
+  if (!at) line[strlen(l[0])] = 0;
+  if (l[1]) {
+    buf_clear(&a.in);
+    client_send(&a, line, strlen(line));
+    SEND(&a, "\r\n");
+    if (wait_either(&g, &a, l[1], "> ") && client_saw(&a, l[1])) {
+      hang_up(&g, &b);
+      expect(&g, &a, "yes", l[2]);
+      CHECK(!client_saw(&a, "Done."));
+    } else client_close(&b);                               /* it was done at once */
+  } else hang_up(&g, &b);
+  expect(&g, &a, line, "> ");                              /* and once more, when it is long gone */
+  CHECK(!client_saw(&a, "Something went wrong"));
+  finish(&g);
+  expect(&g, &a, "count", "coins 3 purse 1 bag 7.");
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* What an admin does is written down, but not at any length. */
+static void t_long_note(void)
+{
+  game g;
+  client a;
+  buffer line;
+  int64_t most;
+  bag_content(&g);
+  g.cfg.v[CFG_INPUT_LINE_MAX] = 4096;
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  buf_init(&line, MEM_GENERAL, 0);
+  buf_add_z(&line, "@say ");
+  buf_add_repeat(&line, 'x', 1975 + test_row() - line.len);
+  buf_add_z(&line, " the end of it is here");
+  buf_add_z(&line, "\r\n");
+  CHECK_OK(buf_err(&line));
+  client_send(&a, line.data, line.len);
+  buf_free(&line);
+  CHECK(wait_for(&g, &a, "> "));
+  if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", "> ");
+  finish(&g);
+  settle(&g);
+  most = ask_db(&g, "SELECT max(length(target)) FROM audit WHERE action = '@say'");
+  if (most != (int64_t)(test_row() < 8 ? 1992 + test_row() : 2000)) { fprintf(stderr, "  %ld bytes are stored\n", (long)most); CHECK(0); }
+  client_close(&a);
+  game_close(&g);
+}
+
+/* The menu has an entry for those who may, and it is of no use to others. */
+static void t_menu(void)
+{
+  game g;
+  client a, b;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  sign_up(&g, &b, "anna");
+  expect(&g, &a, "5", "@status");
+  expect(&g, &a, "", "@account");
+  expect(&g, &a, "q", "Choose 1-5: ");
+  expect(&g, &a, "administration", "Choose 1-5: ");
+  expect(&g, &b, "5", "Please type one of the numbers");
+  CHECK(!client_saw(&b, "@account"));
+  expect(&g, &b, "Administration", "Please type one of the numbers");
+  CHECK(!client_saw(&b, "@account"));
+  /* Somebody who was an admin when the menu was shown. */
+  expect(&g, &a, "@account level anna admin", "Type yes to do it: ");
+  expect(&g, &a, "yes", "Done");
+  buf_clear(&b.in);
+  expect(&g, &b, "@account level boss player", "Type yes to do it: ");
+  expect(&g, &b, "yes", "Done");
+  expect(&g, &a, "5", "Choose 1-");
+  CHECK(!client_saw(&a, "@account"));
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* What @script trace shows about each way an activity can end. */
+static const char *const traced[][3] = {
+  { "say('x')", "ring", "request ring of #" }, { "say('x')", "ring", "ear #$ heard it at distance 0, depth 1, and is done" }, { "event:cancel()", "ring", "and is done; it is cancelled" }, { "error('no')", "ring", "depth 1, and failed" },
+  { "say('x')", "hum", "fact ring of #" }, { "error('no')", "hum", "depth 1, and failed" }, { "say('x')", "quiet", "nobody listens" }, { "self:emit('ring')", "hum", "depth 5" }, { "say(('x'):rep(9000))", "ring", "heard it" }
+};
+
+static void t_trace(void)
+{
+  const char *const *r = traced[test_row()];
+  game g;
+  client a, b;
+  char file[400], want[200];
+  const char *at = strchr(r[2], '$');
+  bag_content(&g);
+  (void)sprintf(file, "object { id = 'ear' }\nfunction on(self, event) local function say(x) world.find_pc('Boss'):tell(x) end %s end\nlisten { activity = 'ring', handler = 'on' }", r[0]);
+  write_file(&g, "objects/ear.lua", file);
+  write_file(&g, "commands/make.lua", "command {} function cmd_make(pc) pc:tell('Ear ' .. pc.location:create('ear').id .. '.') end");
+  write_file(&g, "commands/ring.lua", "command {} function cmd_ring(pc) pc:act('ring') pc:tell('Rung.') end");
+  write_file(&g, "commands/hum.lua", "command {} function cmd_hum(pc) pc:emit('silence') pc.location:emit('ring') pc:tell('Rung.') end");
+  write_file(&g, "commands/quiet.lua", "command {} function cmd_quiet(pc) pc:act('silence') pc:tell('Rung.') end");
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "make", "Ear ");
+  (void)strcpy(want, r[2]);
+  if (at) { const char *id = strstr(a.in.data, "Ear ") + 4; (void)sprintf(want, "%.*s%.*s%s", (int)(at - r[2]), r[2], (int)strcspn(id, "."), id, at + 1); }
+  expect(&g, &a, "@script trace anna 60", "you see every activity");
+  buf_clear(&a.in);
+  buf_clear(&b.in);
+  client_send(&b, r[1], strlen(r[1]));
+  SEND(&b, "\r\n");
+  if (!wait_for(&g, &a, want)) {
+    /* It may have been wrapped. */
+    size_t i, n = 0;
+    for (i = 0; i < a.in.len; i++) if (a.in.data[i] != '\r') a.in.data[n++] = (char)(a.in.data[i] == '\n' ? ' ' : a.in.data[i]);
+    a.in.len = n;
+    if (!client_saw(&a, want)) { fprintf(stderr, "  seen: %.*s\n  want: %s\n", (int)(a.in.len > 3000 ? 3000 : a.in.len), a.in.data, want); CHECK(0); }
+  }
+  CHECK(!client_saw(&b, "heard it") && !client_saw(&b, "request"));       /* the one who is watched notices nothing */
+  CHECK(a.in.len < 300000);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* A handler that never comes to an end takes the whole order back. */
+static void t_endless(void)
+{
+  static const char *const lines[] = { "@ref unset $ n", "@ref move $ boss", "@char give boss chain", "@ref move $ 1 0 0", "@ref set $ x 1", "@ref delete $", "@terrain set mire 0 0 0", "@char move boss 1 0 0" };
+  game g;
+  client a;
+  char line[80], id[30];
+  const char *l = lines[test_row()], *at = strchr(l, '$');
+  uint64_t things;
+  bag_content(&g);
+  write_file(&g, "objects/chain.lua", "object { id = 'chain' }\nlocal function on(self, event) if world.data.armed then world.location(0, 0, 0):create('chain') end end\nfunction all(self, event) on(self, event) end\n"
+             "listen { activity = 'create', handler = 'all' }\nlisten { activity = 'enter', handler = 'all' }\nlisten { activity = 'update', handler = 'all' }\nlisten { activity = 'delete', handler = 'all' }\nlisten { activity = 'leave', handler = 'all' }");
+  write_file(&g, "objects/mire.lua", "object { id = 'mire' }\nfunction all(self) if world.data.armed then world.location(0, 0, 0):create('chain') end end\nlisten { activity = 'create', handler = 'all' }\nlisten { activity = 'enter', handler = 'all' }");
+  write_file(&g, "commands/arm.lua", "command {} function cmd_arm(pc) local c = pc.location:create('chain', { n = 1 }) pc.location:create('chain') pc:tell('Number ' .. c.id .. '.') end");
+  write_file(&g, "commands/go.lua", "command {} function cmd_go(pc) world.data.armed = true pc:tell('Now.') end");
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "arm", "Number ");
+  (void)sprintf(id, "%.20s", strstr(a.in.data, "Number ") + 7);
+  id[strcspn(id, ".")] = 0;
+  expect(&g, &a, "go", "Now.");
+  things = total_of(&g, "chain");
+  (void)sprintf(line, "%.*s%s%s", (int)(at ? (size_t)(at - l) : strlen(l)), l, at ? id : "", at ? at + 1 : "");
+  buf_clear(&a.in);
+  client_send(&a, line, strlen(line));
+  SEND(&a, "\r\n");
+  CHECK(wait_either(&g, &a, "Type yes to do it: ", "> "));
+  if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", "> ");
+  finish(&g);
+  if (!client_saw(&a, "Nothing was changed")) { fprintf(stderr, "  %s: %.*s\n", line, (int)a.in.len, a.in.data); CHECK(0); }
+  CHECK_U(total_of(&g, "chain"), things);
+  CHECK(player(&g, "boss")->at.x == 0);
+  expect(&g, &a, "count", "coins 3 purse 1 bag 7.");
+  client_close(&a);
+  game_close(&g);
+}
+
 const test_case suite_admin[] = {
+  { "too_late", t_too_late, T_ROWS(4) },
+  { "menu", t_menu, T_PLAIN },
+  { "long_note", t_long_note, T_ROWS(12) },
+  { "trace", t_trace, T_ROWS(ARRAY_LEN(traced)) },
+  { "endless", t_endless, T_ROWS(8) },
   { "answers", t_answers, T_ROWS(ARRAY_LEN(answers)) },
   { "server", t_server, T_PLAIN },
   { "people", t_people, T_PLAIN },

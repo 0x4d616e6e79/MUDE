@@ -57,7 +57,8 @@ endif
 $(B)/mud: $(OBJ) $(VOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY)
+# Some tests run the program itself.
+$(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY) | $(B)/mud
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)

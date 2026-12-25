@@ -5,6 +5,7 @@
 
 #include "buffer.h"
 #include "codec.h"
+#include "fault.h"
 #include "log.h"
 #include "memory.h"
 #include "platform_file.h"
@@ -491,7 +492,47 @@ done:
   buf_free(&b);
 }
 
+/* The file cannot be opened again when it is time for a new one. Later it can. */
+static void t_log_breaks(void)
+{
+  static const int kinds[] = { FAULT_FILE, FAULT_ALLOC, FAULT_FILE | FAULT_ALLOC };
+  const size_t row = test_row();
+  char path[1100], *data;
+  const char *dir = test_path("logs");
+  size_t n;
+  int i;
+  unsigned long said = 0, counted = 0;
+  uint64_t before;
+  CHECK_OK(log_open(dir, 3000 + row * 97, 200));
+  for (i = 0; i < 40; i++) log_info("good line %d", i);
+  before = log_lost();
+  fault_arm(kinds[row % 3], 1 + row);
+  fault_repeat(1 + row % 4);
+  for (i = 0; i < 100; i++) log_info("poor line %d", i);
+  fault_arm(0, 0);
+  counted = (unsigned long)(log_lost() - before);
+  time_sleep_ms(1100);                                     /* it tries once a second */
+  for (i = 0; i < 40; i++) log_info("last line %d.", i);
+  CHECK(log_lost() - before == counted);
+  for (i = 0, n = 0; i < 100; i++) {                       /* every line is there once, or is counted */
+    size_t k;
+    const char *p;
+    (void)snprintf(path, sizeof path, i ? "%s/server.log.%d" : "%s/server.log", dir, i);
+    if (file_read_all(path, 100000, &data, &k) != ERR_OK) continue;
+    for (p = data; (p = strstr(p, "poor line ")) != NULL; p++) n++;
+    for (p = data; (p = strstr(p, " lines before this one could not")) != NULL; p++) { const char *q = p; while (q > data && q[-1] >= '0' && q[-1] <= '9') q--; said += strtoul(q, NULL, 10); }
+    for (p = data; (p = strstr(p, " line ")) != NULL; p++) { const char *q = p; while (q > data && q[-1] != '\n') q--; CHECK(strncmp(q, "20", 2) == 0); }
+    if (strstr(data, "last line 39.")) said += 100000;
+    free(data);
+  }
+  test_note("lost, counted in the file", counted, said);
+  CHECK(said / 100000 == 1);
+  CHECK(kinds[row % 3] != FAULT_FILE || (said % 100000 == counted && n + counted == 100));
+  log_close();
+}
+
 const test_case suite_base[] = {
+  { "log_breaks", t_log_breaks, T_ROWS(24) },
   { "memory", t_memory, T_SWEEP },
   { "buffer", t_buffer, T_SWEEP },
   { "utf8", t_utf8, T_PLAIN },

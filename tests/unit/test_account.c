@@ -1378,7 +1378,42 @@ static void t_clock_starts_again(void)
   game_close(&g);
 }
 
+/* A new password that the database does not take. The old one still works, and
+ * whoever has to choose a new one cannot go on without. */
+static void t_password_fails(void)
+{
+  const int must = test_row() == 1;
+  game g;
+  client c;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &c, "anna");
+  expect(&g, &c, "4", "signed out");
+  hang_up(&g, &c);
+  if (must) change_db(&g, "UPDATE accounts SET must_change = 1");
+  change_db(&g, "CREATE TRIGGER no_change BEFORE UPDATE OF pass_hash ON accounts BEGIN SELECT raise(ABORT, 'no'); END; UPDATE accounts SET level = level");
+  arrive(&g, &c);
+  expect(&g, &c, "anna", "Password: ");
+  if (must) expect(&g, &c, PASS, "Please choose a new one.");
+  else { expect(&g, &c, PASS, "Choose 1-"); expect(&g, &c, "3", "Your password now: "); expect(&g, &c, PASS, "New password: "); }
+  if (must) CHECK(wait_for(&g, &c, "New password: "));
+  expect(&g, &c, "eight purple tables dance", "again: ");
+  expect(&g, &c, "eight purple tables dance", "Your new password could not be stored. The old one is still in use.");
+  if (must) { while (!c.eof) { rounds(&g, 5); client_read(&c); } CHECK(!client_saw(&c, "Choose 1-")); client_close(&c); }
+  else { CHECK(wait_for(&g, &c, "Choose 1-")); expect(&g, &c, "4", "signed out"); hang_up(&g, &c); }
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action = 'password' AND outcome = 'succeeded'"), 0);
+  change_db(&g, "DROP TRIGGER no_change; UPDATE accounts SET level = level");
+  arrive(&g, &c);
+  expect(&g, &c, "anna", "Password: ");
+  expect(&g, &c, "eight purple tables dance", "do not belong together");
+  expect(&g, &c, "anna", "Password: ");
+  expect(&g, &c, PASS, must ? "Please choose a new one." : "Welcome back, ");
+  client_close(&c);
+  game_close(&g);
+}
+
 const test_case suite_account[] = {
+  { "password_fails", t_password_fails, T_ROWS(2) },
   { "return", t_return, T_PLAIN },
   { "password_rules", t_password_rules, T_PLAIN },
   { "hashing", t_hashing, T_PLAIN },

@@ -37,8 +37,13 @@ void file_unlock(int fd);
 err sys_random(void *out, size_t n);
 void sys_wipe(void *p, size_t n);             /* never optimized away */
 
-/* SIGTERM and SIGINT set a flag and wake the pipe; SIGPIPE is ignored. */
+/* First of all: there is a stdin, a stdout and a stderr, and writing to a closed
+ * connection or past the limit for files fails instead of ending the process. */
+err process_init(void);
+/* SIGTERM, SIGINT and SIGHUP set a flag and wake the pipe. */
 err signals_install(wake_pipe *w);
+/* Before the pipe is closed. More signals change nothing: the end is on its way. */
+void signals_quiet(void);
 int signals_stop_requested(void);
 
 #endif

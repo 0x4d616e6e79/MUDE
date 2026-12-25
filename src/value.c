@@ -238,21 +238,6 @@ const value *vtable_get(const vtable *t, const char *key, size_t n)
   return found ? &t->e[at].val : NULL;
 }
 
-const value *vtable_geti(const vtable *t, int64_t key)
-{
-  uint32_t lo = 0, hi;
-  if (!t) return NULL;
-  hi = t->count;
-  while (lo < hi) {
-    uint32_t mid = lo + (hi - lo) / 2;
-    const value *k = &t->e[mid].key;
-    if (k->kind != VAL_INT || k->as.i > key) hi = mid;
-    else if (k->as.i < key) lo = mid + 1;
-    else return &t->e[mid].val;
-  }
-  return NULL;
-}
-
 err vtable_with(const vtable *t, str *key, const value *val, vtable **out)
 {
   uint32_t old = t ? t->count : 0, at = 0, i, n = 0;

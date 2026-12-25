@@ -76,7 +76,8 @@ int main(int argc, char **argv)
   char dir[CONFIG_TEXT_MAX * 2 + 8];
   server *v;
   buffer why;
-  err e;
+  err e = process_init();
+  if (e != ERR_OK) return 1;
   for (i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) file = argv[++i];
     else if (strcmp(argv[i], "--check-config") == 0) check_cfg = 1;
@@ -106,6 +107,7 @@ int main(int argc, char **argv)
   buf_free(&why);
   e = signals_install(server_wake(v));
   if (e == ERR_OK) { log_info("listening on port %u", server_port(v)); server_run(v); }
+  signals_quiet();
   log_info("stopping");
   code = e == ERR_OK ? server_exit_code(v) : 1;
   server_close(v);

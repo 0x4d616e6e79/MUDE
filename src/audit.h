@@ -24,6 +24,7 @@ typedef struct audit {
   db_job *failed;                      /* waits to be tried again */
   int in_flight;
   unsigned tries, lost;
+  int hasty;                           /* the server is stopping: no long waits between tries */
   uint64_t retry_ms;
 } audit;
 

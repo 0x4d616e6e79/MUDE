@@ -33,7 +33,6 @@ enum {
 err db_open(db **out, const char *var_dir, wake_pipe *wake, buffer *why);
 /* Writes what was sent, then closes. Outcomes that still wait are dropped. */
 void db_close(db *d);
-const char *db_path(const db *d);
 
 /* Reading ------------------------------------------------------------------ */
 
@@ -46,7 +45,6 @@ void db_ask_text(db_rows *q, const char *p, size_t n);
 /* ERR_OK for a row, ERR_NOT_FOUND after the last one. */
 err db_next(db_rows *q);
 int64_t db_int(const db_rows *q, int column);
-int db_is_null(const db_rows *q, int column);
 const char *db_text(const db_rows *q, int column, size_t *n);    /* until the next call; never NULL */
 void db_end(db_rows *q);
 /* Copies the whole database into a new file, opens that and checks it. The

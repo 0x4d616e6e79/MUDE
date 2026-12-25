@@ -282,7 +282,7 @@ int main(int argc, char **argv)
   }
   if (players + idle > PLAYERS_MAX || usual == 0) { fprintf(stderr, "at most %d players, and a pause\n", PLAYERS_MAX); return 2; }
   (void)net_raise_fd_limit(PLAYERS_MAX + 64);
-  (void)signals_install(NULL);
+  (void)process_init();
   /* A free port, a new directory, and limits that let everybody in from one address. */
   if (net_listen(&port, 1, &spare) != ERR_OK || !getcwd(cwd, sizeof cwd)) return 2;
   net_close(spare);

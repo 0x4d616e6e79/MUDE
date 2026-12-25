@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "place.h"
+#include "stage.h"
 
 #include "fault.h"
 
@@ -605,7 +606,76 @@ static void t_timers(void)
   place_close(&p);
 }
 
+/* Every other test trusts world_check, so here it has to see through each lie. */
+static const char *const lies[] = {
+  "an undo mark is still open", "facts are still waiting", "a location is not in its chunk", "a cell has an owner", "a container is not in the table", "a deleted container is still in use",
+  "a container's list is broken", "a container's list is broken", "an empty stack", "a stack has something of its own", "a timer is not waiting", "a timer is not waiting", "a tag mask misses something",
+  "an activity mask misses something", "a container has another owner", "a container's count is wrong", "a container's count is wrong", "a container cannot be reached", "a copy is in no container",
+  "a player is not in place", "a player is not in their chunk", "a player is not in place", "a stored terrain does not match its cell", "a copy of an unknown object", "timers are out of order", "a copy is in no container"
+};
+
+static void t_checker(void)
+{
+  const size_t row = test_row();
+  char why[200] = "";
+  stage g;
+  world *w = &g.w;
+  container *body, *here;
+  ref *bag, *thing, *stack, *late, *ear;
+  object other;
+  pc *p;
+  stage_basic(&g);
+  stage_file(&g, "objects/ear.lua", "object { id = 'ear', tags = { 'ear' } }\nfunction on(self) end\nlisten { activity = 'ring', handler = 'on' }");
+  stage_must_load(&g);
+  (void)stage_run(&g, "local here = pc.location here:create('ear') here:set_terrain('floor', { wet = true }) here:create('thing', { n = 1 }):after(50) here:create('thing', { n = 2 }):after(90)\n"
+                      "pc:create('bag') pc:create('thing', { n = 3 }) pc:create('thing', nil, 5)");
+  if (!world_check(w, why, sizeof why)) { fprintf(stderr, "  %s\n", why); CHECK(0); }
+  p = &g.who[0];
+  body = p->body;
+  here = p->home->at[chunk_index(&p->at)];
+  bag = body->first;
+  thing = bag->next;
+  stack = thing->next;
+  ear = here->first;
+  late = ear->next;
+  container_masks(w, here);
+  CHECK(bag->owns && stack->count == 5 && late->due_ms && here->terrain && ear->obj->activity_mask);
+#define LIE(change, back) do { change; if (world_check(w, why, sizeof why)) { fprintf(stderr, "  it did not notice: %s\n", lies[row]); CHECK(0); } back; } while (0)
+  switch (row) {
+    case 0: LIE(w->log.depth++, w->log.depth--); break;
+    case 1: LIE(w->fact_count++, w->fact_count--); break;
+    case 2: LIE(p->home->at[here->cell] = body, p->home->at[here->cell] = here); break;
+    case 3: LIE(here->owner = bag, here->owner = NULL); break;
+    case 4: LIE(idmap_remove(&w->containers, &bag->owns->by_id), idmap_add(&w->containers, &bag->owns->by_id)); break;
+    case 5: LIE(body->gone = 1, body->gone = 0); break;
+    case 6: LIE(thing->prev = NULL, thing->prev = bag); break;
+    case 7: LIE(thing->in = here, thing->in = body); break;
+    case 8: LIE(thing->count = 0, thing->count = 1); break;
+    case 9: LIE(bag->count = 2, bag->count = 1); break;
+    case 10: LIE(thing->due_ms = 5, thing->due_ms = 0); break;
+    case 11: { uint64_t due = late->due_ms; LIE(late->due_ms = 0, late->due_ms = due); break; }
+    case 12: { uint64_t mask = here->tag_mask; LIE(here->tag_mask = 0, here->tag_mask = mask); break; }
+    case 13: { uint64_t mask = here->activity_mask; LIE(here->activity_mask = 0, here->activity_mask = mask); break; }
+    case 14: LIE(bag->owns->owner = thing, bag->owns->owner = bag); break;
+    case 15: LIE(body->refs++, body->refs--); break;
+    case 16: LIE(body->last = thing, body->last = stack); break;
+    case 17: { container *in = bag->owns; LIE(bag->owns = NULL, bag->owns = in); break; }
+    case 18: LIE((stack->prev->next = NULL, body->last = thing, body->refs--), (thing->next = stack, body->last = stack, body->refs++)); break;
+    case 19: LIE(p->gone = 1, p->gone = 0); break;
+    case 20: { pc *first = p->home->pcs; LIE(p->home->pcs = NULL, p->home->pcs = first); break; }
+    case 21: LIE(body->player = NULL, body->player = p); break;
+    case 22: { ref *was = here->terrain; LIE(was->in = body, was->in = here); break; }
+    case 23: { object *was = thing->obj; other = *was; LIE(thing->obj = &other, thing->obj = was); break; }
+    case 24: { ref *top = w->timers; uint64_t due = top->due_ms; LIE(top->due_ms += 10000000, top->due_ms = due); break; }
+    default: { ref *top = w->timers, *in = here->first->next; uint64_t due = top->due_ms; CHECK(top == in); LIE((here->first->next = in->next, in->next->prev = here->first, here->refs--, top->due_ms = 0), (top->due_ms = due, here->refs++, in->next->prev = in, here->first->next = in)); break; }
+  }
+  if (strncmp(why, lies[row], strlen(lies[row])) != 0) { fprintf(stderr, "  it says: %s\n  and not: %s\n", why, lies[row]); CHECK(0); }
+  if (!world_check(w, why, sizeof why)) { fprintf(stderr, "  %s\n", why); CHECK(0); }
+  stage_close(&g);
+}
+
 const test_case suite_world[] = {
+  { "checker", t_checker, T_ROWS(ARRAY_LEN(lies)) },
   { "ids", t_ids, 0 },
   { "stacks", t_stacks, T_SWEEP },
   { "overflow", t_overflow, 0 },
