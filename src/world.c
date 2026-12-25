@@ -39,6 +39,35 @@ err world_init(world *w, const config *cfg)
   return e;
 }
 
+/* world.data: one reference in a container of its own, always there. */
+err world_make_data(world *w)
+{
+  static const char name[] = "world_data";
+  object *o = object_by_id(w, WORLD_DATA_OBJECT);
+  container *c = world_container(w, WORLD_DATA_CONTAINER);
+  ref r, *made;
+  err e = ERR_OK;
+  if (!o) e = object_add(w, WORLD_DATA_OBJECT, name, sizeof name - 1, &o);
+  if (e != ERR_OK) return e;
+  if (!o->has_def) { object_def d; memset(&d, 0, sizeof d); object_define(w, o, &d); }
+  if (world_ref(w, WORLD_DATA_REF)) return ERR_OK;
+  if (!c) {
+    c = mem_zalloc(MEM_WORLD, sizeof *c);
+    if (!c) return ERR_NOMEM;
+    c->by_id.id = WORLD_DATA_CONTAINER;
+    c->kind = CONT_LOCATION;
+    c->mask_epoch = w->mask_epoch;
+    idmap_add(&w->containers, &c->by_id);
+  }
+  memset(&r, 0, sizeof r);
+  r.by_id.id = WORLD_DATA_REF;
+  r.obj = o;
+  r.count = 1;
+  e = ref_restore(w, c, &r, &made);
+  if (e == ERR_OK) { o->ref_total++; container_dirty(w, c); object_dirty(w, o); }
+  return e;
+}
+
 /* The players belong to the layer above, which must take them out first. */
 void world_free(world *w)
 {

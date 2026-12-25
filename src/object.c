@@ -14,6 +14,14 @@ int object_name_valid(const char *p, size_t n)
   return 1;
 }
 
+int player_name_valid(const char *p, size_t n)
+{
+  size_t i;
+  if (n < 2 || n > 20 || p[0] < 'A' || p[0] > 'Z') return 0;
+  for (i = 1; i < n; i++) if (p[i] < 'a' || p[i] > 'z') return 0;
+  return 1;
+}
+
 static size_t name_slot(const world *w, const char *p, size_t n)
 {
   return (size_t)(hash_bytes(p, n) % ARRAY_LEN(w->names));

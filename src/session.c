@@ -46,9 +46,13 @@ static void leave_prompt(session *s)
 
 void session_write(session *s, const char *p, size_t n)
 {
+  size_t spaces = 0;
   if (s->dead || n == 0) return;
   leave_prompt(s);
   out_render_wrapped(&s->out, &s->caps, p, n);
+  /* Wrapping drops them, but here more text may follow. */
+  while (spaces < n && spaces < 80 && p[n - 1 - spaces] == ' ') spaces++;
+  buf_add_repeat(&s->out, ' ', spaces);
   s->midline = p[n - 1] != '\n';
   s->want_prompt = 1;
   check_output(s);
@@ -86,6 +90,16 @@ void session_hide_typing(session *s, int hide)
   if (was && !hide) buf_add(&s->out, "\r\n", 2);
   check_output(s);
 }
+
+void session_clear(session *s)
+{
+  if (s->dead || s->caps.reader || !s->caps.colors) return;
+  buf_add_z(&s->out, "\033[2J\033[H");
+  s->midline = s->at_prompt = 0;
+  s->want_prompt = 1;
+}
+
+void session_bell(session *s) { if (!s->dead) buf_add_c(&s->out, '\a'); }
 
 void session_set_state(session *s, session_state st, uint64_t now_ms)
 {

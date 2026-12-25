@@ -66,7 +66,8 @@ typedef struct session {
   unsigned strikes;                /* recent holds */
   uint64_t hold_until_ms, last_hold_ms;
 
-  int watched;                     /* somebody may be watching the output */
+  struct question *asking;         /* console.h */
+  struct session *watcher;         /* an admin who sees what this player sees */
   void *user;                      /* belongs to the layer above */
 } session;
 
@@ -79,6 +80,8 @@ void session_tell_z(session *s, const char *z);
 void session_write(session *s, const char *p, size_t n);
 void session_prompt(session *s, const char *p, size_t n);
 void session_hide_typing(session *s, int hide);
+void session_clear(session *s);              /* the screen; nothing for a screen reader */
+void session_bell(session *s);
 void session_set_state(session *s, session_state st, uint64_t now_ms);
 /* Says why, sends what is waiting, then closes. */
 void session_close(session *s, const char *why, uint64_t now_ms);

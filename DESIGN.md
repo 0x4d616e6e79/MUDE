@@ -99,10 +99,10 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | --- | --- | --- |
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db` | SQLite, save batches, writer thread, backups |
-| Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `ratelimit` | Bytes in, safe text out |
+| Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
 | World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight` | Tiles, references, activity |
 | People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
-| Top | `script_vm`, `script_api`, `admin`, `server`, `main` | Lua, administration, main loop |
+| Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration, main loop |
 
 A file must not be called `limits.h`: it would hide the system header that Lua needs.
 
@@ -256,7 +256,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 5. If a handler fails, roll back its changes, log the error, and continue. If the activity is a request, a failed handler also cancels it, so a broken lock stays locked.
 6. **Requests run at once**, nested inside the handler that made them, because the caller needs the answer.
 7. **Facts are queued** and run in order once the current command or timer handler has finished.
-8. Every activity is one level deeper than its cause. Past `act.depth_max`, or `act.queue_max` facts, the whole command is rolled back and logged.
+8. Every activity is one level deeper than its cause. Past `act.depth_max`, or `act.queue_max` facts, the whole command is rolled back and logged. When that command was a timer, the timer is switched off, or it would fail again for ever.
 9. When the queue is empty, commit: send output and mark changed containers for saving.
 
 `update` is emitted only when a value really changes. It carries `key`, `old` and `new`, so a script can react to a value crossing a line rather than being past it. `delete` carries the object's name as `key`, because the copy itself is already gone.
@@ -270,17 +270,21 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 | Path under `content/` | Holds |
 | --- | --- |
 | `objects/*.lua` | One object each: `object { }`, its `listen { }` entries, its handlers |
-| `commands/*.lua` | One command each: `cmd_<name>(pc, args)` and an optional `command { aliases, level }` |
+| `commands/*.lua` | One command each: `cmd_<name>(pc, args)` and an optional `command { aliases, level, help }` with up to 32 aliases |
 | `lib/*.lua` | Shared functions, loaded with `use("lib/combat")` |
 | `maps/*.lua` | Maps for import |
-| `chargen.lua` | Character generation, and `migrate(char, from_version)` |
+| `chargen.lua` | Character generation, `migrate(char, from_version)`, and `version`, a number (1 if left out) |
 | `prompt.lua` | Returns the prompt line |
 
-The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (when a word names a direction). Words starting with `@` are never passed to Lua; they belong to section 12.
+The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
+
+Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist and do not contain themselves, that no two commands claim one word, and that every handler named in `listen` exists. Problems are listed one per line. A reloaded library is replaced in every file that uses it. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times longer.
 
 ### 7.2 API
 
 The whole API is available in every script: commands, handlers, timers, tasks, libraries, the prompt and character generation. The only exceptions are stated where they apply.
+
+Anything that changes the character, location or reference returns it, so calls can be chained. Two proxies for the same thing are equal with `==`, but as a table key use `ref.id`. A table read from a reference is a copy: to change it, store it again.
 
 **Containers.** Characters and locations are both containers.
 
@@ -288,10 +292,12 @@ The whole API is available in every script: commands, handlers, timers, tasks, l
 | --- | --- |
 | `find{ }`, `find_one{ }`, `count{ }`, `each()` | Search the contents. A list, the first match, the number of copies, an iterator |
 | `create(object, mods, n)` | Make `n` copies (default 1) and return the reference |
+| `get(object)`, `set(object, value)`, `add(object, n)` | The short way to a stat: the `value` of the first such object here. `get` gives nil without one, `set` creates it, `add` stays at or below its `max` and returns the new value |
+| `owner` | The reference that owns this container, or nil |
 | `emit(name, distance, data)` | Emit a fact here |
 | `tell(text, except)` | Write to every player here |
 
-`find` takes `tag`, `object` or `ref`. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
+`find` takes `tag`, `object` or `ref`. `match` compares words with the start of each word in the name, as a player would type them (`match = "br sw"` finds a broad sword). `where` is a function that decides, and `limit` stops early. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
 
 **Locations** add:
 
@@ -308,9 +314,9 @@ The whole API is available in every script: commands, handlers, timers, tasks, l
 
 | Member | Does |
 | --- | --- |
-| `name`, `is_pc`, `is_muted`, `level`, `idle` | Read-only facts |
+| `name`, `is_pc`, `is_muted`, `level`, `idle`, `online` | Read-only facts |
 | `owner`, `location` | The NPC's reference; where it stands |
-| `act{ }`, `step(dir)`, `move_to(location)` | Section 6.1; section 9; teleport |
+| `act{ }`, `step(dir)`, `move_to(location)` | Section 6.1; section 9; teleport. `act("name", { })` is the same as `act{ action = "name" }` |
 | `run(line)` | Queue a command as if the player had typed it. Never an `@` command |
 | `leave_game()` | Return to the account menu |
 | Terminal members | Section 7.4. On an NPC they do nothing, so a script need not check |
@@ -322,10 +328,12 @@ The whole API is available in every script: commands, handlers, timers, tasks, l
 | `id`, `object`, `count`, `base`, `spawned` | The ID as text, the object's name, the size of the stack, the shared values, live copies it spawned |
 | `container`, `contents`, `location`, `holder` | What it is in; the container it owns; the location it is ultimately in; the character carrying it, or nil |
 | `has_tag(tag)`, `tags()`, `values()` | Look at it. `values` is a table of everything, own and shared |
-| `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()` | Change it |
+| `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()`, `set{ }` | Change it. `set` stores several values at once. `replace` keeps what is inside when both objects own the same kind of container |
 | `after(seconds)`, `cancel_timer()`, `timer` | Its one timer; `after` replaces it. `timer` is the seconds left, or nil |
 | `emit(name, distance, data)` | Emit a fact about this reference |
 | `spawn(object, mods)` | Create beside it and count it in `spawned` |
+
+These names cannot be used for values, on objects or as modifiers; the loader and the assignment say so. Nothing can be stored in a character, location or event, only in references.
 
 **World**
 
@@ -339,23 +347,25 @@ The whole API is available in every script: commands, handlers, timers, tasks, l
 | `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil |
 | `tell_all(text)` | Write to every player |
 | `time()`, `date()` | World seconds; the real date and time as a table |
+| `commands(pc)` | The commands this player may use, each with `name`, `aliases`, `help` and `level` |
 | `data` | A reference that always exists, for world-wide values: `world.data.season = "winter"` |
 
-**Events** have `activity`, `actor`, `subject`, `origin`, `distance`, `depth`, `key`, `old`, `new`, `late`, `data` and `cancel()`. An event is usable only until its handler returns.
+**Events** have `activity`, `actor`, `subject`, `origin`, `distance`, `depth`, `key`, `old`, `new`, `late`, `data`, `is_request`, `cancelled` and `cancel()`. An event is usable only until its handler returns. A script cannot emit the facts that belong to the core, such as `create`.
 
 **Global functions**
 
 | Function | Does |
 | --- | --- |
-| `random(low, high)`, `chance(percent)`, `pick(list)`, `shuffle(list)`, `dice("2d6+1")` | Chance |
-| `use(path)`, `log(text)` | A shared library; a line in the script log |
+| `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance |
+| `clamp(n, low, high)`, `round(n, digits)` | Numbers |
+| `use(path)`, `log(text)`, `print(...)` | A shared library; a line in the script log |
 | `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
 | `text` | Building text, section 7.4 |
 
 ### 7.3 Sandbox
 
 1. One Lua state, used only on the main thread. Each file has its own environment.
-2. Script globals are read-only after loading. Anything to be remembered must be a modifier, because rollback covers containers and not Lua variables.
+2. Script globals, and the tables they lead to, are read-only after loading. A `local` of a file cannot be protected this way; a script that keeps its state there loses it at the next reload and is not rolled back. Anything to be remembered must be a modifier, because rollback covers containers and not Lua variables.
 3. Available: `string` without `dump`, `table`, `math` without its random functions, `utf8`, and the basic functions without `load`, `loadfile`, `dofile`, `require` and `collectgarbage`. No `io`, `os`, `debug`, `package` or `coroutine`. Refuse `__gc` in metatables. The shared libraries and the string metatable are read-only, so one script cannot change them for another.
 4. Load source text only, never precompiled bytecode.
 5. Proxies are userdata holding an ID, never a pointer. Every access looks the ID up. Using a deleted copy is a script error.
@@ -376,6 +386,7 @@ These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
 
 - **Standard `pcall` swallows the limit.** A script looping on `pcall(function() while true do end end)` survives every trip. Replace `pcall` and `xpcall` with versions that re-raise when a "limit tripped" flag is set. A trip of a command limit stays set until the next command. A trip of a handler limit is cleared by the core, and only the core, once that handler has been rolled back.
 - **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`. The patch is `third_party/lua/mud-steps.patch`.
+- **`xpcall` runs its message handler inside the hook.** When the count hook raises the error, Lua calls the script's handler at once, while hooks are switched off. `xpcall(function() while true do end end, function() while true do end end)` then never ends. Once a limit has tripped, no handler of a script is called.
 - **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. The allocator therefore asks for an early hook.
 
 Commands, tasks and character generation run as coroutines created by the core. Hooks belong to a single coroutine, so set the hook on each of them.
@@ -425,7 +436,8 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. `secret` hides typing |
 | `ask_number(prompt, { min, max, default })` | A number; asks again until it is one |
 | `confirm(prompt, default)` | true or false |
-| `menu(title, choices)` | The choice and its number. A choice is text, or `{ label, value }` |
+| `menu(title, choices, { cancel })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` an extra line returns nil |
+| `ask_name(prompt)` | A name that is valid and free (character generation only checks it for real when the character is made) |
 | `ask_lines(prompt, { max })` | Several lines, ended by a line with a single dot |
 | `pause(prompt)` | Nothing; waits for Enter |
 
@@ -451,8 +463,9 @@ A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`.
 2. Handlers, the prompt and code called from them cannot wait, because their caller needs a result now. They use `start(fn, ...)`, which runs `fn` as a task as soon as the current command has committed. If the command is rolled back, the task never starts.
 3. A task may do everything a command may. Its time is charged to the player whose command started it.
 4. Two scripts asking one player at once take turns.
-5. When the player asked leaves, the waiting script ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
-6. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
+5. Nothing can wait inside a function that C code calls back: a `sort` comparison, a `gsub` replacement, a `where` filter, or a metamethod.
+6. When the player asked leaves, the waiting script ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
+7. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
 
 ## 8. Script examples
 

@@ -1,0 +1,203 @@
+/* Shared by the script_*.c files only. */
+#ifndef MUD_SCRIPT_INT_H
+#define MUD_SCRIPT_INT_H
+
+#include "lauxlib.h"
+#include "lmudstep.h"
+#include "lua.h"
+#include "lualib.h"
+
+#include "console.h"
+#include "log.h"
+#include "script.h"
+
+/* Proxies: what a script holds instead of a pointer. */
+enum { P_REF = 1, P_BASE, P_CHARACTER, P_LOCATION, P_EVENT, P_SESSION, P_KINDS };
+#define PROXY_MAGIC 0x4d554450u
+typedef struct proxy { uint32_t magic; uint32_t kind; uint64_t id; } proxy;
+
+/* How a player is addressed for output and questions: a character number, or a
+ * session number with the top bit set. */
+#define TERM_SESSION ((uint64_t)1 << 63)
+
+enum { FILE_OBJECT, FILE_COMMAND, FILE_LIB, FILE_MAP, FILE_CHARGEN, FILE_PROMPT, FILE_KINDS };
+
+#define ALIASES_MAX 32
+typedef struct command {
+  str *name;
+  str *aliases[ALIASES_MAX];
+  unsigned alias_count;
+  str *help;
+  int64_t level;
+  int fn;                        /* registry reference */
+} command;
+
+typedef struct script_file {
+  char path[128];                /* "objects/goblin.lua" */
+  int kind;
+  int64_t loaded_at;
+  uint64_t runs, errors, used_us;
+  int disabled;
+  int env;                       /* registry reference to its globals */
+  int handle;                    /* libraries: what use() returned for it */
+  object_def def;                /* only while loading */
+  int has_object;
+  str *object_name;
+  command cmd;
+  int fn_chargen, fn_migrate, fn_prompt;
+  int64_t version;               /* chargen.lua */
+  int busy;                      /* being loaded: a circle if use() finds it so */
+} script_file;
+
+typedef struct file_set { script_file **v; size_t count, cap; } file_set;
+
+enum { TASK_COMMAND, TASK_STARTED, TASK_CHARGEN, TASK_LINE };
+enum { WAIT_NONE, WAIT_READY, WAIT_TIME, WAIT_ANSWER };
+
+typedef struct task {
+  link all, ready;
+  uint64_t id;
+  int kind, state;
+  lua_State *co;
+  int co_ref;
+  uint64_t actor;                /* the character it acts for; a session number for chargen */
+  uint64_t owner;                /* the player who pays, 0 for the world */
+  uint64_t due_ms;
+  uint64_t asked;                /* the player whose answer it waits for */
+  str *answer;                   /* NULL if the time ran out */
+  str *line;                     /* TASK_LINE */
+  int nargs;                     /* for the first resume */
+  char path[128];
+  int dead;                      /* dropped while it was running */
+  chargen_done done;
+  void *done_ctx;
+} task;
+
+typedef struct live_event { uint64_t serial; event *e; struct live_event *up; } live_event;
+
+typedef struct script_error { int64_t at; char path[128]; str *text; } script_error;
+#define ERRORS_KEPT 100
+
+struct script {
+  lua_State *L;                  /* the main thread of Lua, not of the server */
+  lua_State *cur;                /* the one running now */
+  world *w;
+  const config *cfg;
+  script_hooks hooks;
+
+  /* Limits */
+  lmud_steps steps;
+  int running;                   /* inside a command or a load */
+  int tripped;                   /* 1: this handler must end, 2: the whole command */
+  const char *trip_text;
+  uint64_t deadline_us;
+  long left_command, left_handler;
+  long hook_count;
+  size_t allocated;              /* since the last hook */
+  unsigned handler_depth;
+
+  /* What is loaded */
+  file_set files;
+  file_set staged;               /* while loading */
+  int staging;
+  script_file *opening;          /* the file whose main chunk is running */
+  buffer *problems;
+  int globals;                   /* registry reference */
+  int metatables[P_KINDS];
+  uint32_t char_version;
+
+  /* Tasks */
+  link tasks, ready;
+  size_t task_count;
+  uint64_t next_task;
+  task *task;                    /* the one running */
+  question *ask;                 /* what it wants to ask when it has committed */
+  uint64_t ask_whom;
+  uint64_t wait_ms;
+  int yielded;                   /* WAIT_ */
+
+  live_event *events;            /* handlers running now */
+  uint64_t next_event;
+
+  script_error errors[ERRORS_KEPT];
+  size_t error_next;
+  uint64_t error_count;
+
+  buffer out, tmp;               /* scratch, kept so that a Lua error cannot leak it */
+  chargen_result made;           /* being read from Lua */
+  vtable *held;                  /* the values a search compares */
+  seen_list seen;
+  size_t said;                   /* bytes of output in this command */
+
+  uint64_t trace_id, trace_until;
+  void (*trace_fn)(void *ctx, const char *p, size_t n);
+  void *trace_ctx;
+};
+
+/* script_vm.c */
+script *script_of(lua_State *L);
+int must_stop(const script *s);
+void trip(script *s, int level, const char *why);
+void hook_on(script *s, lua_State *L);
+/* Runs a C function with a pointer under the limits of one command. */
+err script_protected(script *s, lua_State *L, lua_CFunction fn, void *arg);
+void limits_begin(script *s);
+void limits_end(script *s);
+void note_error(script *s, const char *path, const char *text, size_t n);
+int message_handler(lua_State *L);
+script_file *find_file(const file_set *f, const char *path);
+/* Makes a table and everything reachable from it read-only. */
+void freeze(lua_State *L, int idx);
+/* Pushes the table itself, or what a read-only one stands for. */
+void table_inside(lua_State *L, int idx);
+int safe_next(lua_State *L);
+void open_sandbox(lua_State *L);
+int raise_err(lua_State *L, err e, const char *what);
+
+/* script_api.c */
+void open_api(lua_State *L);
+void push_proxy(lua_State *L, int kind, uint64_t id);
+void push_named(lua_State *L, uint64_t id);            /* whatever has this ID, or nil */
+void push_container(lua_State *L, const container *c);
+void push_value(lua_State *L, const value *v);
+/* Never raises. On ERR_OK the value is the caller's to release. */
+err to_value(lua_State *L, int idx, value *out);
+err to_mods(lua_State *L, int idx, vtable **out);      /* nil gives NULL */
+proxy *to_proxy(lua_State *L, int idx);                /* NULL if it is none */
+int reserved_name(lua_State *L, const char *p, size_t n);
+world *need_world(lua_State *L);                       /* raises outside commands */
+container *check_character(lua_State *L, int idx);
+void push_escaped(lua_State *L, const char *p, size_t n);
+/* A list of { "name", { values }, count = n } or names. Never raises; *why says
+ * what is wrong. */
+err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char **why);
+
+/* script_term.c */
+void add_terminal(lua_State *L, int methods);          /* members of characters and sessions */
+int term_screen(lua_State *L);
+void open_text(lua_State *L);
+void push_buffer(lua_State *L, buffer *b);             /* raises if the buffer failed */
+/* Queued until the command commits. */
+err tell_later(script *s, uint64_t whom, int kind, const char *p, size_t n);
+enum { SAY_LINE, SAY_TEXT, SAY_PAGE, SAY_CLEAR, SAY_BELL };
+uint64_t term_of(const container *c);                  /* 0 if nobody is there */
+session *term_session(script *s, uint64_t whom);
+
+/* script_task.c */
+void open_tasks(lua_State *L);
+void add_tasks(lua_State *L, int methods);             /* run() */
+void drop_task(script *s, task *t);
+void answered(void *ctx, uint64_t tag, session *se, ask_outcome how, const char *p, size_t n);
+/* May the running function wait? Raises if not. */
+void need_wait(lua_State *L);
+err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e);
+
+/* script_load.c */
+void free_file(script *s, script_file *f);
+void free_files(script *s, file_set *f);
+void open_loader(lua_State *L);
+/* Runs one file in a new environment. What is wrong goes to s->problems. */
+err load_file(script *s, const char *path, int kind, script_file **out);
+void add_problem(script *s, const char *path, const char *text);
+
+#endif

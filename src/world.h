@@ -250,6 +250,7 @@ struct world {
 
 err world_init(world *w, const config *cfg);
 void world_free(world *w);
+err world_make_data(world *w);         /* the reference behind world.data */
 
 /* One command, or one handler inside it. When the outermost mark closes,
  * stacks merge and empty cells are given back. */
@@ -284,6 +285,7 @@ void object_def_free(object_def *def);
 /* ERR_BUSY while a copy or the script exists. */
 err object_delete(world *w, object *o);
 int object_name_valid(const char *p, size_t n);
+int player_name_valid(const char *p, size_t n);       /* Alice: 2 to 20 letters */
 /* The bit for a tag. 0 when it is unknown and make is 0, or the 64 are used. */
 uint64_t tag_bit(world *w, const char *p, size_t n, int make, err *e);
 /* ACT_UNKNOWN when nothing listens to it. */

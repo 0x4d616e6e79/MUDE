@@ -37,6 +37,9 @@ ifeq ($(MODE),debug)
   CFLAGS  += -DBUILD_DEBUG -O1 -g3 -fno-omit-frame-pointer -fsanitize=$(SAN)
   LDFLAGS += -fsanitize=$(SAN)
   VFLAGS  += -DLUA_USE_APICHECK
+  # ThreadSanitizer does not follow _longjmp, which Lua would choose.
+  VFLAGS  += -D'LUAI_THROW(L,c)=longjmp((c)->b,1)' -D'luai_jmpbuf=jmp_buf' \
+             -D'LUAI_TRY(L,c,a)=if (setjmp((c)->b) == 0) { a }'
   ifneq ($(findstring undefined,$(SAN)),)
     CFLAGS += -fno-sanitize-recover=undefined
   endif
@@ -67,7 +70,7 @@ $(B)/%.o: %.c
 FUZZSAN := address,undefined,fuzzer-no-link
 
 .PHONY: test fuzz clean
-.SECONDARY:
+.PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
 fuzz:

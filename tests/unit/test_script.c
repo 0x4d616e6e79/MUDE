@@ -1,0 +1,862 @@
+#include "stage.h"
+
+#include "console.h"
+#include "fault.h"
+#include "log.h"
+#include "platform_file.h"
+#include "platform_time.h"
+
+static const char thing[] =
+  "object { id = 'thing', name = 'red thing', tags = { 'item' }, value = 3, list = { 1, 2, { a = 'b' } } }";
+
+/* "do <lua>" runs a line of Lua, so that each attack is one line of a test. */
+static const char *run(stage *g, const char *code)
+{
+  char file[8000];
+  buf_clear(&g->problems);
+  (void)snprintf(file, sizeof file, "function cmd_go(pc, args)\n%s\nend\n", code);
+  stage_file(g, "commands/go.lua", file);
+  if (script_load(g->s, "commands/go.lua", 1, &g->problems) != ERR_OK) {
+    buf_add_c(&g->problems, 0);
+    return g->problems.data;
+  }
+  return type(g, "go north fast");
+}
+
+static void open_basic(stage *g)
+{
+  CHECK_OK(stage_open(g));
+  stage_file(g, "objects/thing.lua", thing);
+  stage_file(g, "objects/floor.lua", "object { id = 'floor', name = 'floor', glyph = '.' }");
+  stage_file(g, "objects/bag.lua", "object { id = 'bag', name = 'bag', tags = { 'item' }, holds = { { 'thing', { value = 5 }, count = 2 } } }");
+  stage_file(g, "objects/rat.lua",
+             "object { id = 'rat', name = 'rat', tags = { 'creature' }, carries = { { 'thing' } } }\n"
+             "listen { activity = 'poke', handler = 'on_poke' }\n"
+             "function on_poke(self, event) self.poked = (self.poked or 0) + 1 end");
+  stage_must_load(g);
+}
+
+static void t_values(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "local t = pc:create('thing') t.x = 5 t.n = 1.5 t.s = 'a{red}b' t.b = false t.t = { 1, { 2 }, k = 'v' }\n"
+                     "pc:tell(t.x .. ' ' .. t.n .. ' ' .. text.escape(t.s) .. ' ' .. tostring(t.b) .. ' ' .. t.t[2][1] .. t.t.k)"),
+             "5 1.5 a{red}b false 2v");
+  CHECK_TEXT(run(&g, "local t = pc:find_one{ object = 'thing', x = 5 } pc:tell(tostring(t.missing) .. t.value .. t.base.value .. t.list[3].a)"), "nil33b");
+  CHECK_TEXT(run(&g, "local t = pc:find_one{ x = 5 } t.value = nil t.x = nil pc:tell(tostring(t.x) .. t.value)"), "nil3");
+  CHECK_TEXT(run(&g, "local t = pc:find_one{ n = 1.5 } t.friend = pc t.where = pc.location pc:tell(t.friend.name .. t.where.x)"), "Alice0");
+  CHECK_TEXT(run(&g, "local n = {} for k, v in pairs(pc:find_one{ n = 1.5 }) do n[#n + 1] = k end table.sort(n) pc:tell(table.concat(n, ' '))"),
+             "b friend list n name s t value where");
+  /* What cannot be stored. */
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() t.f = print end)) .. tostring(t.f))"), "falsenil");
+  CHECK_SEES(run(&g, "local t, c = pc:create('thing'), {} c.c = c pc:tell(tostring(pcall(function() t.c = c end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() t.x = 0/0 end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() t.x = ('x'):rep(4097) end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() t.x = { [1.5] = 1 } end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() t.count = 9 end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:create('thing') pc:tell(tostring(pcall(function() for i = 1, 100 do t['k' .. i] = i end end)) .. #t:values())"), "false0");
+  CHECK_SEES(run(&g, "pc:tell(tostring(pcall(pc.create, pc, 'thing', { split = 1 })))"), "false");
+  stage_close(&g);
+}
+
+static void t_stacks(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "local t = pc:create('thing', nil, 10) local rest = pc:find_one{ object = 'thing' } t.value = 9\n"
+                     "pc:tell(t.count .. ' ' .. rest.count .. ' ' .. tostring(t == rest) .. ' ' .. pc:count{ tag = 'item' })"), "1 9 false 10");
+  CHECK_TEXT(run(&g, "local t = pc:find_one{ value = 9 } t.value = 3 pc:tell(#pc:find{} .. '')"), "2");
+  CHECK_TEXT(run(&g, "pc:tell(#pc:find{} .. ' ' .. pc:find_one{}.count)"), "1 10");             /* merged when it was over */
+  CHECK_TEXT(run(&g, "local t = pc:find_one{}:split(4) t:move_to(pc.location) pc:tell(t.count .. ' ' .. pc:count{} .. ' ' .. pc.location:count{})"), "4 6 4");
+  CHECK_SEES(run(&g, "pc:tell(tostring(pcall(function() pc:find_one{}:split(99) end)))"), "false");
+  CHECK_SEES(run(&g, "local t = pc:find_one{} t:delete() pc:tell(tostring(pcall(function() return t.value end)))"), "false");
+  CHECK_SEES(run(&g, "local b = pc:create('bag') pc:tell(tostring(pcall(function() b:move_to(b) end)) .. b.contents:count{})"), "false2");
+  CHECK_SEES(run(&g, "local b = pc:find_one{ object = 'bag' } pc:tell(b.contents.owner == b and b.holder.name .. b.location.x)"), "Alice0");
+  stage_close(&g);
+}
+
+static void t_api_tour(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "pc:tell(args.verb .. '|' .. args.text .. '|' .. #args.words .. '|' .. args.dir)"), "go|north fast|2|north");
+  CHECK_TEXT(run(&g, "pc:set('thing', 7) pc:add('thing', -2) pc:tell(pc:get('thing') .. tostring(pc:get('rat')) .. pc:count{})"), "5nil1");
+  CHECK_TEXT(run(&g, "local r = pc.location:create('rat') r.name = 'fat brown rat' pc:tell(pc.location:find_one{ match = 'br RA' }.name)"), "fat brown rat");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc.location:find_one{ match = 'bro ox' }) .. tostring(pc.location:find_one{ match = '' }))"), "nilnil");
+  CHECK_TEXT(run(&g, "pc:tell(#pc.location:find{ where = function(r) return r.contents ~= nil end } .. '')"), "1");
+  CHECK_TEXT(run(&g, "local ok = pc:act{ action = 'poke' } pc:tell(tostring(ok) .. pc.location:find_one{ object = 'rat' }.poked)"), "true1");
+  CHECK_TEXT(run(&g, "pc:tell(pc.location:characters()[2].owner.poked .. ' ' .. #pc.location:characters())"), "1 2");
+  CHECK_TEXT(run(&g, "pc:tell(table.concat(pc.location:exits(), ' '))"), "north northeast east southeast south southwest west northwest");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc:step('east')) .. pc.location.x .. tostring(pc:step('up')))"), "true1false");
+  CHECK_TEXT(run(&g, "local p = world.path(pc, world.location(4, 2)) for _, d in ipairs(p) do pc:step(d) end pc:tell(#p .. ' ' .. pc.location.x .. pc.location.y) pc:move_to(world.location(1, 0))"), "3 42");
+  CHECK_TEXT(run(&g, "pc:tell(world.distance(pc, world.location(4, 4)) .. world.direction(pc, world.location(1, -5)) .. tostring(world.can_see(pc, world.location(1, -5))))"), "5northtrue");
+  CHECK_TEXT(run(&g, "pc:move_to(world.location(0, 0)) pc:tell(#world.pcs() .. #world.pcs_in_range(pc, 0) .. #world.pcs_in_range(pc, 1) .. world.find_pc('Bob').name)"), "212Bob");
+  CHECK_TEXT(run(&g, "world.data.season = 'winter' pc:tell(world.data.season .. #world.objects('item') .. world.object('bag').name)"), "winter2bag");
+  CHECK_TEXT(run(&g, "local r = pc.location:find_one{ object = 'rat' } pc:tell(tostring(world.ref(r.id) == r) .. tostring(world.ref('9')) .. tostring(world.ref('x')))"), "truenilnil");
+  CHECK_TEXT(run(&g, "local r = pc.location:find_one{ object = 'rat' }.contents pc:tell(tostring(r:step('west')) .. r.location.x .. r.name .. tostring(r.is_pc))"), "true-1fat brown ratfalse");
+  CHECK_TEXT(run(&g, "local l = pc.location l:set_terrain('thing', { value = 8 }) pc:tell(l.terrain.name .. l.terrain.value .. l.terrain.location.x)"), "red thing80");
+  CHECK_TEXT(run(&g, "local d = dice('3d1+4-2') pc:tell(d .. ' ' .. clamp(9, 1, 5) .. round(2.5) .. pick{ 'a' } .. #shuffle{ 1, 2, 3 } .. pick_weighted{ z = 1, y = 0 })"), "5 53a3z");
+  CHECK_SEES(run(&g, "pc:tell(world.date().weekday .. type(world.time()))"), "daynumber");
+  CHECK_TEXT(run(&g, "pc:tell(world.commands(pc)[1].name)"), "go");
+  CHECK_TEXT(run(&g, "local t = pc:create('thing') t:after(2) pc:tell(t.timer .. '') t:cancel_timer() pc:tell(tostring(t.timer))"), "2.0\nnil");
+  CHECK_TEXT(run(&g, "local r = pc:create('bag') local t = r:replace('thing', { value = 1 }) pc:tell(t.object .. r.object .. tostring(r == t))"), "thingthingtrue");
+  /* Mistakes are explained. */
+  CHECK_SEES(run(&g, "local _, e = pcall(function() return pc.foo end) pc:tell(e)"), "a character has no 'foo'");
+  CHECK_SEES(run(&g, "local _, e = pcall(function() pc.foo = 1 end) pc:tell(e)"), "nothing can be stored in a character");
+  CHECK_SEES(run(&g, "local _, e = pcall(function() pc:create('dragon') end) pc:tell(e)"), "there is no object 'dragon'");
+  CHECK_SEES(run(&g, "local _, e = pcall(function() pc:step('sideways') end) pc:tell(e)"), "not a direction");
+  CHECK_SEES(run(&g, "local _, e = pcall(function() pc:act{ action = 'timer' } end) pc:tell(e)"), "emitted by the server");
+  stage_close(&g);
+}
+
+static void t_terminal(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "pc:tell('one'):write('two '):write('three')"), "one\ntwo three");
+  CHECK_TEXT(run(&g, "pc:write('a  ') pc:write('b')"), "a  b");
+  CHECK_TEXT(run(&g, "pc:box('hello', { title = 'T' })"), "┌─ T ───┐\n│ hello │\n└───────┘");
+  CHECK_TEXT(run(&g, "pc:table({ { 'sword', 5 }, { 'axe', 12 } }, { headers = { 'Item', 'Cost' } })"),
+             "┌───────┬──────┐\n│ Item  │ Cost │\n├───────┼──────┤\n│ sword │    5 │\n│ axe   │   12 │\n└───────┴──────┘");
+  CHECK_TEXT(run(&g, "pc:bar(5, 10, { label = 'HP', width = 10 })"), "HP [█████░░░░░] 5/10");
+  CHECK_TEXT(run(&g, "pc:set_screen{ reader = true, width = 30 } pc:tell(pc.screen.width .. tostring(pc.screen.reader))"), "80false");
+  CHECK_TEXT(run(&g, "pc:box('hello') pc:rule('Part') pc:clear() pc:tell(pc.screen.width .. tostring(pc.screen.reader))"), "hello\nPart\n30true");
+  CHECK_TEXT(run(&g, "pc:set_screen{ reader = 'auto', width = 'auto' }"), "");
+  CHECK_TEXT(run(&g, "local r = pc.location:create('rat') pc.location:tell('all') pc.location:tell('not me', pc) world.tell_all('not bob', { world.find_pc('Bob') })"), "all\nnot bob");
+  CHECK_TEXT(run(&g, "world.find_pc('Bob'):tell('secret')"), "");
+  CHECK_TEXT(seen_by(&g, BOB), "secret");
+  CHECK_SEES(run(&g, "local t = {} for i = 1, 30 do t[i] = 'line ' .. i end pc:page(table.concat(t, '\\n'))"), "line 22\n-- Enter for more, q to stop -- ");
+  CHECK_TEXT(type(&g, ""), "line 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30");
+  CHECK_SEES(run(&g, "pc:page(('line\\n'):rep(100)) pc:tell(pc:ask('Then? '))"), "-- Enter for more");
+  CHECK_TEXT(type(&g, "q"), "Then? ");
+  CHECK_TEXT(type(&g, "done"), "done");
+  CHECK_TEXT(run(&g, "pc:tell(text.list{ 'a', 'b', 'c' } .. text.plural(2, 'wolf') .. text.article('owl') .. text.capital('x') .. text.width('{red}ab') .. text.strip('{red}ab') .. text.cut('abcdef', 3) .. text.pad('a', 3, 'right'))"), "a, b and c2 wolvesan owlX2abab…  a");
+  stage_close(&g);
+}
+
+static void t_questions(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "local a = pc:ask('Name? ') pc:tell('Hello ' .. a)"), "Name? ");
+  CHECK_TEXT(type(&g, "{red}Bob"), "Hello {red}Bob");
+  CHECK_TEXT(run(&g, "pc:tell(pc:ask('Name?', { default = 'Zed' }))"), "Name? [Zed] ");
+  CHECK_TEXT(type(&g, ""), "Zed");
+  CHECK_TEXT(run(&g, "pc:tell(pc:ask_number('How many? ', { min = 1, max = 10, default = 4 }) + 1 .. '')"), "How many? [4] ");
+  CHECK_TEXT(type(&g, "x"), "Please type a number.\nHow many? [4] ");
+  CHECK_TEXT(type(&g, "0"), "It must be at least 1.\nHow many? [4] ");
+  CHECK_TEXT(type(&g, "11"), "It must be at most 10.\nHow many? [4] ");
+  CHECK_TEXT(type(&g, "nan"), "Please type a number.\nHow many? [4] ");
+  CHECK_TEXT(type(&g, ""), "5");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc:confirm('Sure?')))"), "Sure? [y/n] ");
+  CHECK_TEXT(type(&g, ""), "Please answer yes or no.\nSure? [y/n] ");
+  CHECK_TEXT(type(&g, "Yes"), "true");
+  CHECK_TEXT(run(&g, "local v, i = pc:menu('Pick:', { 'Red', { 'Blue', 42 }, 'Black' }) pc:tell(v .. ' ' .. i)"),
+             "Pick:\n 1) Red\n 2) Blue\n 3) Black\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "bl"), "Please choose one of the numbers.\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "4"), "Please choose one of the numbers.\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "blu"), "42 2");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc:menu('Pick:', {})))"), "nil");
+  CHECK_TEXT(run(&g, "pc:tell(pc:ask_lines('Write:'))"), "Write:\n> ");
+  CHECK_TEXT(type(&g, "one"), "> ");
+  CHECK_TEXT(type(&g, "two"), "> ");
+  CHECK_TEXT(type(&g, "."), "one\ntwo");
+  CHECK_TEXT(run(&g, "local r = pc.location:create('rat') pc:tell(tostring(r.contents:ask('?'))) r.contents:tell('x'):box('y')"), "nil");
+  CHECK_TEXT(run(&g, "wait(1) pc:tell('later')"), "");
+  pass_time(&g, 900);
+  CHECK_TEXT(seen_by(&g, ALICE), "");
+  pass_time(&g, 200);
+  CHECK_TEXT(seen_by(&g, ALICE), "later");
+  CHECK_TEXT(run(&g, "pc:run('go2') start(function(a) wait() pc:tell(a) end, 'started') pc:tell('first')"), "first\nUnknown command.");
+  pass_time(&g, 100);
+  CHECK_TEXT(seen_by(&g, ALICE), "started");
+  CHECK_TEXT(run(&g, "for p in pc.location:each{ tag = 'creature' } do p:delete() end pc:pause() pc:tell('on')"), "Press Enter to go on. ");
+  CHECK_TEXT(type(&g, "whatever"), "on");
+  stage_close(&g);
+}
+
+/* An attack must fail because of a limit. Failing over a mistake in the
+ * attack itself would prove nothing. */
+static int by_a_limit(void)
+{
+  static const char *const reasons[] = {
+    "stopped: ", "not enough memory", "limit reached", "out of memory", "timed out", "C stack overflow", ": full", "nested too deep"
+  };
+  buffer b;
+  size_t i;
+  int found = 0;
+  buf_init(&b, MEM_GENERAL, 0);
+  log_recent(LOG_SCRIPT, 1, "", 0, &b);
+  buf_add_c(&b, 0);
+  for (i = 0; b.data && i < ARRAY_LEN(reasons); i++) found |= strstr(b.data, reasons[i]) != NULL;
+  buf_free(&b);
+  return found;
+}
+
+/* Each of these must be stopped, leave no trace, and hurt nobody else. */
+static void attack(stage *g, const char *code)
+{
+  char body[7000];
+  uint64_t count = script_error_count(g->s), from = time_mono_ms(), took;
+  const char *text;
+  fprintf(stderr, "  trying: %s\n", code);                /* shown only if the test fails */
+  (void)snprintf(body, sizeof body, "pc:create('bag') pc:tell('trace') %s", code);
+  text = run(g, body);
+  took = time_mono_ms() - from;
+  if (!strstr(text, "Something went wrong") || strstr(text, "trace") || script_error_count(g->s) == count || took > 3000 ||
+      (strstr(code, "error(") == NULL && !by_a_limit())) {
+    fprintf(stderr, "  attack: %s\n  seen: %s\n  took %lu ms\n", code, text, UL(took));
+    script_said();
+    CHECK(0);
+  }
+  CHECK_U(g->w.log.depth, 0);
+  CHECK_TEXT(run(g, "pc:tell(pc:count{ object = 'bag' } .. '')"), "0");
+}
+
+static const char *const codes[] = {
+    "while true do end",
+    "while true do pcall(function() while true do end end) end",
+    "while true do xpcall(function() while true do end end, function() while true do end end) end",
+    "local function f() return pcall(f) end while true do f() end",
+    "local function f() f() end f()",
+    "local function f() return f() end f()",
+    "string.find(('a'):rep(200), ('a-'):rep(4) .. 'b')",
+    "string.gsub(('a'):rep(100000), '.-b', '')",
+    "for i = 1, 1e9 do string.find(('a'):rep(3000), ('a?'):rep(30) .. ('a'):rep(30)) end",
+    "table.concat(setmetatable({}, { __len = function() return 1e15 end, __index = function() return 'x' end }))",
+    "table.sort(setmetatable({}, { __len = function() return 1e9 end, __index = function() return 1 end }))",
+    "table.move({}, 1, 1e15, 2)",
+    "local s = ('x'):rep(1000000) for i = 1, 1e9 do s:upper() end",
+    "local s = ('x'):rep(1000000) for i = 1, 1e9 do s:reverse() end",
+    "local s = ('x'):rep(4000000) while true do local t = s .. 'y' end",
+    "local t = {} for i = 1, 1e9 do t[i] = {} end",
+    "local t = {} while true do t = { t } end",
+    "local s = 'x' while true do s = s .. s end",
+    "for i = 1, 1e9 do world.find{} end",
+    "for i = 1, 1e9 do pc:tell('spam') end",
+    "for i = 1, 1e9 do pc:box(('spam '):rep(200)) end",
+    "for i = 1, 1e9 do world.cells_in_range(pc, 20) end",
+    "for i = 1, 1e9 do world.path(pc, world.location(1000, 1000), 1000) end",
+    "for i = 1, 1e9 do start(function() end) end",
+    "for i = 1, 1e9 do pc:run('go') end",
+    "for i = 1, 1e9 do pc:create('bag') end",
+    "local r = pc.location:create('rat') while true do pc:act{ action = 'poke' } end",
+    "setmetatable({}, { __index = function(t, k) return t[k] end }).x()",
+    "local t = setmetatable({}, { __tostring = function() while true do end end }) pc:tell(tostring(t))",
+    "local t <close> = setmetatable({}, { __close = function() while true do end end }) error('x')",
+    "local t <close> = setmetatable({}, { __close = function() error('again') end }) error('x')",
+    "error(setmetatable({}, { __tostring = function() while true do end end }))",
+    "error()",
+    "error(nil)",
+    "error({})",
+    "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
+    "string.gsub('x', 'x', function() while true do end end)",
+    "for i = 1, 1e9 do dice('1000d6') end",
+    "for i = 1, 1e9 do pc:find{ where = function() return true end } end",
+    "local s = ('{red}'):rep(100000) while true do text.wrap(s, 1) end",
+    "while true do text.gradient(('x'):rep(100000), 'red', 'blue') end",
+    "while true do select('#', table.unpack({}, 1, 1000)) end",
+    "while true do utf8.len(('x'):rep(1000000)) end",
+    "while true do string.format('%99.99f', 1e300) end",
+    "local t = {} for i = 1, 200 do t[i] = i end while true do string.pack(('i4'):rep(200), table.unpack(t)) end",
+    "local t = {} for i = 1, 200 do t[i] = i end while true do utf8.char(table.unpack(t)) end",
+    "local p = {} for i = 1, 1e9 do p[i] = pc.location end",
+    "for i = 1, 1e9 do pc.location:characters() end",
+    "for i = 1, 1e9 do world.ref('5') end",
+    "for i = 1, 1e9 do pc:emit('poke', 20) pc.location:create('rat') end",
+    "local r = pc.location:create('rat') for i = 1, 1e9 do r.x = { i, { i } } end",
+    "for i = 1, 1e9 do pcall(function() return pc.nothing end) end"
+};
+
+/* In four parts, so that they run side by side. */
+static void hangs(size_t part)
+{
+  stage g;
+  size_t i;
+  open_basic(&g);
+  for (i = part; i < ARRAY_LEN(codes); i += 4) attack(&g, codes[i]);
+  /* Bob has noticed nothing. */
+  CHECK_TEXT(seen_by(&g, BOB), "");
+  CHECK_TEXT(run(&g, "pc:tell('fine')"), "fine");
+  stage_close(&g);
+}
+
+static void t_hangs_1(void) { hangs(0); }
+static void t_hangs_2(void) { hangs(1); }
+static void t_hangs_3(void) { hangs(2); }
+static void t_hangs_4(void) { hangs(3); }
+
+static void t_escapes(void)
+{
+  static const char *const globals[] = {
+    "io", "os", "debug", "package", "require", "load", "loadfile", "dofile", "loadstring", "collectgarbage",
+    "coroutine", "string.dump", "math.random", "math.randomseed", "_G", "newproxy", "getfenv", "setfenv"
+  };
+  static const char *const refused[] = {
+    "string.rep = nil", "table.insert = print", "world.data = 1", "math.pi = 3", "text.box = nil", "pairs = nil world.x = 1",
+    "rawset(string, 'rep', nil)", "rawset(world, 'x', 1)",
+    "setmetatable(string, {})", "setmetatable(world, {})", "getmetatable('').__index = nil", "getmetatable(pc).x = 1",
+    "setmetatable({}, { __gc = function() end })", "string.rep('x', -1).x.y = 1",
+    "pc.name = 'Root'", "pc.level = 100", "pc:run('@shutdown')", "pc:run('  @shutdown 0')", "cmd_go = nil"
+  };
+  stage g;
+  size_t i;
+  char code[300];
+  open_basic(&g);
+  for (i = 0; i < ARRAY_LEN(globals); i++) {
+    (void)snprintf(code, sizeof code, "pc:tell(tostring(%s))", globals[i]);
+    CHECK_TEXT(run(&g, code), "nil");
+  }
+  for (i = 0; i < ARRAY_LEN(refused); i++) {
+    (void)snprintf(code, sizeof code, "local ok = pcall(function() %s end) pc:tell(tostring(ok))", refused[i]);
+    if (strcmp(run(&g, code), "false") != 0) { fprintf(stderr, "  allowed: %s\n", refused[i]); CHECK(0); }
+  }
+  CHECK_TEXT(run(&g, "pc:tell(tostring(getmetatable(pc)) .. tostring(getmetatable('x')) .. tostring(getmetatable(string)))"), "falsefalsefalse");
+  CHECK_TEXT(run(&g, "pc:tell(('x'):rep(2) .. string.rep('y', 2) .. #rawget(string, 'format')('%d', 5))"), "xxyy1");
+  /* Nothing in a file can be used to remember. */
+  stage_file(&g, "lib/keep.lua", "store = { deep = {} } local hidden = { n = 0 } function count() hidden.n = hidden.n + 1 return hidden.n end\n"
+                                 "function peek() return hidden.n end");
+  CHECK_OK(script_load(g.s, "lib/keep.lua", 1, &g.problems));
+  CHECK_SEES(run(&g, "local k = use('lib/keep') local ok = pcall(k.count) pc:tell(tostring(ok) .. k.peek())"), "false0");
+  CHECK_SEES(run(&g, "local k = use('lib/keep') pc:tell(tostring(pcall(function() k.store.deep.x = 1 end)))"), "false");
+  CHECK_SEES(run(&g, "local k = use('lib/keep') pc:tell(tostring(pcall(function() k.new = 1 end)))"), "false");
+  stage_close(&g);
+}
+
+/* Waiting ------------------------------------------------------------------ */
+
+static void t_waiting(void)
+{
+  stage g;
+  size_t waiting, ready;
+  int i;
+  open_basic(&g);
+  /* What was done before a wait is final. */
+  CHECK_TEXT(run(&g, "pc:create('thing') wait(1) pc:create('bag') error('late')"), "");
+  pass_time(&g, 1100);
+  CHECK_SEES(seen_by(&g, ALICE), "Something went wrong");
+  CHECK_TEXT(run(&g, "pc:tell(pc:count{ object = 'thing' } .. pc:count{ object = 'bag' }) for r in pc:each() do r:delete() end"), "10");
+  /* A task of a command that is undone never starts. */
+  CHECK_SEES(run(&g, "start(function() pc:tell('ghost') end) error('no')"), "Something went wrong");
+  pass_time(&g, 200);
+  CHECK_TEXT(seen_by(&g, ALICE), "");
+  /* Two scripts asking one player take turns. */
+  CHECK_TEXT(run(&g, "start(function() pc:tell('2:' .. pc:ask('second? ')) end) pc:tell('1:' .. pc:ask('first? '))"), "first? ");
+  CHECK_TEXT(type(&g, "a"), "1:a\nsecond? ");
+  CHECK_TEXT(type(&g, "b"), "2:b");
+  /* Waiting is refused where the caller needs a result. */
+  CHECK_SEES(run(&g, "table.sort({ 2, 1 }, function(a, b) wait(1) return a < b end)"), "Something went wrong");
+  CHECK_SEES(run(&g, "pc:find{ where = function() return pc:confirm('?') end } pc:create('thing') pc:find{ where = function() return pc:confirm('?') end }"), "Something went wrong");
+  CHECK_TEXT(run(&g, "local ok = pcall(function() wait(0.1) pc:tell('in pcall') error('x') end) pc:tell(tostring(ok))"), "");
+  pass_time(&g, 200);
+  CHECK_TEXT(seen_by(&g, ALICE), "in pcall\nfalse");
+  /* No more than ten at once, and the answer to a question comes too late. */
+  for (i = 0; i < 15; i++) (void)run(&g, "wait(1000)");
+  script_task_counts(g.s, &waiting, &ready);
+  CHECK_U(waiting, 10);
+  CHECK_SEES(run(&g, "wait(1000)"), "too many things");
+  script_player_left(g.s, g.who[ALICE].by_id.id);
+  script_task_counts(g.s, &waiting, &ready);
+  CHECK_U(waiting + ready, 0);
+  CHECK_TEXT(run(&g, "local a = pc:ask('quick? ', { timeout = 1 }) pc:tell(tostring(a))"), "quick? ");
+  console_tick(&g.at[ALICE], time_mono_ms() + 500);
+  CHECK(console_waiting(&g.at[ALICE]));
+  console_tick(&g.at[ALICE], time_mono_ms() + 1100);
+  (void)script_run_ready(g.s, 1000000);
+  CHECK_TEXT(type(&g, "slow"), "nil\nUnknown command.");
+  /* The player leaves while a question is open. */
+  CHECK_TEXT(run(&g, "pc:ask('here? ') pc:tell('gone')"), "here? ");
+  console_end(&g.at[ALICE]);
+  script_task_counts(g.s, &waiting, &ready);
+  CHECK_U(waiting + ready, 0);
+  CHECK_TEXT(run(&g, "local p = pc start(function() p:ask('?') p:tell('never') end) pc:leave_game() pc:tell('bye')"), "bye");
+  CHECK_U(g.left, 1);
+  script_task_counts(g.s, &waiting, &ready);
+  CHECK_U(waiting + ready, 0);
+  CHECK_TEXT(seen_by(&g, ALICE), "");
+  stage_close(&g);
+}
+
+/* Handlers ----------------------------------------------------------------- */
+
+static const char *const mine[] = {
+  "object { id = 'mine', name = 'mine' }",
+  "listen { activity = 'spin', handler = 'spin' } listen { activity = 'fail', handler = 'fail' }",
+  "listen { activity = 'clear', handler = 'clear' } listen { activity = 'shove', handler = 'shove' }",
+  "listen { activity = 'again', scope = 'self', handler = 'again' } listen { activity = 'sleep', handler = 'sleep' }",
+  "listen { activity = 'keep', handler = 'keep' } listen { activity = 'nested', handler = 'nested' }",
+  "function spin(self) self.spun = true pcall(function() while true do end end) self.after_spin = true end",
+  "function fail(self) self.failed = true self.location:create('thing') error('broken lock') end",
+  "function clear(self) for r in self.container:each() do r:delete() end end",
+  "function shove(self, event) event.actor:step('north') self:move_to(event.actor) end",
+  "function again(self) self.n = (self.n or 0) + 1 self:emit('again') end",
+  "function sleep(self, event) self.said = select(2, pcall(wait, 1)) start(function() wait(1) event.actor:tell('x') end) end",
+  "function keep(self, event) start(function(e) pcall(function() world.data.kept = e.activity end) world.data.ran = true end, event) end",
+  "function nested(self, event) world.data.ok = event.actor:act{ action = 'spin' } end", NULL
+};
+
+static void t_handlers(void)
+{
+  stage g;
+  open_basic(&g);
+  stage_lines(&g, "objects/mine.lua", mine);
+  stage_must_load(&g);
+  /* One handler over its limit is undone; the command goes on, but is refused. */
+  CHECK_TEXT(run(&g, "local m = pc.location:create('mine') pc:create('thing') pc:tell(tostring(pc:act{ action = 'spin' }) .. tostring(m.spun) .. pc:count{})"), "falsenil1");
+  CHECK_TEXT(run(&g, "local m = pc.location:find_one{ object = 'mine' } pc:tell(tostring(pc:act('fail')) .. tostring(m.failed) .. pc.location:count{ object = 'thing' })"), "falsenil0");
+  CHECK_TEXT(run(&g, "pc:act('nested') pc:tell(tostring(world.data.ok))"), "false");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc:act('sleep')) .. ' ' .. pc.location:find_one{ object = 'mine' }.said:sub(1, 20))"), "true nothing can wait her");
+  pass_time(&g, 1100);
+  CHECK_SEES(seen_by(&g, ALICE), "Something went wrong");             /* event.actor was used too late */
+  (void)run(&g, "pc:act('keep')");
+  CHECK_TEXT(run(&g, "pc:tell(tostring(world.data.ran) .. tostring(world.data.kept))"), "truenil");
+  /* A handler that wakes itself for ever: all of the command is undone. */
+  CHECK_SEES(run(&g, "local m = pc.location:find_one{ object = 'mine' } m.n = 0 m:emit('again')"), "Something went wrong");
+  CHECK(by_a_limit());
+  CHECK_TEXT(run(&g, "pc:tell(tostring(pc.location:find_one{ object = 'mine' }.n))"), "nil");
+  /* The first of three deletes the others and itself. */
+  CHECK_TEXT(run(&g, "for _ = 1, 3 do pc.location:create('mine', { k = random(1, 1000000) }) end pc:tell(tostring(pc:act('clear')) .. pc.location:count{})"), "true0");
+  CHECK_TEXT(run(&g, "pc.location:create('mine') pc:act('shove') pc:tell(pc.location.y .. pc:count{ object = 'mine' })"), "-11");
+  /* A switched off script does nothing. */
+  CHECK_OK(script_disable(g.s, "objects/mine.lua", 1));
+  CHECK_TEXT(run(&g, "pc:move_to(world.location(0, 0)) pc.location:create('mine') pc:tell(tostring(pc:act('fail')))"), "true");
+  stage_close(&g);
+}
+
+static const char *const clock[] = {
+  "object { id = 'clock', name = 'clock', ticks = 0 }",
+  "listen { activity = 'create', scope = 'self', handler = 'on_create' } listen { activity = 'timer', scope = 'self', handler = 'on_timer' }",
+  "function on_create(self) self:after(1) end",
+  "function on_timer(self, event)",
+  "  self.ticks = self.ticks + 1 self.late = event.late self:after(1)",
+  "  if self.mode == 'fail' then error('x') end",
+  "  if self.mode == 'hang' then while true do pcall(function() while true do end end) end end",
+  "  if self.mode == 'flood' then while true do self:emit('timer2') self.container:create('clock') end end",
+  "end", NULL
+};
+
+static void t_timers(void)
+{
+  stage g;
+  open_basic(&g);
+  stage_lines(&g, "objects/clock.lua", clock);
+  stage_must_load(&g);
+  CHECK_TEXT(run(&g, "pc:create('clock', { mode = 'fail' }) pc:create('clock', { mode = 'hang' }) pc.location:create('clock', { mode = 'flood' }) pc:create('clock')"), "");
+  pass_time(&g, 5000);
+  CHECK_TEXT(run(&g, "for _, m in ipairs{ 'fail', 'hang' } do local c = pc:find_one{ mode = m } pc:write(c.ticks .. tostring(c.timer) .. ' ') end"
+                     " pc:tell(pc.location:count{} .. ' ' .. pc:find_one{ ticks = 5 }.ticks)"), "0nil 0nil 1 5");
+  CHECK_TEXT(run(&g, "local c = pc:create('clock') c:delete() pc:tell('ok')"), "ok");
+  /* Too large, too small, not a number. */
+  CHECK_TEXT(run(&g, "local c = pc:create('thing') for _, n in ipairs{ -1, 1e300, 0/0, 'x' } do pc:write(tostring((pcall(c.after, c, n)))) end c:after(0) pc:tell(c.timer .. '')"), "falsefalsefalsefalse0.001");
+  stage_close(&g);
+}
+
+/* Loading ------------------------------------------------------------------ */
+
+static void refuses(stage *g, const char *path, const char *text, const char *why)
+{
+  buf_clear(&g->problems);
+  stage_file(g, path, text);
+  if (script_load(g->s, path, 1, &g->problems) == ERR_OK) { fprintf(stderr, "  loaded: %s\n", text); CHECK(0); }
+  buf_add_c(&g->problems, 0);
+  CHECK_SEES(g->problems.data, why);
+}
+
+static void t_loading(void)
+{
+  static const struct { const char *path, *text, *why; } bad[] = {
+    { "objects/x.lua", "object { id = 'x' ", "'}' expected" },
+    { "objects/x.lua", "", "must describe an object" },
+    { "objects/x.lua", "object { id = 'y' }", "but the file is objects/x.lua" },
+    { "objects/x.lua", "object { id = 'X y' }", "not a good id" },
+    { "objects/x.lua", "object { name = 'x' }", "needs an id" },
+    { "objects/x.lua", "object { id = 'x' } object { id = 'x' }", "only one object" },
+    { "objects/x.lua", "object { id = 'x', count = 5 }", "already means something" },
+    { "objects/x.lua", "object { id = 'x', fn = function() end }", "cannot be stored" },
+    { "objects/x.lua", "object { id = 'x', glyph = 'ab' }", "one character" },
+    { "objects/x.lua", "object { id = 'x', color = 'greenish' }", "color" },
+    { "objects/x.lua", "object { id = 'x', max_copies = 0 }", "max_copies" },
+    { "objects/x.lua", "object { id = 'x', carries = {}, holds = {} }", "not both" },
+    { "objects/x.lua", "object { id = 'x', carries = { 5 } }", "carries must be a list" },
+    { "objects/x.lua", "object { id = 'x', carries = { 'nothing' } }", "no object 'nothing'" },
+    { "objects/x.lua", "object { id = 'x', carries = { 'x' } }", "holds itself" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handler = 'no' }", "must define function no" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handlr = 'no' }", "listen has no 'handlr'" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'no' }", "not a good scope" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 99, handler = 'no' }", "scope" },
+    { "objects/x.lua", "object { id = 'x' } while true do end", "stopped" },
+    { "objects/x.lua", "object { id = 'x' } local t = {} while true do t[#t + 1] = ('x'):rep(100000) end", "objects/x.lua: " },
+    { "objects/x.lua", "object { id = 'x' } local t = {} while true do t[#t + 1] = ('x'):rep(100000) .. #t end", "" },
+    { "objects/x.lua", "object { id = 'x' } world.tell_all('hi')", "while a script loads" },
+    { "objects/x.lua", "object { id = 'x' } wait(1)", "wait" },
+    { "objects/x.lua", "command { }", "command can only be used" },
+    { "objects/x.lua", "\033Lua", "binary chunk" },
+    { "commands/x.lua", "function cmd_y() end", "must define function cmd_x" },
+    { "commands/x.lua", "cmd_x = 5", "must define function cmd_x" },
+    { "commands/x.lua", "command { aliases = { '@x' } } function cmd_x() end", "cannot be an alias" },
+    { "commands/x.lua", "command { aliases = { 'Go' } } function cmd_x() end", "cannot be an alias" },
+    { "commands/x.lua", "command { aliases = { 'go' } } function cmd_x() end", "already used by commands/go.lua" },
+    { "lib/x.lua", "use('lib/x')", "use each other" },
+    { "lib/x.lua", "use('../secret')", "use needs a path" },
+    { "lib/x.lua", "use('lib/../../etc')", "not a good path" },
+    { "lib/x.lua", "use('lib/missing')", "no such file" },
+    { "chargen.lua", "function chargen() end version = 'one'", "version must be" },
+    { "prompt.lua", "x = 1", "must define function prompt" }
+  };
+  stage g;
+  size_t i;
+  object *o;
+  open_basic(&g);
+  (void)run(&g, "pc:tell('')");
+  for (i = 0; i < ARRAY_LEN(bad); i++) refuses(&g, bad[i].path, bad[i].text, bad[i].why);
+  CHECK(!object_find(&g.w, "x", 1));
+  /* The old version goes on, whatever happens to the new one. */
+  CHECK_TEXT(run(&g, "pc:create('thing') pc:tell(pc:find_one{}.name)"), "red thing");
+  refuses(&g, "objects/thing.lua", "object { id = 'thing', name = 'blue thing' } oops(", "");
+  refuses(&g, "objects/thing.lua", "object { id = 'thing', name = 'blue thing' } listen { activity = 'x', handler = 'y' }", "");
+  CHECK_TEXT(run(&g, "pc:tell(pc:find_one{}.name)"), "red thing");
+  CHECK(script_load(g.s, NULL, 1, &g.problems) != ERR_OK);
+  CHECK_TEXT(run(&g, "pc:tell(pc:find_one{}.name)"), "red thing");
+  stage_file(&g, "objects/thing.lua", "object { id = 'thing', name = 'blue thing' }");
+  buf_clear(&g.problems);
+  CHECK_OK(script_load(g.s, "objects/thing.lua", 0, &g.problems));                /* only a check */
+  CHECK_TEXT(run(&g, "pc:tell(pc:find_one{}.name)"), "red thing");
+  CHECK_OK(script_load(g.s, "objects/thing.lua", 1, &g.problems));
+  CHECK_TEXT(run(&g, "pc:tell(pc:find_one{}.name)"), "blue thing");
+  /* A library is replaced in the files that use it. */
+  stage_file(&g, "lib/x.lua", "function hi() return 'one' end");
+  stage_file(&g, "commands/x.lua", "local x = use('lib/x') function cmd_x(pc) pc:tell(x.hi()) end");
+  buf_clear(&g.problems);
+  CHECK_OK(script_load(g.s, "commands/x.lua", 1, &g.problems));
+  CHECK_TEXT(type(&g, "x"), "one");
+  stage_file(&g, "lib/x.lua", "local M = {} function M.hi() return 'two' end return M");
+  CHECK_OK(script_load(g.s, "lib/x.lua", 1, &g.problems));
+  CHECK_TEXT(type(&g, "x"), "two");
+  /* An object whose file is gone stays as a placeholder. */
+  CHECK_OK(file_remove(test_path("content/objects/thing.lua")));
+  refuses(&g, "objects/bag.lua", "object { id = 'bag', holds = { 'thing2' } }", "no object");
+  CHECK_OK(script_load(g.s, "objects/thing.lua", 1, &g.problems));
+  o = object_find(&g.w, "thing", 5);
+  CHECK(o && !o->has_def);
+  CHECK_SEES(run(&g, "pc:tell(tostring(pc:find_one{}.name) .. tostring(pcall(pc.create, pc, 'thing')))"), "nilfalse");
+  CHECK(script_load(g.s, "../../etc/passwd", 1, &g.problems) != ERR_OK);
+  CHECK(script_load(g.s, "objects/../lib/x.lua", 1, &g.problems) != ERR_OK);
+  stage_close(&g);
+}
+
+static void t_reload_all(void)
+{
+  stage g;
+  int i;
+  uint64_t before = 0;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "for i = 1, 20 do pc.location:create('rat') end pc:create('thing', { v = 1 }) wait(3) pc:tell('still ' .. pc:find_one{ v = 1 }.name)"), "");
+  for (i = 0; i < 20; i++) {
+    CHECK_OK(script_load(g.s, NULL, 1, &g.problems));
+    if (i == 9) { before = mem_used(MEM_LUA); }
+  }
+  CHECK(mem_used(MEM_LUA) < before * 2);                  /* old versions are given back */
+  pass_time(&g, 3100);
+  CHECK_TEXT(seen_by(&g, ALICE), "still red thing");
+  CHECK_TEXT(run(&g, "pc:act('poke') pc:tell(pc.location:find_one{ object = 'rat' }.poked .. '')"), "1");
+  stage_close(&g);
+}
+
+/* Commands ----------------------------------------------------------------- */
+
+static void t_finding_commands(void)
+{
+  stage g;
+  char longest[300];
+  open_basic(&g);
+  stage_file(&g, "commands/look.lua", "command { aliases = { 'l', 'examine' } } function cmd_look(pc, args) pc:tell('look:' .. args.text) end");
+  stage_file(&g, "commands/lock.lua", "function cmd_lock(pc, args) pc:tell('lock') end");
+  stage_file(&g, "commands/smite.lua", "command { level = 100, help = 'Boom.' } function cmd_smite(pc) pc:tell('boom') end");
+  stage_file(&g, "commands/n.lua", "command { aliases = { 'north', 's', 'up' } } function cmd_n(pc, args) pc:tell(args.dir) end");
+  stage_must_load(&g);
+  CHECK_TEXT(type(&g, "look"), "look:");
+  CHECK_TEXT(type(&g, "  LOOK   at  me  "), "look:at  me");
+  CHECK_TEXT(type(&g, "l"), "look:");
+  CHECK_TEXT(type(&g, "exa {red}x{{y"), "look:{red}x{{y");
+  CHECK_TEXT(type(&g, "loo"), "look:");
+  CHECK_TEXT(type(&g, "lo"), "Which one?");
+  CHECK_TEXT(type(&g, "s"), "south");
+  CHECK_TEXT(type(&g, "n sw"), "southwest");
+  CHECK_TEXT(type(&g, ""), "Unknown command.");
+  CHECK_TEXT(type(&g, "smite"), "Unknown command.");
+  CHECK_TEXT(type(&g, "@smite"), "Unknown command.");
+  CHECK_TEXT(type(&g, "\377\001"), "Unknown command.");
+  g.who[ALICE].level = 100;
+  CHECK_TEXT(type(&g, "smite"), "boom");
+  CHECK_TEXT(run(&g, "pc:tell(world.commands(pc)[5].help .. #world.commands())"), "Boom.4");
+  memset(longest, 'l', sizeof longest);
+  longest[sizeof longest - 1] = 0;
+  CHECK_TEXT(type(&g, longest), "Unknown command.");
+  stage_close(&g);
+}
+
+static void t_prompt(void)
+{
+  stage g;
+  buffer b;
+  open_basic(&g);
+  buf_init(&b, MEM_GENERAL, 0);
+  CHECK(script_prompt(g.s, g.who[0].by_id.id, &b) == ERR_NOT_FOUND);
+  stage_file(&g, "prompt.lua", "function prompt(pc) return '{green}' .. pc.name .. '{/}> ' end");
+  CHECK_OK(script_load(g.s, "prompt.lua", 1, &g.problems));
+  CHECK_OK(script_prompt(g.s, g.who[0].by_id.id, &b));
+  CHECK_MEM(b.data, b.len, "{green}Alice{/}> ");
+  buf_clear(&b);
+  stage_file(&g, "prompt.lua", "function prompt(pc) pc:create('bag') return pc:ask('really?') end");
+  CHECK_OK(script_load(g.s, "prompt.lua", 1, &g.problems));
+  CHECK(script_prompt(g.s, g.who[0].by_id.id, &b) != ERR_OK);
+  stage_file(&g, "prompt.lua", "function prompt(pc) pc:create('bag') while true do end end");
+  CHECK_OK(script_load(g.s, "prompt.lua", 1, &g.problems));
+  CHECK(script_prompt(g.s, g.who[0].by_id.id, &b) != ERR_OK);
+  stage_file(&g, "prompt.lua", "function prompt(pc) pc:create('bag') return {} end");
+  CHECK_OK(script_load(g.s, "prompt.lua", 1, &g.problems));
+  CHECK(script_prompt(g.s, g.who[0].by_id.id, &b) != ERR_OK);
+  CHECK_U(b.len, 0);
+  CHECK_U(g.who[0].body->refs, 0);
+  buf_free(&b);
+  stage_close(&g);
+}
+
+/* Character generation ----------------------------------------------------- */
+
+typedef struct made { int calls, good; char name[24]; uint32_t version, supplies; cellpos at; } made;
+
+static void on_made(void *ctx, uint64_t id, const chargen_result *m)
+{
+  made *d = ctx;
+  CHECK_U(id, 1);
+  d->calls++;
+  if (!m) return;
+  d->good++;
+  memcpy(d->name, m->name->data, m->name->len);
+  d->version = m->version;
+  d->supplies = m->supply_count;
+  d->at = m->start;
+}
+
+static void t_chargen(void)
+{
+  static const char *const bad[] = {
+    "return nil", "return 5", "return {}", "return { name = 'root' }", "return { name = 'Zed' }", "return { name = 'Zed', start = { x = 1 } }",
+    "return { name = 'Zed', start = { x = 1.5, y = 1 } }", "return { name = 'Zed', start = { x = 1e9, y = 1 } }",
+    "return { name = 'Zed', start = { x = 1, y = 1 }, carries = { 'nothing' } }",
+    "return { name = 'Zed', start = { x = 1, y = 1 }, carries = { { 'thing', { f = print } } } }",
+    "return { name = 'Zed', start = { x = 1, y = 1 }, version = -1 }",
+    "return setmetatable({}, { __index = function() while true do end end })", "error('x')", "while true do end"
+  };
+  stage g;
+  made d;
+  size_t i;
+  open_basic(&g);
+  memset(&d, 0, sizeof d);
+  stage_file(&g, "chargen.lua",
+    "version = 3\nfunction chargen(session)\n"
+    "  local race = session:menu('Race?', { 'Human', 'Elf' })\n  local name = session:ask_name('Name? ')\n"
+    "  return { name = name, start = { x = 1, y = 2 }, carries = { { 'thing', { race = race } }, 'bag' } }\nend\n"
+    "function migrate(char, from) char:set('thing', from) end");
+  CHECK_OK(script_load(g.s, "chargen.lua", 1, &g.problems));
+  CHECK_U(script_char_version(g.s), 3);
+  CHECK_OK(script_chargen(g.s, 1, on_made, &d));
+  CHECK_TEXT(type(&g, "2"), "Race?\n 1) Human\n 2) Elf\nName? ");
+  CHECK_TEXT(type(&g, "a"), "A name has 2 to 20 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "{red}"), "A name has 2 to 20 letters and nothing else.\nName? ");
+  CHECK_TEXT(type(&g, "zARA"), "");
+  CHECK_U(d.calls, 1);
+  CHECK_U(d.good, 1);
+  CHECK(strcmp(d.name, "Zara") == 0 && d.version == 3 && d.supplies == 2 && d.at.y == 2 && d.at.z == 0);
+  /* Gone in the middle: nothing is left, and nobody is told. */
+  CHECK_OK(script_chargen(g.s, 1, on_made, &d));
+  script_chargen_end(g.s, 1);
+  CHECK(!console_waiting(&g.at[ALICE]));
+  CHECK_OK(script_chargen(g.s, 1, on_made, &d));
+  console_end(&g.at[ALICE]);
+  CHECK_U(d.calls, 1);
+  (void)seen_by(&g, ALICE);
+  CHECK_OK(script_migrate(g.s, g.who[0].by_id.id, 1));
+  CHECK_TEXT(run(&g, "pc:tell(pc:get('thing') .. '')"), "1");
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    char text[300];
+    (void)snprintf(text, sizeof text, "function chargen(session) %s end", bad[i]);
+    stage_file(&g, "chargen.lua", text);
+    CHECK_OK(script_load(g.s, "chargen.lua", 1, &g.problems));
+    CHECK_OK(script_chargen(g.s, 1, on_made, &d));
+    CHECK_U(d.calls, i + 2);
+    CHECK_U(d.good, 1);
+    CHECK_SEES(seen_by(&g, ALICE), "Something went wrong");
+  }
+  CHECK_U(g.w.log.depth, 0);
+  stage_close(&g);
+}
+
+/* Memory ------------------------------------------------------------------- */
+
+static void t_little_memory(void)
+{
+  stage g;
+  open_basic(&g);
+  mem_set_limit(MEM_LUA, mem_used(MEM_LUA) + 3000000);
+  attack(&g, "local t = {} for i = 1, 1e6 do t[i] = ('x'):rep(100) .. i end");
+  attack(&g, "local t = {} while true do local ok = pcall(function() for i = 1, 1e6 do t[#t + 1] = ('x'):rep(100) .. i end end) end");
+  attack(&g, "local function f(...) return f(1, ...) end f()");
+  attack(&g, "local s = {} for i = 1, 1e9 do s[i] = pc:find{} end");
+  CHECK_TEXT(run(&g, "local t = {} for i = 1, 10000 do t[i] = i end pc:tell('fine')"), "fine");
+  mem_set_limit(MEM_UNDO, mem_used(MEM_UNDO) + 200000);
+  attack(&g, "for i = 1, 1e6 do pc:create('bag'):delete() end");
+  mem_set_limit(MEM_WORLD, mem_used(MEM_WORLD) + 100000);
+  attack(&g, "for i = 1, 900 do pc:create('thing', { text = ('x'):rep(4000) .. i }) end");
+  CHECK_TEXT(run(&g, "pc:tell('fine')"), "fine");
+  stage_close(&g);
+}
+
+/* Limits ------------------------------------------------------------------- */
+
+/* The largest n for which the script still says "ok". */
+static long most(stage *g, const char *code, long top)
+{
+  long low = 0, high = top;
+  char body[400];
+  while (low < high) {
+    long n = (low + high + 1) / 2;
+    (void)snprintf(body, sizeof body, code, n);
+    if (strstr(run(g, body), "ok")) low = n; else high = n - 1;
+  }
+  return low;
+}
+
+static void near(const char *what, long got, long want, long off)
+{
+  if (got >= want - off && got <= want + off) return;
+  fprintf(stderr, "  %s: %ld works, the limit is %ld\n", what, got, want);
+  script_said();
+  CHECK(0);
+}
+
+static void t_limits(void)
+{
+  stage g;
+  uint64_t from, took;
+  size_t waiting, ready;
+  int i;
+  open_basic(&g);
+  stage_file(&g, "objects/loop.lua",
+    "object { id = 'loop' } listen { activity = 'loop', handler = 'loop' } listen { activity = 'down', handler = 'down' }\n"
+    "listen { activity = 'fact', handler = 'fact' }\n"
+    "function loop(self, event) for i = 1, event.data do end end\n"
+    "function down(self, event) if event.data > 1 then event.actor:act{ action = 'down', data = event.data - 1 } end end\n"
+    "function fact(self, event) if event.data > 1 then self:emit('fact', 0, event.data - 1) end end");
+  CHECK_OK(script_load(g.s, "objects/loop.lua", 1, &g.problems));
+  /* The hook runs every thousand instructions, so a limit is as exact as that. */
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 2000;
+  g.cfg.v[CFG_SCRIPT_COMMAND_INSTR] = 100000;
+  near("command_instr", most(&g, "for i = 1, %ld do end pc:tell('ok')", 200000), 100000, 1100);
+  g.cfg.v[CFG_SCRIPT_HANDLER_INSTR] = 30000;
+  near("handler_instr", most(&g, "pc.location:create('loop') if pc:act{ action = 'loop', data = %ld } then pc:tell('ok') end", 90000), 30000, 1100);
+  g.cfg.v[CFG_SCRIPT_PATTERN_STEPS] = 5000;
+  near("pattern_steps, table", most(&g, "table.move({}, 1, %ld, 2) pc:tell('ok')", 20000), 5000, 50);
+  near("pattern_steps, many", most(&g, "for i = 1, 10 do table.move({}, 1, %ld, 2) end pc:tell('ok')", 20000), 500, 50);
+  g.cfg.v[CFG_SCRIPT_PATTERN_STEPS] = 1000000;
+  g.cfg.v[CFG_ACT_DEPTH_MAX] = 7;
+  CHECK_U(most(&g, "pc:act{ action = 'down', data = 1 } local l = pc.location:create('loop') pc:act{ action = 'down', data = %ld } pc:tell('ok')", 30), 7);
+  CHECK_TEXT(run(&g, "for r in pc.location:each() do r:delete() end pc:tell('ok')"), "ok");
+  CHECK_U(most(&g, "local l = pc.location:create('loop') l:emit('fact', 0, %ld) pc:tell('ok') for r in pc.location:each() do if r ~= l then r:delete() end end", 30), 7);
+  g.cfg.v[CFG_ACT_DEPTH_MAX] = 16;
+  g.cfg.v[CFG_ACT_QUEUE_MAX] = 50;
+  CHECK_TEXT(run(&g, "for i = 1, 10 do pc:emit('noise') end pc.location:create('loop') pc:tell('ok')"), "ok");
+  CHECK_U(most(&g, "for i = 1, %ld do pc.location:emit('fact', 0, 0) end pc:tell('ok')", 200), 50);
+  g.cfg.v[CFG_ACT_QUEUE_MAX] = 1000;
+  g.cfg.v[CFG_OBJ_MODS_MAX] = 5;
+  CHECK_U(most(&g, "local t = pc.location:create('thing') for i = 1, %ld do t['k' .. i] = i end pc:tell('ok') t:delete()", 40), 5);
+  g.cfg.v[CFG_OBJ_REFS_MAX] = 20;
+  CHECK_U(most(&g, "for r in pc:each() do r:delete() end for i = 1, %ld do pc:create('thing', { k = i }) end pc:tell('ok')", 60), 20);
+  g.cfg.v[CFG_OBJ_REFS_MAX] = 1000;
+  g.cfg.v[CFG_VALUE_BYTES_MAX] = 300;
+  near("bytes_max", most(&g, "local t = pc.location:create('thing') t.k = ('x'):rep(%ld) pc:tell('ok') t:delete()", 1000), 300, 8);
+  g.cfg.v[CFG_VALUE_DEPTH_MAX] = 4;
+  CHECK_U(most(&g, "local v = 1 for i = 1, %ld do v = { v } end local t = pc.location:create('thing') t.k = v pc:tell('ok') t:delete()", 20), 4);
+  g.cfg.v[CFG_OBJ_NEST_MAX] = 3;
+  CHECK_U(most(&g, "local c = pc for i = 1, %ld do c = c:create('bag', { i = i }).contents for r in c:each() do r:delete() end end"
+                   " pc:tell('ok') for r in pc:each() do r:delete() end", 10), 3);
+  /* Waiting: three at once in the whole world. */
+  g.cfg.v[CFG_SCRIPT_TASKS_MAX] = 3;
+  for (i = 0; i < 3; i++) CHECK_TEXT(run(&g, "wait(100)"), "");
+  CHECK_SEES(run(&g, "wait(100)"), "too many things");
+  script_task_counts(g.s, &waiting, &ready);
+  CHECK_U(waiting, 3);
+  pass_time(&g, 101000);
+  CHECK_TEXT(run(&g, "wait(0.1) pc:tell('ok')"), "");
+  pass_time(&g, 200);
+  CHECK_SEES(seen_by(&g, ALICE), "ok");
+  /* The deadline. */
+  g.cfg.v[CFG_SCRIPT_COMMAND_INSTR] = 2000000000;
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 200;
+  from = time_mono_ms();
+  CHECK_SEES(run(&g, "while true do end"), "Something went wrong");
+  took = time_mono_ms() - from;
+  CHECK(took >= 200 && took < 1000);
+  stage_close(&g);
+}
+
+/* Any allocation may fail: every command is done or not done. */
+static void t_sweep_commands(void)
+{
+  stage g;
+  int known;
+  err e;
+  unsigned long before = 0;
+  static const char play[] =
+    "function cmd_p(pc, args)\n"
+    "  local r = pc.location:create('rat') pc:act('poke') r.poked = 7\n"
+    "  pc:create('bag'):move_to(r.contents) pc:table({ { 1, 'a' } }, { headers = { 'n', 'x' } })\n"
+    "  start(function() pc:tell('task') end) world.data.done = true\n"
+    "  pc:tell(pc:ask('ok? '))\n"
+    "end";
+  e = stage_open(&g);
+  if (e != ERR_OK) { CHECK(test_sweeping()); stage_close(&g); return; }
+  stage_file(&g, "objects/thing.lua", thing);
+  stage_file(&g, "objects/bag.lua", "object { id = 'bag', holds = { 'thing' } }");
+  stage_file(&g, "objects/rat.lua", "object { id = 'rat', carries = { 'thing' } } listen { activity = 'poke', handler = 'p' } function p(self) self.poked = 1 end");
+  stage_file(&g, "commands/p.lua", play);
+  TRY(stage_load(&g), done);
+  CHECK(world_ref(&g.w, WORLD_DATA_REF) != NULL);
+  before = g.w.refs.count;
+  e = script_command(g.s, g.who[0].by_id.id, "p", 1, &known);
+  if (e == ERR_OK && known) CHECK(g.w.refs.count > before);
+  else CHECK_U(g.w.refs.count, before);
+  (void)script_run_ready(g.s, 1000000);
+  (void)console_line(&g.at[0], "yes", 3);
+  (void)script_run_ready(g.s, 1000000);
+  if (!test_sweeping()) CHECK_SEES(seen_by(&g, ALICE), "yes");
+done:
+  stage_close(&g);
+}
+
+const test_case suite_script[] = {
+  { "waiting", t_waiting, T_PLAIN },
+  { "handlers", t_handlers, T_PLAIN },
+  { "timers", t_timers, T_PLAIN },
+  { "loading", t_loading, T_PLAIN },
+  { "reload_all", t_reload_all, T_PLAIN },
+  { "finding_commands", t_finding_commands, T_PLAIN },
+  { "prompt", t_prompt, T_PLAIN },
+  { "chargen", t_chargen, T_PLAIN },
+  { "little_memory", t_little_memory, T_PLAIN },
+  { "limits", t_limits, T_PLAIN },
+  { "commands_sweep", t_sweep_commands, T_SWEEP },
+  { "values", t_values, T_PLAIN },
+  { "stacks", t_stacks, T_PLAIN },
+  { "api_tour", t_api_tour, T_PLAIN },
+  { "terminal", t_terminal, T_PLAIN },
+  { "questions", t_questions, T_PLAIN },
+  { "hangs_1", t_hangs_1, T_PLAIN },
+  { "hangs_2", t_hangs_2, T_PLAIN },
+  { "hangs_3", t_hangs_3, T_PLAIN },
+  { "hangs_4", t_hangs_4, T_PLAIN },
+  { "escapes", t_escapes, T_PLAIN },
+  { NULL, NULL, 0 }
+};
