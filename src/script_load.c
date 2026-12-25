@@ -13,6 +13,8 @@
 #include "platform_time.h"
 
 #define SCRIPT_BYTES 1048576u
+#define HELP_MAX 65536u
+#define BASE_MAX 1000u                 /* values of one object */
 
 void add_problem(script *s, const char *path, const char *text)
 {
@@ -181,7 +183,7 @@ static int l_object(lua_State *L)
     }
     lua_pop(L, 1);
   }
-  e = to_mods(L, base, &d->base);
+  e = to_values(L, base, BASE_MAX, &d->base);
   if (e == ERR_ARG) return luaL_error(L, "a value of the object cannot be stored: use true, false, numbers, text and tables of these");
   need_err(L, e, "cannot load the object");
   for (i = 0; d->base && i < d->base->count; i++) need_err(L, value_allowed(s->w, &d->base->e[i].val), "a value of the object is too large");
@@ -279,6 +281,7 @@ static int l_command(lua_State *L)
   }
   if (lua_getfield(L, 1, "help") != LUA_TNIL) {
     z = luaL_checklstring(L, -1, &len);
+    if (len > HELP_MAX) return luaL_error(L, "help can have at most %d bytes", (int)HELP_MAX);
     c->help = str_new(z, len);
     if (!c->help) return raise_err(L, ERR_NOMEM, "cannot load the command");
   }

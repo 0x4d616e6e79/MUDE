@@ -17,6 +17,7 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lgc.h"
+#include "lmudstep.h"
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
@@ -263,6 +264,7 @@ void luaT_getvarargs (lua_State *L, CallInfo *ci, StkId where, int wanted) {
     checkstackGCp(L, nextra, where);  /* ensure stack space */
     L->top.p = where + nextra;  /* next instruction will need top */
   }
+  lmud_work(L, (size_t)wanted * sizeof(TValue));  /* MUD patch */
   for (i = 0; i < wanted && i < nextra; i++)
     setobjs2s(L, where + i, ci->func.p - nextra + i);
   for (; i < wanted; i++)   /* complete required results with nil */

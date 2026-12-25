@@ -1,3 +1,67 @@
+--- a/lbaselib.c
++++ b/lbaselib.c
+@@ -19,6 +19,7 @@
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
++#include "lmudstep.h"
+ 
+ 
+ static int luaB_print (lua_State *L) {
+@@ -101,6 +102,7 @@
+     luaL_checktype(L, 1, LUA_TSTRING);  /* no numbers as strings */
+     s = lua_tolstring(L, 1, &l);
+     luaL_argcheck(L, 2 <= base && base <= 36, 2, "base out of range");
++    lmud_work(L, l * 4);  /* MUD patch */
+     if (b_str2int(s, (int)base, &n) == s + l) {
+       lua_pushinteger(L, n);
+       return 1;
+@@ -149,6 +151,8 @@
+ static int luaB_rawequal (lua_State *L) {
+   luaL_checkany(L, 1);
+   luaL_checkany(L, 2);
++  if (lua_type(L, 1) == LUA_TSTRING)
++    lmud_work(L, lua_rawlen(L, 1));  /* MUD patch */
+   lua_pushboolean(L, lua_rawequal(L, 1, 2));
+   return 1;
+ }
+--- a/lobject.c
++++ b/lobject.c
+@@ -23,6 +23,7 @@
+ #include "ldebug.h"
+ #include "ldo.h"
+ #include "lmem.h"
++#include "lmudstep.h"
+ #include "lobject.h"
+ #include "lstate.h"
+ #include "lstring.h"
+@@ -308,6 +309,7 @@
+ size_t luaO_str2num (const char *s, TValue *o) {
+   lua_Integer i; lua_Number n;
+   const char *e;
++  if (memchr(s, '\0', LMUD_NUMERAL) == NULL) return 0;  /* MUD patch */
+   if ((e = l_str2int(s, &i)) != NULL) {  /* try as an integer */
+     setivalue(o, i);
+   }
+--- a/lstring.c
++++ b/lstring.c
+@@ -17,6 +17,7 @@
+ #include "ldebug.h"
+ #include "ldo.h"
+ #include "lmem.h"
++#include "lmudstep.h"
+ #include "lobject.h"
+ #include "lstate.h"
+ #include "lstring.h"
+@@ -25,7 +26,7 @@
+ /*
+ ** Maximum size for string table.
+ */
+-#define MAXSTRTB	cast_int(luaM_limitN(MAX_INT, TString*))
++#define MAXSTRTB	LMUD_MAXSTRTB  /* MUD patch */
+ 
+ 
+ /*
 --- a/lstrlib.c
 +++ b/lstrlib.c
 @@ -24,6 +24,7 @@
@@ -16,7 +80,15 @@
      while (n-- > 1) {  /* first n-1 copies (followed by separator) */
        memcpy(p, s, l * sizeof(char)); p += l;
        if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
-@@ -410,6 +412,7 @@
+@@ -186,6 +188,7 @@
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;
+   luaL_checkstack(L, n, "string slice too long");
++  lmud_work(L, (size_t)n * 8);  /* MUD patch */
+   for (i=0; i<n; i++)
+     lua_pushinteger(L, uchar(s[posi+i-1]));
+   return n;
+@@ -410,6 +413,7 @@
      case '[': {
        if (*p == '^') p++;
        do {  /* look for a ']' */
@@ -24,7 +96,7 @@
          if (l_unlikely(p == ms->p_end))
            luaL_error(ms->L, "malformed pattern (missing ']')");
          if (*(p++) == L_ESC && p < ms->p_end)
-@@ -469,6 +472,7 @@
+@@ -469,6 +473,7 @@
  
  static int singlematch (MatchState *ms, const char *s, const char *p,
                          const char *ep) {
@@ -32,7 +104,7 @@
    if (s >= ms->src_end)
      return 0;
    else {
-@@ -493,6 +497,7 @@
+@@ -493,6 +498,7 @@
      int e = *(p+1);
      int cont = 1;
      while (++s < ms->src_end) {
@@ -40,7 +112,7 @@
        if (*s == e) {
          if (--cont == 0) return s+1;
        }
-@@ -560,6 +565,7 @@
+@@ -560,6 +566,7 @@
    size_t len;
    l = check_capture(ms, l);
    len = ms->capture[l].len;
@@ -48,7 +120,7 @@
    if ((size_t)(ms->src_end-s) >= len &&
        memcmp(ms->capture[l].init, s, len) == 0)
      return s+len;
-@@ -571,6 +577,7 @@
+@@ -571,6 +578,7 @@
    if (l_unlikely(ms->matchdepth-- == 0))
      luaL_error(ms->L, "pattern too complex");
    init: /* using goto to optimize tail recursion */
@@ -56,7 +128,7 @@
    if (p != ms->p_end) {  /* end of pattern? */
      switch (*p) {
        case '(': {  /* start capture */
-@@ -670,7 +677,7 @@
+@@ -670,7 +678,7 @@
  
  
  
@@ -65,23 +137,91 @@
                                 const char *s2, size_t l2) {
    if (l2 == 0) return s1;  /* empty strings are everywhere */
    else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
-@@ -680,6 +687,7 @@
+@@ -678,8 +686,10 @@
+     const char *init;  /* to search for a '*s2' inside 's1' */
+     l2--;  /* 1st char will be checked by 'memchr' */
      l1 = l1-l2;  /* 's2' cannot be found after that */
++    lmud_work(L, l1);  /* MUD patch */
      while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
        init++;   /* 1st char is already checked */
 +      lmud_charge(L, 1 + (l2 >> 4));  /* MUD patch */
        if (memcmp(init, s2+1, l2) == 0)
          return init-1;
        else {  /* correct 'l1' and 's1' to try again */
-@@ -782,7 +790,7 @@
+@@ -743,8 +753,9 @@
+ 
+ 
+ /* check whether pattern has no special characters */
+-static int nospecials (const char *p, size_t l) {
++static int nospecials (lua_State *L, const char *p, size_t l) {
+   size_t upto = 0;
++  lmud_work(L, l * 8);  /* MUD patch */
+   do {
+     if (strpbrk(p + upto, SPECIALS))
+       return 0;  /* pattern has a special character */
+@@ -780,9 +791,9 @@
+     return 1;
+   }
    /* explicit request or no special characters? */
-   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+-  if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
++  if (find && (lua_toboolean(L, 4) || nospecials(L, p, lp))) {
      /* do a plain search */
 -    const char *s2 = lmemfind(s + init, ls - init, p, lp);
 +    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
      if (s2) {
        lua_pushinteger(L, (s2 - s) + 1);
        lua_pushinteger(L, (s2 - s) + lp);
+@@ -1352,6 +1363,7 @@
+           if (form[2] == '\0')  /* no modifiers? */
+             luaL_addvalue(&b);  /* keep entire string */
+           else {
++            lmud_work(L, l);  /* MUD patch */
+             luaL_argcheck(L, l == strlen(s), arg, "string contains zeros");
+             checkformat(L, form, L_FMTFLAGSC, 1);
+             if (strchr(form, '.') == NULL && l >= 100) {
+@@ -1489,6 +1501,7 @@
+   /* dummy structure to get native alignment requirements */
+   struct cD { char c; union { LUAI_MAXALIGN; } u; };
+   int opt = *((*fmt)++);
++  lmud_charge(h->L, 1);  /* MUD patch */
+   *size = 0;  /* default */
+   switch (opt) {
+     case 'b': *size = sizeof(char); return Kint;
+--- a/ltable.c
++++ b/ltable.c
+@@ -31,6 +31,7 @@
+ #include "ldebug.h"
+ #include "ldo.h"
+ #include "lgc.h"
++#include "lmudstep.h"
+ #include "lmem.h"
+ #include "lobject.h"
+ #include "lstate.h"
+@@ -349,10 +350,12 @@
+ int luaH_next (lua_State *L, Table *t, StkId key) {
+   unsigned int asize = luaH_realasize(t);
+   unsigned int i = findindex(L, t, s2v(key), asize);  /* find original key */
++  unsigned int first = i;  /* MUD patch: where the search began */
+   for (; i < asize; i++) {  /* try first array part */
+     if (!isempty(&t->array[i])) {  /* a non-empty entry? */
+       setivalue(s2v(key), i + 1);
+       setobj2s(L, key + 1, &t->array[i]);
++      lmud_work(L, (size_t)(i - first) * 8);  /* MUD patch */
+       return 1;
+     }
+   }
+@@ -361,9 +364,11 @@
+       Node *n = gnode(t, i);
+       getnodekey(L, s2v(key), n);
+       setobj2s(L, key + 1, gval(n));
++      lmud_work(L, (size_t)(i + asize - first) * 8);  /* MUD patch */
+       return 1;
+     }
+   }
++  lmud_work(L, (size_t)(i + asize - first) * 8);  /* MUD patch */
+   return 0;  /* no more elements */
+ }
+ 
 --- a/ltablib.c
 +++ b/ltablib.c
 @@ -18,6 +18,7 @@
@@ -147,3 +287,163 @@
    if (lua_isnil(L, 2))  /* no function? */
      return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
    else {  /* function */
+--- a/ltm.c
++++ b/ltm.c
+@@ -17,6 +17,7 @@
+ #include "ldebug.h"
+ #include "ldo.h"
+ #include "lgc.h"
++#include "lmudstep.h"
+ #include "lobject.h"
+ #include "lstate.h"
+ #include "lstring.h"
+@@ -263,6 +264,7 @@
+     checkstackGCp(L, nextra, where);  /* ensure stack space */
+     L->top.p = where + nextra;  /* next instruction will need top */
+   }
++  lmud_work(L, (size_t)wanted * sizeof(TValue));  /* MUD patch */
+   for (i = 0; i < wanted && i < nextra; i++)
+     setobjs2s(L, where + i, ci->func.p - nextra + i);
+   for (; i < wanted; i++)   /* complete required results with nil */
+--- a/lutf8lib.c
++++ b/lutf8lib.c
+@@ -19,6 +19,7 @@
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
++#include "lmudstep.h"
+ 
+ 
+ #define MAXUNICODE	0x10FFFFu
+@@ -104,6 +105,8 @@
+                    "initial position out of bounds");
+   luaL_argcheck(L, --posj < (lua_Integer)len, 3,
+                    "final position out of bounds");
++  if (posi <= posj)
++    lmud_work(L, (size_t)(posj - posi) * 8);  /* MUD patch */
+   while (posi <= posj) {
+     const char *s1 = utf8_decode(s + posi, NULL, !lax);
+     if (s1 == NULL) {  /* conversion error? */
+@@ -138,6 +141,7 @@
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;  /* upper bound for number of returns */
+   luaL_checkstack(L, n, "string slice too long");
++  lmud_work(L, (size_t)n * 8);  /* MUD patch */
+   n = 0;  /* count the number of returns */
+   se = s + pose;  /* string end */
+   for (s += posi - 1; s < se;) {
+@@ -192,6 +196,8 @@
+   posi = u_posrelat(luaL_optinteger(L, 3, posi), len);
+   luaL_argcheck(L, 1 <= posi && --posi <= (lua_Integer)len, 3,
+                    "position out of bounds");
++  if (n != 1 || iscontp(s + posi))
++    lmud_work(L, len * 4);  /* MUD patch: it may walk over all of it */
+   if (n == 0) {
+     /* find beginning of current byte sequence */
+     while (posi > 0 && iscontp(s + posi)) posi--;
+@@ -230,7 +236,9 @@
+   const char *s = luaL_checklstring(L, 1, &len);
+   lua_Unsigned n = (lua_Unsigned)lua_tointeger(L, 2);
+   if (n < len) {
++    lua_Unsigned from = n;  /* MUD patch */
+     while (iscontp(s + n)) n++;  /* go to next character */
++    lmud_work(L, (size_t)(n - from) * 4);  /* MUD patch */
+   }
+   if (n >= len)  /* (also handles original 'n' being negative) */
+     return 0;  /* no more codepoints */
+--- a/lvm.c
++++ b/lvm.c
+@@ -22,6 +22,7 @@
+ #include "ldo.h"
+ #include "lfunc.h"
+ #include "lgc.h"
++#include "lmudstep.h"
+ #include "lobject.h"
+ #include "lopcodes.h"
+ #include "lstate.h"
+@@ -375,27 +376,16 @@
+ ** of the strings. Note that segments can compare equal but still
+ ** have different lengths.
+ */
+-static int l_strcmp (const TString *ts1, const TString *ts2) {
+-  const char *s1 = getstr(ts1);
++static int l_strcmp (lua_State *L, const TString *ts1, const TString *ts2) {
++  /* MUD patch: always by bytes. strcoll needs one call for every '\0' */
+   size_t rl1 = tsslen(ts1);  /* real length */
+-  const char *s2 = getstr(ts2);
+   size_t rl2 = tsslen(ts2);
+-  for (;;) {  /* for each segment */
+-    int temp = strcoll(s1, s2);
+-    if (temp != 0)  /* not equal? */
+-      return temp;  /* done */
+-    else {  /* strings are equal up to a '\0' */
+-      size_t zl1 = strlen(s1);  /* index of first '\0' in 's1' */
+-      size_t zl2 = strlen(s2);  /* index of first '\0' in 's2' */
+-      if (zl2 == rl2)  /* 's2' is finished? */
+-        return (zl1 == rl1) ? 0 : 1;  /* check 's1' */
+-      else if (zl1 == rl1)  /* 's1' is finished? */
+-        return -1;  /* 's1' is less than 's2' ('s2' is not finished) */
+-      /* both strings longer than 'zl'; go on comparing after the '\0' */
+-      zl1++; zl2++;
+-      s1 += zl1; rl1 -= zl1; s2 += zl2; rl2 -= zl2;
+-    }
+-  }
++  size_t n = (rl1 < rl2) ? rl1 : rl2;
++  int temp;
++  lmud_work(L, n);
++  temp = memcmp(getstr(ts1), getstr(ts2), n);
++  if (temp != 0) return temp;
++  return (rl1 < rl2) ? -1 : (rl1 > rl2);
+ }
+ 
+ 
+@@ -524,7 +514,7 @@
+ static int lessthanothers (lua_State *L, const TValue *l, const TValue *r) {
+   lua_assert(!ttisnumber(l) || !ttisnumber(r));
+   if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) < 0;
++    return l_strcmp(L, tsvalue(l), tsvalue(r)) < 0;
+   else
+     return luaT_callorderTM(L, l, r, TM_LT);
+ }
+@@ -546,7 +536,7 @@
+ static int lessequalothers (lua_State *L, const TValue *l, const TValue *r) {
+   lua_assert(!ttisnumber(l) || !ttisnumber(r));
+   if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) <= 0;
++    return l_strcmp(L, tsvalue(l), tsvalue(r)) <= 0;
+   else
+     return luaT_callorderTM(L, l, r, TM_LE);
+ }
+@@ -589,7 +579,12 @@
+     case LUA_VLIGHTUSERDATA: return pvalue(t1) == pvalue(t2);
+     case LUA_VLCF: return fvalue(t1) == fvalue(t2);
+     case LUA_VSHRSTR: return eqshrstr(tsvalue(t1), tsvalue(t2));
+-    case LUA_VLNGSTR: return luaS_eqlngstr(tsvalue(t1), tsvalue(t2));
++    case LUA_VLNGSTR: {
++      if (L != NULL && tsvalue(t1) != tsvalue(t2) &&
++          tsslen(tsvalue(t1)) == tsslen(tsvalue(t2)))
++        lmud_work(L, tsslen(tsvalue(t1)));  /* MUD patch */
++      return luaS_eqlngstr(tsvalue(t1), tsvalue(t2));
++    }
+     case LUA_VUSERDATA: {
+       if (uvalue(t1) == uvalue(t2)) return 1;
+       else if (L == NULL) return 0;
+@@ -1265,6 +1260,8 @@
+         TValue *rb = vRB(i);
+         TValue *rc = vRC(i);
+         lua_Unsigned n;
++        if (ttislngstring(rc))
++          lmud_work(L, tsslen(tsvalue(rc)));  /* MUD patch */
+         if (ttisinteger(rc)  /* fast track for integers? */
+             ? (cast_void(n = ivalue(rc)), luaV_fastgeti(L, rb, n, slot))
+             : luaV_fastget(L, rb, rc, slot, luaH_get)) {
+@@ -1321,6 +1318,8 @@
+         TValue *rb = vRB(i);  /* key (table is in 'ra') */
+         TValue *rc = RKC(i);  /* value */
+         lua_Unsigned n;
++        if (ttislngstring(rb))
++          lmud_work(L, tsslen(tsvalue(rb)));  /* MUD patch */
+         if (ttisinteger(rb)  /* fast track for integers? */
+             ? (cast_void(n = ivalue(rb)), luaV_fastgeti(L, s2v(ra), n, slot))
+             : luaV_fastget(L, s2v(ra), rb, slot, luaH_get)) {

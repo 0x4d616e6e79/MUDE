@@ -103,6 +103,37 @@ void push_buffer(lua_State *L, buffer *b)
   lua_pushlstring(L, b->data ? b->data : "", b->len);
 }
 
+/* What layout may cost: some thirty nanoseconds for each byte. */
+#define TEXT_MAX 65536u               /* the longest text it takes, all cells together */
+
+static void check_text(lua_State *L, size_t n)
+{
+  if (n > TEXT_MAX) luaL_error(L, "the text is too long, at most %d bytes", (int)TEXT_MAX);
+  (void)script_work(script_of(L), n * 32);
+}
+
+static const char *need_text(lua_State *L, int idx, size_t *n)
+{
+  const char *p = luaL_checklstring(L, idx, n);
+  check_text(L, *n);
+  return p;
+}
+
+static const char *may_text(lua_State *L, int idx, const char *def, size_t *n)
+{
+  const char *p = luaL_optlstring(L, idx, def, n);
+  check_text(L, *n);
+  return p;
+}
+
+/* A number from a script may be anything, and C does not say what becomes of
+ * one that does not fit. */
+static lua_Integer fitted(lua_Number v, lua_Integer low, lua_Integer high)
+{
+  if (!(v > (lua_Number)low)) return low;
+  return v < (lua_Number)high ? (lua_Integer)v : high;
+}
+
 static buffer *scratch(lua_State *L) { buffer *b = &script_of(L)->tmp; buf_clear(b); return b; }
 
 /* An option as text; it stays on the stack, which keeps it alive. */
@@ -116,6 +147,7 @@ static cell opt_text(lua_State *L, int opts, const char *key)
   if (lua_getfield(L, opts, key) == LUA_TNIL) return c;
   if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER) luaL_error(L, "%s must be text", key);
   c.p = lua_tolstring(L, -1, &c.n);
+  check_text(L, c.n);
   return c;
 }
 
@@ -133,9 +165,9 @@ static size_t opt_size(lua_State *L, int opts, const char *key, size_t def)
   if (!lua_istable(L, opts)) return def;
   if (lua_getfield(L, opts, key) == LUA_TNIL) { lua_pop(L, 1); return def; }
   if (!lua_isnumber(L, -1)) luaL_error(L, "%s must be a number", key);
-  v = (lua_Integer)lua_tonumber(L, -1);
+  v = fitted(lua_tonumber(L, -1), 1, (lua_Integer)TEXT_WIDTH_MAX);
   lua_pop(L, 1);
-  return v < 1 ? 1 : v > (lua_Integer)TEXT_WIDTH_MAX ? TEXT_WIDTH_MAX : (size_t)v;
+  return (size_t)v;
 }
 
 static int opt_border(lua_State *L, int opts, const term_caps *caps, int def)
@@ -179,7 +211,7 @@ static void build_box(lua_State *L, int arg, const term_caps *caps)
 {
   box_opts o;
   size_t n;
-  const char *p = luaL_checklstring(L, arg, &n);
+  const char *p = need_text(L, arg, &n);
   cell align;
   static const char *const names[] = { "title", "color", "width", "border", "align", NULL };
   check_opts(L, arg + 1, names, "box");
@@ -208,11 +240,16 @@ static cell *cells_of(lua_State *L, size_t count, int *anchor)
   return c;
 }
 
-static void take_cell(lua_State *L, int anchor, cell *c)     /* pops the value */
+static void take_cell(lua_State *L, int anchor, cell *c, size_t *sum)     /* pops the value */
 {
   int top = lua_gettop(L);
+  (void)script_work(script_of(L), 300);
   if (lua_isnil(L, top)) { c->p = ""; c->n = 0; lua_pop(L, 1); return; }
   c->p = as_text(L, top, &c->n);
+  *sum += c->n;
+  if (c->n > TEXT_MAX) *sum = c->n;                        /* so that it cannot overflow */
+  if (*sum > TEXT_MAX) check_text(L, *sum);
+  (void)script_work(script_of(L), c->n * 32);
   lua_rawseti(L, anchor, (lua_Integer)lua_rawlen(L, anchor) + 1);
 }
 
@@ -223,6 +260,7 @@ static void build_table(lua_State *L, int arg, const term_caps *caps)
   table_opts o;
   int opts = arg + 1, anchor, headers = 0, aligns = 0;
   lua_Integer rows, r, cols = 0, c;
+  size_t sum = 0;
   cell *cells, *heads = NULL;
   unsigned char number[TABLE_COLS_MAX];
   static const char *const names[] = { "title", "headers", "align", "color", "border", NULL };
@@ -255,13 +293,13 @@ static void build_table(lua_State *L, int arg, const term_caps *caps)
     (void)lua_geti(L, arg, r);
     for (c = 1; c <= cols; c++) {
       if (lua_geti(L, -1, c) != LUA_TNUMBER && !lua_isnil(L, -1)) number[c - 1] = 0;
-      take_cell(L, anchor, &cells[r * cols + c - 1]);
+      take_cell(L, anchor, &cells[r * cols + c - 1], &sum);
     }
     lua_pop(L, 1);
   }
   if (headers) {
     heads = cells;
-    for (c = 1; c <= cols; c++) { (void)lua_geti(L, headers, c); take_cell(L, anchor, &heads[c - 1]); }
+    for (c = 1; c <= cols; c++) { (void)lua_geti(L, headers, c); take_cell(L, anchor, &heads[c - 1], &sum); }
   }
   for (c = 1; c <= cols; c++) {
     int a = number[c - 1] ? ALIGN_RIGHT : ALIGN_LEFT;
@@ -291,12 +329,13 @@ static cell *list_cells(lua_State *L, int arg, size_t *count)
   cell *c;
   int anchor;
   lua_Integer i, n;
+  size_t sum = 0;
   luaL_checktype(L, arg, LUA_TTABLE);
   n = luaL_len(L, arg);
   if (n > CELLS_MAX) luaL_error(L, "the list is too long");
   if (n < 0) n = 0;
   c = cells_of(L, (size_t)n, &anchor);
-  for (i = 1; i <= n; i++) { (void)lua_geti(L, arg, i); take_cell(L, anchor, &c[i - 1]); }
+  for (i = 1; i <= n; i++) { (void)lua_geti(L, arg, i); take_cell(L, anchor, &c[i - 1], &sum); }
   *count = (size_t)n;
   return c;
 }
@@ -334,7 +373,7 @@ static void build_rule(lua_State *L, int arg, const term_caps *caps)
   cell title, spec;
   size_t width;
   static const char *const names[] = { "color", "width", NULL };
-  title.p = luaL_optlstring(L, arg, "", &title.n);
+  title.p = may_text(L, arg, "", &title.n);
   check_opts(L, arg + 1, names, "rule");
   spec = opt_style(L, arg + 1);
   width = opt_size(L, arg + 1, "width", caps->width ? caps->width : 80);
@@ -387,7 +426,7 @@ static size_t arg_width(lua_State *L, int idx, size_t def)
 static int tx_wrap(lua_State *L)
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   text_wrap(scratch(L), p, n, arg_width(L, 2, 80), arg_width(L, 3, 0));
   push_buffer(L, &script_of(L)->tmp);
   return 1;
@@ -396,7 +435,7 @@ static int tx_wrap(lua_State *L)
 static int tx_pad(lua_State *L)
 {
   size_t n, an, width = arg_width(L, 2, 0);
-  const char *p = luaL_checklstring(L, 1, &n), *a = luaL_optlstring(L, 3, "left", &an);
+  const char *p = need_text(L, 1, &n), *a = luaL_optlstring(L, 3, "left", &an);
   int align = align_parse(a, an);
   if (align < 0) return luaL_error(L, "'%s' is not an alignment", a);
   text_pad(scratch(L), p, n, width, align);
@@ -407,7 +446,7 @@ static int tx_pad(lua_State *L)
 static int tx_cut(lua_State *L)
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   text_cut(scratch(L), p, n, (size_t)(luaL_checkinteger(L, 2), arg_width(L, 2, 0)));
   push_buffer(L, &script_of(L)->tmp);
   return 1;
@@ -416,7 +455,7 @@ static int tx_cut(lua_State *L)
 static int tx_width(lua_State *L)
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   lua_pushinteger(L, (lua_Integer)text_width(p, n));
   return 1;
 }
@@ -424,7 +463,7 @@ static int tx_width(lua_State *L)
 static int tx_simple(lua_State *L, void (*fn)(buffer *, const char *, size_t))
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   fn(scratch(L), p, n);
   push_buffer(L, &script_of(L)->tmp);
   return 1;
@@ -438,10 +477,10 @@ static int tx_capital(lua_State *L) { return tx_simple(L, text_capital); }
 static int tx_style(lua_State *L)
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   cell spec;
   style_change st;
-  spec.p = luaL_checklstring(L, 2, &spec.n);
+  spec.p = need_text(L, 2, &spec.n);
   if (!style_parse(spec.p, spec.n, &st)) return luaL_error(L, "'%s' is not a color or style", spec.p);
   text_styled(scratch(L), p, n, spec);
   push_buffer(L, &script_of(L)->tmp);
@@ -460,7 +499,7 @@ static int32_t arg_color(lua_State *L, int idx)
 static int tx_gradient(lua_State *L)
 {
   size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
+  const char *p = need_text(L, 1, &n);
   int32_t from = arg_color(L, 2), to = arg_color(L, 3);
   text_gradient(scratch(L), p, n, from, to);
   push_buffer(L, &script_of(L)->tmp);
@@ -483,7 +522,7 @@ static int tx_plural(lua_State *L)
 {
   size_t n;
   int counted = lua_type(L, 1) == LUA_TNUMBER;
-  const char *p = luaL_checklstring(L, counted ? 2 : 1, &n);
+  const char *p = need_text(L, counted ? 2 : 1, &n);
   if (!counted || lua_tonumber(L, 1) != 1) { text_plural(scratch(L), p, n); push_buffer(L, &script_of(L)->tmp); }
   else lua_pushvalue(L, 2);
   if (!counted) return 1;
@@ -576,13 +615,14 @@ static int term_set_screen(lua_State *L)
     } else if (i > 0 && i < 4 && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1);
     else if (t != LUA_TNIL) return luaL_error(L, "bad value for %s", names[i]);
   }
-  if (!whom) return 0;
+  lua_settop(L, 1);
+  if (!whom) return 1;
   kept = world_undo(script_of(L)->w, &ops, sizeof *kept);
   if (!kept) return raise_err(L, ERR_NOMEM, "cannot change the screen");
   *kept = c;
   kept->s = script_of(L);
   kept->whom = whom;
-  return 0;
+  return 1;
 }
 
 /* Questions ---------------------------------------------------------------- */
@@ -594,7 +634,9 @@ static int asked(lua_State *L, int status, lua_KContext ctx);
 static int ask(lua_State *L, const char *prompt, size_t n, str *before, int opts, lua_KFunction k)
 {
   script *s = script_of(L);
-  question *q = question_new(prompt, n);
+  question *q;
+  if (n > TEXT_MAX) { str_unref(before); luaL_error(L, "the question is too long"); }
+  q = question_new(prompt, n);
   if (!q) { str_unref(before); return raise_err(L, ERR_NOMEM, "cannot ask"); }
   q->before = before;
   question_free(s->ask);
@@ -606,7 +648,7 @@ static int ask(lua_State *L, const char *prompt, size_t n, str *before, int opts
       q->deadline_ms = time_mono_ms() + (uint64_t)((sec < 86400 ? sec : 86400) * 1000.0) + 1;
     }
     /* For a number, max is about the number and not the length of the line. */
-    if (lua_getfield(L, opts, "max") == LUA_TNUMBER && k == asked && lua_tonumber(L, -1) >= 1) q->max = (size_t)lua_tonumber(L, -1);
+    if (lua_getfield(L, opts, "max") == LUA_TNUMBER && k == asked && lua_tonumber(L, -1) >= 1) q->max = (size_t)fitted(lua_tonumber(L, -1), 1, 1000000);
     (void)lua_getfield(L, opts, "secret");
     q->secret = lua_toboolean(L, -1);
     lua_pop(L, 3);
@@ -810,6 +852,7 @@ static int ask_menu(lua_State *L, int whole)
       if (i < n) buf_add_c(b, '\n');
       lua_pop(L, 1);
     }
+    if (buf_err(b) == ERR_OK && b->len > TEXT_MAX) return raise_err(L, ERR_LIMIT, "the menu is too long");
     if (buf_err(b) != ERR_OK) return raise_err(L, buf_err(b), "the menu is too long");
     before = str_new(b->data, b->len);
     if (!before) return raise_err(L, ERR_NOMEM, "cannot ask");
@@ -855,6 +898,7 @@ static int asked_menu(lua_State *L, int status, lua_KContext ctx)
       buffer *b;
       push_line(L, i, n);
       label = lua_tolstring(L, -1, &ln);
+      check_text(L, ln);
       b = scratch(L);
       text_strip(b, label, ln);
       if (buf_err(b) == ERR_OK && same_start(p, len, b->data ? b->data : "", b->len)) {
@@ -897,7 +941,7 @@ static int asked_line(lua_State *L, int status, lua_KContext ctx)
   (void)status;
   (void)ctx;
   if (lua_istable(L, 3)) {
-    if (lua_getfield(L, 3, "max") == LUA_TNUMBER) max = (lua_Integer)lua_tonumber(L, -1);
+    if (lua_getfield(L, 3, "max") == LUA_TNUMBER) max = fitted(lua_tonumber(L, -1), 0, 1000);
     lua_pop(L, 1);
   }
   if (z && strcmp(z, ".") != 0) {
@@ -933,6 +977,7 @@ static int term_ask_lines(lua_State *L)
   lua_settop(L, 3);
   lua_newtable(L);
   if (nobody(L)) return nothing(L);
+  if (n > TEXT_MAX) return luaL_error(L, "the question is too long");
   before = str_new(p, n);
   if (!before) return raise_err(L, ERR_NOMEM, "cannot ask");
   return ask(L, "> ", 2, before, 0, asked_line);

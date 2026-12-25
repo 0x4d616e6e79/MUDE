@@ -6,35 +6,8 @@
 #include "platform_file.h"
 #include "platform_time.h"
 
-static const char thing[] =
-  "object { id = 'thing', name = 'red thing', tags = { 'item' }, value = 3, list = { 1, 2, { a = 'b' } } }";
-
-/* "do <lua>" runs a line of Lua, so that each attack is one line of a test. */
-static const char *run(stage *g, const char *code)
-{
-  char file[8000];
-  buf_clear(&g->problems);
-  (void)snprintf(file, sizeof file, "function cmd_go(pc, args)\n%s\nend\n", code);
-  stage_file(g, "commands/go.lua", file);
-  if (script_load(g->s, "commands/go.lua", 1, &g->problems) != ERR_OK) {
-    buf_add_c(&g->problems, 0);
-    return g->problems.data;
-  }
-  return type(g, "go north fast");
-}
-
-static void open_basic(stage *g)
-{
-  CHECK_OK(stage_open(g));
-  stage_file(g, "objects/thing.lua", thing);
-  stage_file(g, "objects/floor.lua", "object { id = 'floor', name = 'floor', glyph = '.' }");
-  stage_file(g, "objects/bag.lua", "object { id = 'bag', name = 'bag', tags = { 'item' }, holds = { { 'thing', { value = 5 }, count = 2 } } }");
-  stage_file(g, "objects/rat.lua",
-             "object { id = 'rat', name = 'rat', tags = { 'creature' }, carries = { { 'thing' } } }\n"
-             "listen { activity = 'poke', handler = 'on_poke' }\n"
-             "function on_poke(self, event) self.poked = (self.poked or 0) + 1 end");
-  stage_must_load(g);
-}
+#define run stage_run
+#define open_basic stage_basic
 
 static void t_values(void)
 {
@@ -234,6 +207,31 @@ static void t_questions(void)
   stage_close(&g);
 }
 
+/* What changes something returns it; what somebody hears, they hear once. */
+static void t_chains(void)
+{
+  stage g;
+  open_basic(&g);
+  CHECK_TEXT(run(&g, "local l = pc.location pc:tell(tostring(pc:move_to(l) == pc) .. tostring(l:set_terrain('floor') == l) .. tostring(l:tell('') == l))"), "\ntruetruetrue");
+  CHECK_TEXT(run(&g, "local r = pc:create('thing') pc:tell(tostring(r:after(5) == r) .. tostring(r:cancel_timer() == r) .. tostring(r:set{ a = 1 } == r) .. tostring(pc:set('thing', 4) == pc))"), "truetruetruetrue");
+  CHECK_TEXT(run(&g, "pc:tell(round(3.14159, 2) .. ' ' .. round(2.5) .. ' ' .. round(-1.25, 1) .. ' ' .. round(1234, -2) .. ' ' .. round(7, 3))"), "3.14 3 -1.2 1200 7");
+  CHECK_TEXT(run(&g, "pc:tell(round(1e300, 2) .. ' ' .. round(5, 1e6) .. ' ' .. tostring(pcall(round, 'x')) .. ' ' .. round(1.5, -400))"), "1e+300 5 false 0");
+  /* The rat owns the container the fact comes from, and it is what the fact is about. */
+  CHECK_TEXT(run(&g, "local r = pc.location:create('rat') r.contents:emit('poke') r.contents:emit('poke', 3)"), "");
+  CHECK_TEXT(run(&g, "pc:tell(pc.location:find_one{ object = 'rat' }.poked .. '')"), "2");
+  CHECK_TEXT(run(&g, "local r = pc.location:find_one{ object = 'rat' } r.poked = nil r:emit('poke', 5) r:emit('poke')"), "");
+  CHECK_TEXT(run(&g, "pc:tell(pc.location:find_one{ object = 'rat' }.poked .. '')"), "2");
+  /* More changes than the queue of facts can hold, but nobody listens to them. */
+  CHECK_TEXT(run(&g, "for i = 1, 3000 do world.data.x = i end pc:tell(world.data.x .. '')"), "3000");
+  /* The log says why it ended, not what else went wrong at that moment. */
+  CHECK_SEES(run(&g, "while true do pcall(error, 'mistake') end"), "Something went wrong");
+  buf_clear(&g.problems);
+  log_recent(LOG_SCRIPT, 1, "", 0, &g.problems);
+  buf_add_c(&g.problems, 0);
+  CHECK(strstr(g.problems.data, "stopped: ") && !strstr(g.problems.data, "mistake"));
+  stage_close(&g);
+}
+
 /* An attack must fail because of a limit. Failing over a mistake in the
  * attack itself would prove nothing. */
 static int by_a_limit(void)
@@ -312,8 +310,8 @@ static const char *const codes[] = {
     "string.gsub('x', 'x', function() while true do end end)",
     "for i = 1, 1e9 do dice('1000d6') end",
     "for i = 1, 1e9 do pc:find{ where = function() return true end } end",
-    "local s = ('{red}'):rep(100000) while true do text.wrap(s, 1) end",
-    "while true do text.gradient(('x'):rep(100000), 'red', 'blue') end",
+    "local s = ('{red}'):rep(13000) while true do text.wrap(s, 1) end",
+    "while true do text.gradient(('x'):rep(65000), 'red', 'blue') end",
     "while true do select('#', table.unpack({}, 1, 1000)) end",
     "while true do utf8.len(('x'):rep(1000000)) end",
     "while true do string.format('%99.99f', 1e300) end",
@@ -327,23 +325,16 @@ static const char *const codes[] = {
     "for i = 1, 1e9 do pcall(function() return pc.nothing end) end"
 };
 
-/* In four parts, so that they run side by side. */
-static void hangs(size_t part)
+static void t_hang(void)
 {
   stage g;
-  size_t i;
   open_basic(&g);
-  for (i = part; i < ARRAY_LEN(codes); i += 4) attack(&g, codes[i]);
+  attack(&g, codes[test_row()]);
   /* Bob has noticed nothing. */
   CHECK_TEXT(seen_by(&g, BOB), "");
   CHECK_TEXT(run(&g, "pc:tell('fine')"), "fine");
   stage_close(&g);
 }
-
-static void t_hangs_1(void) { hangs(0); }
-static void t_hangs_2(void) { hangs(1); }
-static void t_hangs_3(void) { hangs(2); }
-static void t_hangs_4(void) { hangs(3); }
 
 static void t_escapes(void)
 {
@@ -889,7 +880,7 @@ static void t_sweep_commands(void)
     "end";
   e = stage_open(&g);
   if (e != ERR_OK) { CHECK(test_sweeping()); stage_close(&g); return; }
-  stage_file(&g, "objects/thing.lua", thing);
+  stage_file(&g, "objects/thing.lua", stage_thing);
   stage_file(&g, "objects/bag.lua", "object { id = 'bag', holds = { 'thing' } }");
   stage_file(&g, "objects/rat.lua", "object { id = 'rat', carries = { 'thing' } } listen { activity = 'poke', handler = 'p' } function p(self) self.poked = 1 end");
   stage_file(&g, "commands/p.lua", play);
@@ -925,10 +916,8 @@ const test_case suite_script[] = {
   { "mistyped", t_mistyped, T_PLAIN },
   { "terminal", t_terminal, T_PLAIN },
   { "questions", t_questions, T_PLAIN },
-  { "hangs_1", t_hangs_1, T_PLAIN },
-  { "hangs_2", t_hangs_2, T_PLAIN },
-  { "hangs_3", t_hangs_3, T_PLAIN },
-  { "hangs_4", t_hangs_4, T_PLAIN },
+  { "chains", t_chains, T_PLAIN },
+  { "hang", t_hang, T_ROWS(ARRAY_LEN(codes)) },
   { "escapes", t_escapes, T_PLAIN },
   { NULL, NULL, 0 }
 };

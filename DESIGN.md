@@ -261,11 +261,11 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 
 1. Build the event. Facts have distance 0 unless the script gives one.
 2. Find the cells or containers it reaches, and skip any whose `activity_mask` lacks this activity.
-3. Collect every match before running any handler. Order by distance, then reference ID.
+3. Collect every match before running any handler. Order by distance, then reference ID. Whoever is reached in two ways, such as the owner of a container that an activity starts in and also passes, hears it once.
 4. Run each handler in protected mode inside its own undo mark. Skip references that no longer exist.
 5. If a handler fails, roll back its changes, log the error, and continue. If the activity is a request, a failed handler also cancels it, so a broken lock stays locked.
 6. **Requests run at once**, nested inside the handler that made them, because the caller needs the answer.
-7. **Facts are queued** and run in order once the current command or timer handler has finished.
+7. **Facts are queued** and run in order once the current command or timer handler has finished. A fact that nobody it could reach listens to is not queued, and so does not count.
 8. Every activity is one level deeper than its cause. Past `act.depth_max`, or `act.queue_max` facts, the whole command is rolled back and logged. When that command was a timer, the timer is switched off, or it would fail again for ever.
 9. When the queue is empty, commit: send output and mark changed containers for saving.
 
@@ -294,7 +294,7 @@ Loading reads new files beside the old ones and switches only when all of them a
 
 The whole API is available in every script: commands, handlers, timers, tasks, libraries, the prompt and character generation. The only exceptions are stated where they apply.
 
-Anything that changes the character, location or reference returns it, so calls can be chained. Two proxies for the same thing are equal with `==`, but as a table key use `ref.id`. A table read from a reference is a copy: to change it, store it again.
+Anything that changes the character, location or reference returns it, so calls can be chained, unless it has something else to return (`add`, `create`, `split`, `spawn`). Two proxies for the same thing are equal with `==`, but as a table key use `ref.id`. A table read from a reference is a copy: to change it, store it again.
 
 **Containers.** Characters and locations are both containers.
 
@@ -343,7 +343,7 @@ Anything that changes the character, location or reference returns it, so calls 
 | `emit(name, distance, data)` | Emit a fact about this reference |
 | `spawn(object, mods)` | Create beside it and count it in `spawned` |
 
-These names cannot be used for values, on objects or as modifiers; the loader and the assignment say so. Nothing can be stored in a character, location or event, only in references.
+These names cannot be used for values, on objects or as modifiers; the loader and the assignment say so. The name of a value has at most 64 bytes. Nothing can be stored in a character, location or event, only in references.
 
 **World**
 
@@ -367,7 +367,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 | Function | Does |
 | --- | --- |
 | `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance |
-| `clamp(n, low, high)`, `round(n, digits)` | Numbers |
+| `clamp(n, low, high)`, `round(n, digits)` | Numbers. `digits` is 0 by default, and at most 15 either way: `round(1234, -2)` is 1200. Halves go up: `round(-2.5)` is -2 |
 | `use(path)`, `log(text)`, `print(...)` | A shared library; a line in the script log |
 | `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
 | `text` | Building text, section 7.4 |
@@ -389,15 +389,20 @@ A handler or command must not be able to run for long. That takes all of these l
 | Wall-clock deadline per command | Checked in the same hook |
 | Total Lua memory | The allocator passed to `lua_newstate` |
 | Largest single block, 4 MiB | The same allocator; keeps any one string operation short |
-| Work inside C library loops | A step counter patched into `lstrlib.c` and `ltablib.c` |
-| Allocation between two hooks | The allocator asks for the hook at once after 8 MiB |
+| Work inside C library loops | A step counter patched into Lua's string and table libraries |
+| Work inside C between two hooks | A second counter, `work`, in units of about a nanosecond. Past 8 million the clock is looked at, wherever that is |
 
 These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
 
 - **Standard `pcall` swallows the limit.** A script looping on `pcall(function() while true do end end)` survives every trip. Replace `pcall` and `xpcall` with versions that re-raise when a "limit tripped" flag is set. A trip of a command limit stays set until the next command. A trip of a handler limit is cleared by the core, and only the core, once that handler has been rolled back.
-- **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`. The patch is `third_party/lua/mud-steps.patch`.
+- **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`.
+- **Single operations on long operands add up.** A thousand instructions may compare, convert or measure a thousand strings of 2 MB each, or walk an emptied table of 200,000 places with `next`. So everything in C that a script can make long adds its size to `work`: allocation; comparing strings and looking up long ones; `tonumber`; every function of `utf8`; passing on many arguments; and in the core every value copied, cell looked at, reference searched, listener asked and text laid out. To charge too much costs nothing but a look at the clock, a millionth of the time it guards; to charge nothing is a way to hold up everybody. The rule for a new function: if a script can make it take more than about 50 microseconds, it charges for it.
+- **Some sizes need an end of their own**, because one call must not take long either. A numeral longer than 1,000 characters is not a number. Strings are compared by their bytes, not by `strcoll`. The text functions take 64 KiB at once, all cells together, and make at most 1 MiB. A value is measured while it is copied and refused as soon as it passes `value.bytes_max`: a table that contains itself twice, twenty levels deep, would otherwise become a million tables first.
 - **`xpcall` runs its message handler inside the hook.** When the count hook raises the error, Lua calls the script's handler at once, while hooks are switched off. `xpcall(function() while true do end end, function() while true do end end)` then never ends. Once a limit has tripped, no handler of a script is called.
-- **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. The allocator therefore asks for an early hook.
+- **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. That is why the allocator counts as `work` too.
+- **The counter may trip anywhere, so it raises nothing.** It sets the flag and asks for the hook at the next instruction, which raises the error where Lua allows it. If a script is catching errors at that moment, the log gets the reason of the limit, not the error caught last.
+
+The changes to Lua are `third_party/lua/mud-steps.patch`. The test `freeze.slow` holds a row for each way that was found: it is done for ever, and must end when its time is over.
 
 Commands, tasks and character generation run as coroutines created by the core. Hooks belong to a single coroutine, so set the hook on each of them.
 

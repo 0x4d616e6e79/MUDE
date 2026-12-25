@@ -10,9 +10,11 @@
 
 #define HOOK_EVERY 1000
 #define BLOCK_MAX 4194304u             /* the largest single block */
-#define ALLOC_HOOK 8388608u            /* look at the clock after this much */
+#define OUT_MAX 1048576u               /* the longest text that layout makes */
+#define ERROR_TEXT_MAX 4096u
 
 static void on_hook(lua_State *L, lua_Debug *ar);
+static void look_at_clock(script *s);
 
 script *script_of(lua_State *L)
 {
@@ -27,11 +29,8 @@ static void *allocate(void *ud, void *p, size_t old_n, size_t new_n)
   if (!p) old_n = 0;                   /* then it is only a type */
   if (new_n > BLOCK_MAX && new_n > old_n) return NULL;
   if (new_n > old_n) {
-    s->allocated += new_n - old_n;
-    if (s->allocated > ALLOC_HOOK && s->running && s->hook_count != 1) {
-      s->hook_count = 1;
-      lua_sethook(s->cur, on_hook, LUA_MASKCOUNT, 1);
-    }
+    s->steps.work += new_n - old_n;
+    if (s->steps.work > LMUD_LOOK) look_at_clock(s);
   }
   return mem_raw_resize(MEM_LUA, p, old_n, new_n);
 }
@@ -58,7 +57,7 @@ static void on_hook(lua_State *L, lua_Debug *ar)
 {
   script *s = script_of(L);
   (void)ar;
-  s->allocated = 0;
+  s->steps.work = 0;
   s->left_command -= s->hook_count;
   s->left_handler -= s->hook_count;
   if (s->left_command < 0) trip(s, 2, "it ran too many instructions");
@@ -80,12 +79,31 @@ static void on_steps(lua_State *L)
   (void)luaL_error(L, "stopped: %s", s->trip_text);
 }
 
-/* Asked by long loops in the world. */
-static int on_tired(void *ctx)
+/* Much was done inside C code since the last look at the clock. This may run
+ * anywhere, so it raises nothing: the hook does, at the next instruction. */
+static void look_at_clock(script *s)
+{
+  s->steps.work = 0;
+  if (!s->running) return;
+  if (!must_stop(s) && time_mono_us() > s->deadline_us) trip(s, 2, "it took too long");
+  if (s->hook_count != 1) { s->hook_count = 1; lua_sethook(s->cur, on_hook, LUA_MASKCOUNT, 1); }
+}
+
+static void on_look(lua_State *L) { look_at_clock(script_of(L)); }
+
+int script_work(script *s, size_t units)
+{
+  if (units > LMUD_LOOK) units = LMUD_LOOK + 1;
+  s->steps.work += units;
+  if (s->steps.work > LMUD_LOOK) look_at_clock(s);
+  return must_stop(s);
+}
+
+/* The world says how much it did, and asks whether to stop. */
+static int on_tired(void *ctx, size_t units)
 {
   script *s = ctx;
-  if (s->running && !must_stop(s) && time_mono_us() > s->deadline_us) trip(s, 2, "it took too long");
-  return must_stop(s);
+  return s->running && script_work(s, units);
 }
 
 void limits_begin(script *s)
@@ -96,7 +114,7 @@ void limits_begin(script *s)
   s->left_command = s->left_handler = (long)s->cfg->v[CFG_SCRIPT_COMMAND_INSTR];
   s->steps.left = (long)s->cfg->v[CFG_SCRIPT_PATTERN_STEPS];
   s->deadline_us = time_mono_us() + (uint64_t)s->cfg->v[CFG_SCRIPT_COMMAND_MS] * 1000u;
-  s->allocated = 0;
+  s->steps.work = 0;
   s->said = 0;
   s->cur = s->L;
   hook_on(s, s->L);
@@ -127,6 +145,7 @@ void note_error(script *s, const char *path, const char *text, size_t n)
   const char *colon = memchr(text, ':', n);
   s->error_next = (s->error_next + 1) % ERRORS_KEPT;
   s->error_count++;
+  if (n > ERROR_TEXT_MAX) n = ERROR_TEXT_MAX;             /* a script chooses it */
   str_unref(e->text);
   e->text = str_new(text, n);
   e->at = time_wall_sec();
@@ -195,7 +214,12 @@ static int after_pcall(lua_State *L, int status, lua_KContext extra)
   script *s = script_of(L);
   if (status != LUA_OK && status != LUA_YIELD) {
     if (status == LUA_ERRMEM) trip(s, 2, "there is no memory left for scripts");
-    if (must_stop(s)) return lua_error(L);              /* no script may catch this */
+    if (must_stop(s)) {                                   /* no script may catch this */
+      const char *msg = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+      /* It hit something else in the same moment: the log is to say why it really ended. */
+      if (s->tripped && status != LUA_ERRMEM && !strstr(msg, "stopped: ")) lua_pushfstring(L, "stopped: %s", s->trip_text);
+      return lua_error(L);
+    }
     lua_pushboolean(L, 0);
     lua_pushvalue(L, -2);
     return 2;
@@ -565,10 +589,11 @@ err script_open(script **out, world *w, const config *cfg, const script_hooks *h
   s->char_version = 1;
   s->next_task = 1;
   s->steps.tripped = on_steps;
+  s->steps.look = on_look;
   link_init(&s->tasks);
   link_init(&s->ready);
-  buf_init(&s->out, MEM_GENERAL, 4194304u);
-  buf_init(&s->tmp, MEM_GENERAL, 4194304u);
+  buf_init(&s->out, MEM_GENERAL, OUT_MAX);
+  buf_init(&s->tmp, MEM_GENERAL, OUT_MAX);
   mem_set_limit(MEM_LUA, (uint64_t)cfg->v[CFG_SCRIPT_MEMORY_MB] * 1048576u);
   s->L = lua_newstate(allocate, s);
   if (!s->L) { mem_free(s); return ERR_NOMEM; }

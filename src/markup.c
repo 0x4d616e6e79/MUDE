@@ -37,7 +37,9 @@ static const struct { const char *name; unsigned attr; } attrs[] = {
 
 static int is_word(const char *p, size_t n, const char *z)
 {
-  return strlen(z) == n && memcmp(p, z, n) == 0;
+  size_t i;
+  for (i = 0; i < n; i++) if (z[i] != p[i] || z[i] == 0) return 0;
+  return z[n] == 0;
 }
 
 static int hex_digit(char c)

@@ -7,8 +7,10 @@
 | `argon2` | 20190702 | https://github.com/P-H-C/phc-winner-argon2/archive/refs/tags/20190702.tar.gz | `daf972a89577f8772602bf2eb38b6a3dd3d922bf5724d45e7f9589b5e830442c` |
 
 `lua` holds the files of `src/` without the standalone programs, and one change:
-`lmudstep.h` is new and `mud-steps.patch` has been applied to `lstrlib.c` and
-`ltablib.c`. It limits work done inside C loops (DESIGN.md, section 7.3).
+`lmudstep.h` is new and `mud-steps.patch` has been applied to `lbaselib.c`,
+`lobject.c`, `lstring.c`, `lstrlib.c`, `ltable.c`, `ltablib.c`, `ltm.c`,
+`lutf8lib.c` and `lvm.c`. It limits work done inside C, and compares strings by
+their bytes instead of the locale (DESIGN.md, section 7.3).
 Apply it again after an upgrade.
 
 `argon2` holds `include/` and the files of `src/` that the library needs.

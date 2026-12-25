@@ -94,7 +94,6 @@ struct script {
   uint64_t deadline_us;
   long left_command, left_handler;
   long hook_count;
-  size_t allocated;              /* since the last hook */
   unsigned handler_depth;
 
   /* What is loaded */
@@ -140,6 +139,10 @@ struct script {
 /* script_vm.c */
 script *script_of(lua_State *L);
 int must_stop(const script *s);
+/* Work done inside C code, where no hook fires, in steps of about a nanosecond.
+ * The clock is looked at after every eight million. Returns must_stop(), so
+ * that a long loop can leave early; the script itself ends at its next instruction. */
+int script_work(script *s, size_t units);
 void trip(script *s, int level, const char *why);
 void hook_on(script *s, lua_State *L);
 /* Runs a C function with a pointer under the limits of one command. */
@@ -169,6 +172,7 @@ void push_value(lua_State *L, const value *v);
 /* Never raises. On ERR_OK the value is the caller's to release. */
 err to_value(lua_State *L, int idx, value *out);
 err to_mods(lua_State *L, int idx, vtable **out);      /* nil gives NULL */
+err to_values(lua_State *L, int idx, size_t entries, vtable **out);  /* the same with a limit of its own */
 proxy *to_proxy(lua_State *L, int idx);                /* NULL if it is none */
 int reserved_name(lua_State *L, const char *p, size_t n);
 world *need_world(lua_State *L);                       /* raises outside commands */

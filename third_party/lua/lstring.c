@@ -17,6 +17,7 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lmem.h"
+#include "lmudstep.h"
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
@@ -25,7 +26,7 @@
 /*
 ** Maximum size for string table.
 */
-#define MAXSTRTB	cast_int(luaM_limitN(MAX_INT, TString*))
+#define MAXSTRTB	LMUD_MAXSTRTB  /* MUD patch */
 
 
 /*

@@ -39,6 +39,8 @@ err world_init(world *w, const config *cfg)
   return e;
 }
 
+int world_tired(world *w, size_t units) { return w->tired && w->tired(w->script, units); }
+
 /* world.data: one reference in a container of its own, always there. */
 err world_make_data(world *w)
 {

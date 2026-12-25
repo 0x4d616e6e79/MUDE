@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "memory.h"
+#include "random.h"
 
 str *str_new(const char *p, size_t n)
 {
@@ -109,6 +110,32 @@ void val_measure(const value *v, size_t *bytes, unsigned *depth)
 
 /* Tables ------------------------------------------------------------------- */
 
+static uint64_t hash_of(const value *v)
+{
+  uint64_t h[2];
+  h[0] = v->kind;
+  h[1] = 0;
+  switch (v->kind) {
+    case VAL_NIL: break;
+    case VAL_STR: h[1] = hash_bytes(v->as.s->data, v->as.s->len); break;
+    case VAL_TABLE: h[1] = v->as.t ? v->as.t->hash : 0; break;
+    case VAL_NUM: memcpy(&h[1], &v->as.n, sizeof h[1]); break;
+    case VAL_REF: h[1] = v->as.ref_id; break;
+    default: h[1] = (uint64_t)v->as.i; break;
+  }
+  return hash_bytes(h, sizeof h);
+}
+
+/* The hash of a table is the sum of these, so changing one key needs no more
+ * than taking one out and adding another. */
+static uint64_t entry_hash(const value *key, const value *val)
+{
+  uint64_t h[2];
+  h[0] = hash_of(key);
+  h[1] = hash_of(val);
+  return hash_bytes(h, sizeof h);
+}
+
 vtable *vtable_new(size_t count)
 {
   vtable *t;
@@ -161,6 +188,7 @@ err vtable_seal(vtable *t)
 {
   uint32_t i, n = 0;
   int sorted = 1;
+  t->hash = 0;
   for (i = 0; i < t->count; i++) {   /* drop what was never filled */
     if (t->e[i].val.kind == VAL_NIL || t->e[i].key.kind == VAL_NIL) {
       val_release(t->e[i].key);
@@ -174,6 +202,7 @@ err vtable_seal(vtable *t)
       t->e[i].key = t->e[i].val = val_nil();
     }
     if (n > 0 && key_order(&t->e[n - 1].key, &t->e[n].key) >= 0) sorted = 0;
+    t->hash += entry_hash(&t->e[n].key, &t->e[n].val);
     n++;
   }
   t->count = n;
@@ -245,6 +274,9 @@ err vtable_with(const vtable *t, str *key, const value *val, vtable **out)
     n++;
   }
   ASSERT(n == r->count);
+  r->hash = t ? t->hash : 0;
+  if (found) r->hash -= entry_hash(&t->e[at].key, &t->e[at].val);
+  if (!remove) r->hash += entry_hash(&r->e[at].key, &r->e[at].val);
   *out = r;
   return ERR_OK;
 }
@@ -253,7 +285,7 @@ int vtable_same(const vtable *a, const vtable *b)
 {
   uint32_t i, an = a ? a->count : 0, bn = b ? b->count : 0;
   if (a == b) return 1;
-  if (an != bn) return 0;
+  if (an != bn || (an && a->hash != b->hash)) return 0;
   for (i = 0; i < an; i++)
     if (!val_same(&a->e[i].key, &b->e[i].key) || !val_same(&a->e[i].val, &b->e[i].val)) return 0;
   return 1;

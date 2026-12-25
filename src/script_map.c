@@ -15,6 +15,7 @@
 #define SYMBOLS_MAX 256u
 #define THINGS_MAX 32u
 #define ROWS_MAX 4096u
+#define ROW_BYTES 4194304u             /* all rows of a file together */
 #define PROBLEMS_MAX 20u
 
 typedef struct symbol { uint32_t cp; supply *things; uint32_t count; } symbol;
@@ -28,7 +29,7 @@ typedef struct block {
   uint32_t row_count;
 } block;
 
-typedef struct map_plan { block *v[BLOCKS_MAX]; size_t count; } map_plan;
+typedef struct map_plan { block *v[BLOCKS_MAX]; size_t count, bytes; } map_plan;
 
 static void free_plan(map_plan *p)
 {
@@ -102,7 +103,7 @@ static void read_legend(lua_State *L, block *b)
   lua_pop(L, 1);
 }
 
-static void read_rows(lua_State *L, block *b)
+static void read_rows(lua_State *L, map_plan *plan, block *b)
 {
   lua_Integer i, n;
   if (lua_getfield(L, 1, "rows") != LUA_TTABLE) luaL_error(L, "map needs rows = { }");
@@ -115,6 +116,8 @@ static void read_rows(lua_State *L, block *b)
     const char *z;
     if (lua_geti(L, -1, i) != LUA_TSTRING) luaL_error(L, "row %d is not text", (int)i);
     z = lua_tolstring(L, -1, &len);
+    plan->bytes += len;
+    if (plan->bytes > ROW_BYTES) luaL_error(L, "the maps of a file can have at most %d bytes of rows", (int)ROW_BYTES);
     b->rows[b->row_count] = str_new(z, len);
     if (!b->rows[b->row_count]) raise_err(L, ERR_NOMEM, "cannot read the map");
     b->row_count++;
@@ -140,11 +143,12 @@ int make_map(lua_State *L)
   if (lua_getfield(L, 1, "region") != LUA_TNIL) {
     size_t n;
     const char *z = luaL_checklstring(L, -1, &n);
+    if (n > VALUE_NAME_MAX) return luaL_error(L, "that is not the name of a region");
     b->region = str_new(z, n);
     if (!b->region) return raise_err(L, ERR_NOMEM, "cannot read the map");
   }
   read_legend(L, b);
-  read_rows(L, b);
+  read_rows(L, plan, b);
   return 0;
 }
 
@@ -241,7 +245,7 @@ static err walk(void *ctx)
         if (cp == ' ') continue;
         e = do_cell(im, b, &at, symbol_of(b, cp));
         if (e != ERR_OK) return e;
-        if (im->s->w->tired && im->s->w->tired(im->s->w->script)) return ERR_TIMEOUT;
+        if (world_tired(im->s->w, 500)) return ERR_TIMEOUT;
       }
     }
   }

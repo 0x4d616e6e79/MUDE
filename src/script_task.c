@@ -625,6 +625,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   uint64_t from;
   err r;
   if (!f || f->disabled) return ERR_OK;
+  (void)script_work(s, 1000);                              /* short ones may never reach a hook */
   from = time_mono_us();
   live.serial = ++s->next_event;
   live.e = e;

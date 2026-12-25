@@ -41,6 +41,7 @@ static unsigned long seed;
 static int sweeping;
 static char test_dir[512];
 static pid_t runner_pid;
+static size_t row;
 
 void test_failed(const char *file, int line, const char *what)
 {
@@ -56,6 +57,7 @@ void test_note(const char *what, unsigned long a, unsigned long b)
 }
 
 int test_sweeping(void) { return sweeping; }
+size_t test_row(void) { return row; }
 
 uint64_t test_random(void)
 {
@@ -108,6 +110,7 @@ typedef struct job {
   pid_t pid;
   const char *suite;
   const test_case *t;
+  size_t row;
   unsigned long fault_at;
   unsigned long seed;                /* each repeat has its own */
   uint64_t deadline;
@@ -125,6 +128,8 @@ static void child(const job *j)
   seed = j->seed;
   rng = hash_u64(seed);
   for (i = 0; j->t->name[i]; i++) rng = rng * 31u + (unsigned char)j->t->name[i];
+  row = j->row;
+  rng += (uint64_t)row << 32;
   before = mem_blocks();
   sweeping = j->fault_at != 0;
   fault_arm(sweeping ? FAULT_ALL : 0, j->fault_at);
@@ -208,6 +213,30 @@ static result judge(const job *j, int status)
   return r;
 }
 
+/* One line for a whole table, and one for each row that failed. */
+typedef struct tally { const test_case *t; size_t done, bad; } tally;
+
+static size_t rows_of(const test_case *t) { return t->flags >= 256 ? (size_t)t->flags / 256 : 0; }
+
+static void full_name(const char *suite, const test_case *t, size_t r, char *out, size_t n)
+{
+  if (rows_of(t)) (void)snprintf(out, n, "%s.%s.%lu", suite, t->name, UL(r));
+  else (void)snprintf(out, n, "%s.%s", suite, t->name);
+}
+
+static void count_row(const job *j, int ok)
+{
+  static tally all[32];
+  size_t i, free_one = 0;
+  for (i = 0; i < ARRAY_LEN(all) && all[i].t != j->t; i++) if (!all[i].t) free_one = i;
+  if (i == ARRAY_LEN(all)) { i = free_one; all[i].t = j->t; all[i].done = all[i].bad = 0; }
+  all[i].done++;
+  all[i].bad += !ok;
+  if (all[i].done < rows_of(j->t)) return;
+  printf("%s  %s.%s: %lu rows\n", all[i].bad ? "FAIL" : "ok  ", j->suite, j->t->name, UL(all[i].done));
+  all[i].t = NULL;
+}
+
 static void cleanup_dir(pid_t pid)
 {
   char path[512];
@@ -224,7 +253,7 @@ int main(int argc, char **argv)
   int sweep = 0, list = 0, i;
   job *running;
   size_t nrunning = 0, passed = 0, failed = 0, runs = 0;
-  size_t si = 0, ci = 0;
+  size_t si = 0, ci = 0, ri = 0;
   unsigned long next_fault = 1, rep = 0, only_fault = 0;
   int sweep_done = 0;
   uint64_t t0 = time_mono_ms();
@@ -260,22 +289,23 @@ int main(int argc, char **argv)
       size_t f;
       int wanted = nfilters == 0;
       char full[256];
-      if (!t->name) { si++; ci = 0; continue; }
-      (void)snprintf(full, sizeof full, "%s.%s", suites[si].name, t->name);
+      if (!t->name) { si++; ci = ri = 0; continue; }
+      full_name(suites[si].name, t, ri, full, sizeof full);
       for (f = 0; f < nfilters; f++) if (strstr(full, filters[f])) wanted = 1;
       if ((sweep || only_fault) && !(t->flags & T_SWEEP)) wanted = 0;
-      if (!wanted) { ci++; continue; }
-      if (list) { printf("%s\n", full); ci++; continue; }
+      if (list && wanted) printf("%s\n", full);
+      if (!wanted || list) { if (++ri >= rows_of(t)) { ri = 0; ci++; } continue; }
       if (sweep && sweep_done) {
         /* Runs of the last test may still be going; that is fine. */
         printf("ok    %s: %lu faults\n", full, next_fault - 1);
-        ci++;
+        if (++ri >= rows_of(t)) { ri = 0; ci++; }
         next_fault = 1;
         sweep_done = 0;
         continue;
       }
       running[nrunning].suite = suites[si].name;
       running[nrunning].t = t;
+      running[nrunning].row = ri;
       running[nrunning].fault_at = sweep ? next_fault++ : only_fault;
       running[nrunning].seed = seed + rep;
       if (!start(&running[nrunning], (t->flags & T_HANGS) ? 1000u : (t->flags & T_LONG) ? 600000u : 60000u))
@@ -283,7 +313,7 @@ int main(int argc, char **argv)
       nrunning++;
       runs++;
       if (!sweep) {
-        if (++rep >= repeat) { rep = 0; ci++; }
+        if (++rep >= repeat) { rep = 0; if (++ri >= rows_of(t)) { ri = 0; ci++; } }
       } else if (nrunning == jobs_max) break;
     }
     if (nrunning == 0) break;
@@ -306,7 +336,7 @@ int main(int argc, char **argv)
       r = judge(&running[k], status);
       if (r.fault_unused) {
         const test_case *t = suites[si].name ? &suites[si].cases[ci] : NULL;
-        if (t == running[k].t && !sweep_done) {
+        if (t == running[k].t && ri == running[k].row && !sweep_done) {
           sweep_done = 1;
           next_fault = running[k].fault_at;
         }
@@ -314,10 +344,18 @@ int main(int argc, char **argv)
       }
       if (r.ok) {
         passed++;
-        if (!sweep && repeat == 1) printf("ok    %s.%s\n", running[k].suite, running[k].t->name);
+        if (!sweep && repeat == 1 && nfilters == 0 && rows_of(running[k].t)) count_row(&running[k], 1);
+        else if (!sweep && repeat == 1) {
+          char full[256];
+          full_name(running[k].suite, running[k].t, running[k].row, full, sizeof full);
+          printf("ok    %s\n", full);
+        }
       } else {
+        char full[256];
         failed++;
-        printf("FAIL  %s.%s: %s\n", running[k].suite, running[k].t->name, r.why);
+        full_name(running[k].suite, running[k].t, running[k].row, full, sizeof full);
+        printf("FAIL  %s: %s\n", full, r.why);
+        if (!sweep && repeat == 1 && nfilters == 0 && rows_of(running[k].t)) count_row(&running[k], 0);
         printf("  replay with --seed %lu", running[k].seed);
         if (running[k].fault_at) printf(" --fault %lu", running[k].fault_at);
         printf("\n");

@@ -246,7 +246,7 @@ struct world {
   void *script;
   handler_fn run_handler;
   void (*unheard)(void *script, const event *e);         /* for the trace: no listener fits */
-  int (*tired)(void *script);          /* asked inside long loops: stop now? */
+  int (*tired)(void *script, size_t units);              /* see world_tired */
   void (*guard)(void *script, int on); /* limits for handlers; around every command */
 
   /* Fills a new chunk: ERR_NOT_FOUND when nothing is stored, ERR_CORRUPT when
@@ -258,6 +258,9 @@ struct world {
 err world_init(world *w, const config *cfg);
 void world_free(world *w);
 err world_make_data(world *w);         /* the reference behind world.data */
+/* Long loops say how much they did, in steps of about a nanosecond, and ask:
+ * stop now? Only a command that is out of time gets a yes. */
+int world_tired(world *w, size_t units);
 
 /* One command, or one handler inside it. When the outermost mark closes,
  * stacks merge and empty cells are given back. */
@@ -328,6 +331,7 @@ err ref_timer(world *w, ref **r, uint64_t due_ms);                 /* 0 cancels 
 /* The new copy takes over place and contents. */
 err ref_replace(world *w, ref *r, object *o, vtable *mods, ref **out);
 /* Checks sizes against the limits in the configuration. */
+#define VALUE_NAME_MAX 64u             /* bytes in the name of a value */
 err value_allowed(const world *w, const value *v);
 err mods_allowed(const world *w, const vtable *mods);
 

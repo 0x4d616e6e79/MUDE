@@ -19,6 +19,7 @@
 
 #include "lauxlib.h"
 #include "lualib.h"
+#include "lmudstep.h"
 
 
 static int luaB_print (lua_State *L) {
@@ -101,6 +102,7 @@ static int luaB_tonumber (lua_State *L) {
     luaL_checktype(L, 1, LUA_TSTRING);  /* no numbers as strings */
     s = lua_tolstring(L, 1, &l);
     luaL_argcheck(L, 2 <= base && base <= 36, 2, "base out of range");
+    lmud_work(L, l * 4);  /* MUD patch */
     if (b_str2int(s, (int)base, &n) == s + l) {
       lua_pushinteger(L, n);
       return 1;
@@ -149,6 +151,8 @@ static int luaB_setmetatable (lua_State *L) {
 static int luaB_rawequal (lua_State *L) {
   luaL_checkany(L, 1);
   luaL_checkany(L, 2);
+  if (lua_type(L, 1) == LUA_TSTRING)
+    lmud_work(L, lua_rawlen(L, 1));  /* MUD patch */
   lua_pushboolean(L, lua_rawequal(L, 1, 2));
   return 1;
 }

@@ -125,6 +125,7 @@ err chunk_get(world *w, const cellpos *p, chunk **out)
   if (!cell_valid(p)) return ERR_ARG;
   c = chunk_loaded(w, p);
   if (!c) {
+    if (world_tired(w, 100000)) return ERR_TIMEOUT;     /* it may be read from the disk */
     c = mem_zalloc(MEM_WORLD, sizeof *c);
     if (!c) return ERR_NOMEM;
     c->cx = chunk_of(p->x);

@@ -45,6 +45,7 @@ static size_t name_slot(const world *w, const char *p, size_t n)
 object *object_find(const world *w, const char *name, size_t n)
 {
   object *o;
+  if (n > VALUE_NAME_MAX) return NULL;                     /* nor would it be worth reading all of it */
   for (o = w->names[name_slot(w, name, n)]; o; o = o->name_next) if (str_is(o->name, name, n)) return o;
   return NULL;
 }
@@ -170,7 +171,7 @@ err object_set_base(world *w, object *o, str *key, const value *v)
   vtable *changed;
   undo_base *u;
   uint8_t blocks;
-  err e = value_allowed(w, v);
+  err e = key->len > VALUE_NAME_MAX ? ERR_LIMIT : value_allowed(w, v);
   if (e == ERR_OK) e = vtable_with(o->def.base, key, v, &changed);
   if (e != ERR_OK) return e;
   u = undo_push(&w->log, &ops, sizeof *u);

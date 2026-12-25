@@ -37,6 +37,7 @@ typedef struct ventry { value key; value val; } ventry;   /* key: int or string 
 struct vtable {
   uint32_t refs;
   uint32_t count;
+  uint64_t hash;         /* of everything in it, so that most differing tables differ here */
   ventry e[1];           /* integers in order, then strings in byte order */
 };
 

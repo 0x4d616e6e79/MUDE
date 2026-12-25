@@ -25,6 +25,11 @@ typedef struct test_case {
   int flags;
 } test_case;
 
+/* A test with a table: the function runs once for each row, every time in a
+ * process of its own, and asks test_row() which one it is. Add it to flags. */
+#define T_ROWS(n) ((int)(n) * 256)
+size_t test_row(void);
+
 /* Each suite ends with an entry whose name is NULL. suites.h lists them. */
 
 void test_failed(const char *file, int line, const char *what);

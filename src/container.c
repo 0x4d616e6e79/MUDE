@@ -37,7 +37,8 @@ err mods_allowed(const world *w, const vtable *mods)
   if (!mods) return ERR_OK;
   if (mods->count > (uint32_t)w->cfg->v[CFG_OBJ_MODS_MAX]) return ERR_LIMIT;
   for (i = 0; i < mods->count; i++) {
-    err e = mods->e[i].key.kind == VAL_STR ? value_allowed(w, &mods->e[i].val) : ERR_ARG;
+    err e = mods->e[i].key.kind != VAL_STR ? ERR_ARG :
+            mods->e[i].key.as.s->len > VALUE_NAME_MAX ? ERR_LIMIT : value_allowed(w, &mods->e[i].val);
     if (e != ERR_OK) return e;
   }
   return ERR_OK;
@@ -406,7 +407,7 @@ static err make_one(world *w, container *in, object *o, vtable *mods, uint32_t c
 {
   err e;
   if (o->def.max_copies && (o->ref_total >= o->def.max_copies || o->def.max_copies - o->ref_total < count)) return ERR_FULL;
-  if (w->tired && w->tired(w->script)) return ERR_TIMEOUT;
+  if (world_tired(w, 500)) return ERR_TIMEOUT;
   if (o->def.owns != CONT_NONE && deep + 1 > (unsigned)w->cfg->v[CFG_OBJ_NEST_MAX]) return ERR_DEPTH;
   e = make_ref(w, in, o, mods, count, NULL, 1, out);
   if (e != ERR_OK) return e;
@@ -476,12 +477,16 @@ static err leave_spawner(world *w, ref *r)
 
 /* Deleting ----------------------------------------------------------------- */
 
-static int any_broken(const container *c)
+/* May all of it go? */
+static err removable(world *w, const container *c)
 {
   const ref *r;
-  if (c->broken) return 1;
-  for (r = c->first; r; r = r->next) if (r->owns && any_broken(r->owns)) return 1;
-  return 0;
+  err e = c->broken ? ERR_CORRUPT : ERR_OK;
+  for (r = c->first; r && e == ERR_OK; r = r->next) {
+    if (world_tired(w, 20)) return ERR_TIMEOUT;
+    if (r->owns) e = removable(w, r->owns);
+  }
+  return e;
 }
 
 static err remove_ref(world *w, ref *r)
@@ -511,6 +516,7 @@ static err remove_container(world *w, container *c)
   undo_cont *u;
   err e;
   while (c->first) {
+    if (world_tired(w, 300)) return ERR_TIMEOUT;
     if (c->first->owns) { e = remove_container(w, c->first->owns); if (e != ERR_OK) return e; }
     e = remove_ref(w, c->first);
     if (e != ERR_OK) return e;
@@ -535,7 +541,8 @@ err ref_delete(world *w, ref *r)
   if (e != ERR_OK) return e;
   if (r->by_id.id == WORLD_DATA_REF) return ERR_DENIED;
   if (r->terrain) return ERR_ARG;                      /* a cell always has some terrain */
-  if (r->owns && any_broken(r->owns)) return ERR_CORRUPT;
+  if (r->owns) e = removable(w, r->owns);
+  if (e != ERR_OK) return e;
   event_init(&ev);
   ev.activity = ACT_DELETE;
   ev.key = str_ref(r->obj->name);
@@ -551,7 +558,10 @@ err ref_delete(world *w, ref *r)
 err body_delete(world *w, container *body)
 {
   ASSERT(body->kind == CONT_CHARACTER && !body->owner);
-  return any_broken(body) ? ERR_CORRUPT : remove_container(w, body);
+  {
+    err e = removable(w, body);
+    return e == ERR_OK ? remove_container(w, body) : e;
+  }
 }
 
 /* Moving ------------------------------------------------------------------- */
@@ -648,7 +658,7 @@ err ref_set(world *w, ref **rp, str *key, const value *v)
   ref *r;
   event ev;
   err e = usable((*rp)->in);
-  if (e == ERR_OK) e = value_allowed(w, v);
+  if (e == ERR_OK) e = key->len > VALUE_NAME_MAX ? ERR_LIMIT : value_allowed(w, v);
   if (e != ERR_OK) return e;
   if (old && val_same(old, v)) return ERR_OK;
   if (v->kind == VAL_NIL && !vtable_get((*rp)->mods, key->data, key->len)) return ERR_OK;

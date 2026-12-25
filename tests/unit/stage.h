@@ -32,6 +32,11 @@ const char *type(stage *g, const char *line);
 const char *type_as(stage *g, int who, const char *line);
 const char *seen_by(stage *g, int who);          /* since the last look */
 void pass_time(stage *g, uint64_t ms);
+extern const char stage_thing[];                          /* the text of objects/thing.lua */
+/* A few objects - thing, bag, rat, floor - and both players. */
+void stage_basic(stage *g);
+/* Alice runs a piece of Lua as a command, with pc and args. */
+const char *stage_run(stage *g, const char *code);
 /* The newest lines of the script log, for a failed check. */
 void script_said(void);
 #define CHECK_SEES(text, part) do { const char *t_ = (text); if (!strstr(t_, (part))) { \

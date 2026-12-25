@@ -32,10 +32,11 @@ static void fact_back(void *ctx, void *payload)
   if (w->fact_count > w->fact_first) event_free(&w->facts[--w->fact_count]);
 }
 
-static int hears(const world *w, const container *c, uint64_t bit)
+static int hears(world *w, container *c, uint64_t bit)
 {
   if (!c) return 0;
-  if (c->mask_epoch != w->mask_epoch || (c->activity_mask & bit)) return 1;
+  container_masks(w, c);                                   /* or what nobody hears would count against act.queue_max */
+  if (c->activity_mask & bit) return 1;
   return c->owner && (c->owner->obj->activity_mask & bit);
 }
 
@@ -100,7 +101,8 @@ err fact_about_ref(world *w, uint32_t activity, const ref *r, const container *w
 /* Who hears it ------------------------------------------------------------- */
 
 typedef struct match { uint64_t id; object *o; const listener *l; uint32_t distance; } match;
-typedef struct matches { match *v; size_t count, cap; err failed; } matches;
+/* alone: those asked by themselves before the rest around them. */
+typedef struct matches { match *v; size_t count, cap; err failed; uint64_t alone[2]; } matches;
 
 enum { IS_SELF = 1, IS_HERE = 2 };
 
@@ -116,21 +118,24 @@ static int actor_fits(world *w, const listener *l, const event *e)
   if (!l->actor_tag) return 1;
   container_masks(w, a);
   if (!(a->tag_mask & l->actor_tag)) return 0;
-  for (r = a->first; r; r = r->next) if (r->obj->def.tags & l->actor_tag) return 1;
+  for (r = a->first; r && !world_tired(w, 2); r = r->next) if (r->obj->def.tags & l->actor_tag) return 1;
   return 0;
 }
 
 static void offer(world *w, matches *m, const event *e, uint64_t id, object *o, uint32_t distance, int how)
 {
   uint32_t i;
-  if (!(o->activity_mask & activity_bit(e->activity))) return;
+  if (!(o->activity_mask & activity_bit(e->activity)) || id == m->alone[0] || id == m->alone[1]) return;
   for (i = 0; i < o->def.listener_count; i++) {
     const listener *l = &o->def.listeners[i];
     if (l->activity != e->activity) continue;
     if (l->scope == SCOPE_SELF && !(how & IS_SELF)) continue;
     if (l->scope == SCOPE_HERE && !(how & IS_HERE)) continue;
     if (l->scope == SCOPE_CELLS && distance > l->cells) continue;
-    if (!actor_fits(w, l, e)) continue;
+    if (!actor_fits(w, l, e)) {
+      if (world_tired(w, 0)) m->failed = ERR_TIMEOUT;      /* it may only seem not to fit */
+      continue;
+    }
     if (m->count == m->cap) {
       size_t cap = m->cap ? m->cap * 2 : 32;
       match *grown = mem_resize(MEM_WORLD, m->v, cap * sizeof *grown);
@@ -145,6 +150,12 @@ static void offer(world *w, matches *m, const event *e, uint64_t id, object *o, 
   }
 }
 
+static void offer_alone(world *w, matches *m, const event *e, uint64_t id, object *o, uint32_t distance, int how)
+{
+  offer(w, m, e, id, o, distance, how);
+  m->alone[m->alone[0] != 0] = id;                         /* it is not to hear this twice */
+}
+
 /* Everything in one container. Returns 1 if the subject was in it. */
 static int offer_container(world *w, matches *m, const event *e, container *c, uint64_t filter, uint32_t distance, int how)
 {
@@ -156,6 +167,7 @@ static int offer_container(world *w, matches *m, const event *e, container *c, u
   for (r = c->first; r; r = r->next) {
     int self = e->subject_kind == SUBJ_REF && r->by_id.id == e->subject;
     found |= self;
+    if (world_tired(w, 5)) { m->failed = ERR_TIMEOUT; break; }
     if (filter && !(r->obj->def.tags & filter)) continue;
     offer(w, m, e, r->by_id.id, r->obj, distance, how | (self ? IS_SELF : 0));
   }
@@ -253,11 +265,11 @@ static err hear_fact(world *w, event *e)
   } else if (c) {
     found = offer_container(w, &m, e, c, 0, 0, IS_HERE);
     if (c->owner && !(e->subject_kind == SUBJ_REF && e->subject == c->owner->by_id.id))
-      offer(w, &m, e, c->owner->by_id.id, c->owner->obj, 0, IS_SELF);
+      offer_alone(w, &m, e, c->owner->by_id.id, c->owner->obj, 0, IS_SELF);
   }
   /* The subject hears about itself wherever it is by now. */
   if (!found && e->subject_kind == SUBJ_REF && world_view(w, e->subject, &v) == ERR_OK)
-    offer(w, &m, e, v.id, v.obj, 0, IS_SELF);
+    offer_alone(w, &m, e, v.id, v.obj, 0, IS_SELF);
   if (e->region && world_view(w, e->region, &v) == ERR_OK) offer(w, &m, e, v.id, v.obj, 0, IS_SELF);
   if (r == ERR_OK && e->radius > 0) {
     int known = c ? container_where(c, &at) : ID_KIND(e->origin) == ID_CELL;

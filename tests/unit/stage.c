@@ -186,3 +186,34 @@ void pass_time(stage *g, uint64_t ms)
     (void)script_run_ready(g->s, 10000000);
   }
 }
+
+/* A small game ------------------------------------------------------------- */
+
+const char stage_thing[] =
+  "object { id = 'thing', name = 'red thing', tags = { 'item' }, value = 3, list = { 1, 2, { a = 'b' } } }";
+
+const char *stage_run(stage *g, const char *code)
+{
+  char file[16000];
+  buf_clear(&g->problems);
+  (void)snprintf(file, sizeof file, "function cmd_go(pc, args)\n%s\nend\n", code);
+  stage_file(g, "commands/go.lua", file);
+  if (script_load(g->s, "commands/go.lua", 1, &g->problems) != ERR_OK) {
+    buf_add_c(&g->problems, 0);
+    return g->problems.data;
+  }
+  return type(g, "go north fast");
+}
+
+void stage_basic(stage *g)
+{
+  CHECK_OK(stage_open(g));
+  stage_file(g, "objects/thing.lua", stage_thing);
+  stage_file(g, "objects/floor.lua", "object { id = 'floor', name = 'floor', glyph = '.' }");
+  stage_file(g, "objects/bag.lua", "object { id = 'bag', name = 'bag', tags = { 'item' }, holds = { { 'thing', { value = 5 }, count = 2 } } }");
+  stage_file(g, "objects/rat.lua",
+             "object { id = 'rat', name = 'rat', tags = { 'creature' }, carries = { { 'thing' } } }\n"
+             "listen { activity = 'poke', handler = 'on_poke' }\n"
+             "function on_poke(self, event) self.poked = (self.poked or 0) + 1 end");
+  stage_must_load(g);
+}

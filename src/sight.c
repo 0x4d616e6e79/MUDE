@@ -61,8 +61,8 @@ static int opaque(view_field *f, int depth, int col)
   cellpos at;
   unsigned char *g = spot(f, depth, col, &at);
   if (!(*g & LOOKED)) {
-    unsigned b;
-    err e = cell_blocks(f->w, &at, &b);
+    unsigned b = 0;
+    err e = world_tired(f->w, 100) ? ERR_TIMEOUT : cell_blocks(f->w, &at, &b);
     if (e != ERR_OK) f->failed = e;
     *g = (unsigned char)(*g | LOOKED | ((b & BLOCKS_ACTIONS) ? OPAQUE : 0));
   }
@@ -169,6 +169,7 @@ err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsig
   int found = 0;
   *n = 0;
   if (a->z != b->z || cell_same(a, b) || abs(a->x - b->x) > half || abs(a->y - b->y) > half) return ERR_OK;
+  if (world_tired(w, 2 * cells)) return ERR_TIMEOUT;
   came = mem_zalloc(MEM_WORLD, cells);
   line = mem_alloc(MEM_WORLD, cells * sizeof *line);
   if (!came || !line) e = ERR_NOMEM;
@@ -180,7 +181,7 @@ err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsig
     int ok;
     from.x += (int32_t)(at % (uint32_t)side) - half;
     from.y += (int32_t)(at / (uint32_t)side) - half;
-    if (head % 128 == 0 && w->tired && w->tired(w->script)) e = ERR_TIMEOUT;
+    if (world_tired(w, 1000)) e = ERR_TIMEOUT;
     for (k = 0; k < sizeof tries && e == ERR_OK && !found; k++) {
       int cx, cy;
       size_t next;

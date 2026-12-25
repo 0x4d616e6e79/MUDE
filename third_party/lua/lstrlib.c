@@ -188,6 +188,7 @@ static int str_byte (lua_State *L) {
     return luaL_error(L, "string slice too long");
   n = (int)(pose -  posi) + 1;
   luaL_checkstack(L, n, "string slice too long");
+  lmud_work(L, (size_t)n * 8);  /* MUD patch */
   for (i=0; i<n; i++)
     lua_pushinteger(L, uchar(s[posi+i-1]));
   return n;
@@ -685,6 +686,7 @@ static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
     const char *init;  /* to search for a '*s2' inside 's1' */
     l2--;  /* 1st char will be checked by 'memchr' */
     l1 = l1-l2;  /* 's2' cannot be found after that */
+    lmud_work(L, l1);  /* MUD patch */
     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
       init++;   /* 1st char is already checked */
       lmud_charge(L, 1 + (l2 >> 4));  /* MUD patch */
@@ -751,8 +753,9 @@ static int push_captures (MatchState *ms, const char *s, const char *e) {
 
 
 /* check whether pattern has no special characters */
-static int nospecials (const char *p, size_t l) {
+static int nospecials (lua_State *L, const char *p, size_t l) {
   size_t upto = 0;
+  lmud_work(L, l * 8);  /* MUD patch */
   do {
     if (strpbrk(p + upto, SPECIALS))
       return 0;  /* pattern has a special character */
@@ -788,7 +791,7 @@ static int str_find_aux (lua_State *L, int find) {
     return 1;
   }
   /* explicit request or no special characters? */
-  if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+  if (find && (lua_toboolean(L, 4) || nospecials(L, p, lp))) {
     /* do a plain search */
     const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
     if (s2) {
@@ -1360,6 +1363,7 @@ static int str_format (lua_State *L) {
           if (form[2] == '\0')  /* no modifiers? */
             luaL_addvalue(&b);  /* keep entire string */
           else {
+            lmud_work(L, l);  /* MUD patch */
             luaL_argcheck(L, l == strlen(s), arg, "string contains zeros");
             checkformat(L, form, L_FMTFLAGSC, 1);
             if (strchr(form, '.') == NULL && l >= 100) {
@@ -1497,6 +1501,7 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
   /* dummy structure to get native alignment requirements */
   struct cD { char c; union { LUAI_MAXALIGN; } u; };
   int opt = *((*fmt)++);
+  lmud_charge(h->L, 1);  /* MUD patch */
   *size = 0;  /* default */
   switch (opt) {
     case 'b': *size = sizeof(char); return Kint;
