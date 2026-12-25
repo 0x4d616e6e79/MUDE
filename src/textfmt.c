@@ -491,6 +491,11 @@ void text_table(buffer *out, const cell *cells, size_t rows, const table_opts *o
   }
   buf_init(&tmp, out->area, 0);
   buf_init(&one, out->area, 0);
+  if (o->title.n) {
+    buf_add_z(out, "{bold}");
+    text_cut(out, o->title.p, o->title.n, max);
+    buf_add_z(out, "{/}\n");
+  }
   if (o->border) table_line(out, o, w, f->tl, f->tm, f->tr);
   if (o->headers) {
     table_row(out, o->headers, o, w, 1, &tmp, &one);

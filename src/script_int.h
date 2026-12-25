@@ -153,6 +153,9 @@ script_file *find_file(const file_set *f, const char *path);
 void freeze(lua_State *L, int idx);
 /* Pushes the table itself, or what a read-only one stands for. */
 void table_inside(lua_State *L, int idx);
+/* Raises when the table at idx has a key that is not in names, which ends with
+ * NULL: a mistyped option should not be silently ignored. Anything but a table passes. */
+void only_options(lua_State *L, int idx, const char *const *names, const char *what);
 int safe_next(lua_State *L);
 void open_sandbox(lua_State *L);
 int raise_err(lua_State *L, err e, const char *what);

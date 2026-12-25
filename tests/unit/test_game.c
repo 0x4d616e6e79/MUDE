@@ -117,7 +117,7 @@ static void t_two_players(void)
   expect(&g, &a, "s", "> ");
   expect(&g, &a, "s", "You push the door open.");
   expect(&g, &a, "who", "Bob");
-  expect(&g, &a, "screen", "Choose 1-5: ");
+  expect(&g, &a, "screen", "Choose 1-6: ");
   expect(&g, &a, "4", "Do you use a screen reader?");
   CHECK(!client_saw(&a, "20/20"));                        /* no prompt of the game in between */
   expect(&g, &a, "y", "> ");

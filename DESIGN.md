@@ -346,7 +346,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 | `pcs()`, `find_pc(name)`, `pcs_in_range(location, distance)` | Players in the world |
 | `cells_in_range(location, distance)`, `can_see(a, b)` | The same spreading rules as actions, so walls stop speech |
 | `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil |
-| `tell_all(text)` | Write to every player |
+| `tell_all(text, except)` | Write to every player |
 | `time()`, `date()` | World seconds; the real date and time as a table |
 | `commands(pc)` | The commands this player may use, each with `name`, `aliases`, `help` and `level` |
 | `data` | A reference that always exists, for world-wide values: `world.data.season = "winter"` |
@@ -419,25 +419,27 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | --- | --- |
 | `tell(text)` | A line, or several |
 | `write(text)` | The same without the line end |
-| `box(text, { title, color, width, border })` | Text in a frame |
-| `table(rows, { headers, align, color, border })` | Aligned columns |
+| `box(text, { title, color, width, border, align })` | Text in a frame. `border` is `none`, `line`, `double`, `round`, `heavy` or `ascii`; `true` is `line` and `false` is `none` |
+| `table(rows, { title, headers, align, color, border })` | Aligned columns. `headers` and `align` are lists; numbers stand to the right unless `align` says `left`, `right` or `center` |
 | `columns(list, { width })` | A list in as many columns as fit |
 | `bar(value, max, { width, color, label })` | `HP [######....] 12/20`, or solid blocks where the client has them |
-| `rule(title, { color })` | A line across the screen |
+| `rule(title, { color, width })` | A line across the screen |
 | `page(text)` | Long text, one screen at a time |
 | `clear()`, `bell()` | Clear the screen; ring the bell |
 | `draw_map{ distance, at }` | The map around the character, or around another location. Both are optional; section 10.5 |
 | `screen` | `width`, `height`, `colors`, `utf8`, `reader`, `map`, for the few scripts that care |
 | `set_screen{ }` | Let a player override what their client reported |
 
+A `color` is what may stand in braces: `"gold"`, `"#ff8800"`, `"bold white on_red"`. An option that does not exist is an error which names those that do, here and in every function with fixed options, so a typo is found the first time the script runs.
+
 **Reading.** Each of these shows a question, waits, and returns the answer.
 
 | Member | Returns |
 | --- | --- |
 | `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. `secret` hides typing |
-| `ask_number(prompt, { min, max, default })` | A number; asks again until it is one |
+| `ask_number(prompt, { min, max, default, timeout, secret })` | A number; asks again until it is one |
 | `confirm(prompt, default)` | true or false |
-| `menu(title, choices, { cancel })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` an extra line returns nil |
+| `menu(title, choices, { cancel, timeout })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` that is an extra line at the end, which returns nil, and so does an empty line |
 | `ask_name(prompt)` | A name that is valid and free (character generation only checks it for real when the character is made) |
 | `ask_lines(prompt, { max })` | Several lines, ended by a line with a single dot |
 | `pause(prompt)` | Nothing; waits for Enter |

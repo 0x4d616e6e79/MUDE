@@ -271,11 +271,12 @@ static int read_chargen(lua_State *L)
   size_t n, i;
   const char *z, *why;
   lua_Integer v[3];
-  static const char *const axes[] = { "x", "y", "z" };
+  static const char *const axes[] = { "x", "y", "z" }, *const names[] = { "name", "start", "version", "carries", NULL };
   err e;
   if (!lua_istable(t->co, -1)) return luaL_error(L, "chargen must return a table with name, start and carries");
   lua_pushvalue(t->co, -1);
   lua_xmove(t->co, L, 1);
+  only_options(L, 2, names, "what chargen returns");
   if (lua_getfield(L, 2, "name") != LUA_TSTRING) return luaL_error(L, "chargen must return a name");
   z = lua_tolstring(L, -1, &n);
   if (!player_name_valid(z, n)) return luaL_error(L, "'%s' cannot be the name of a character", z);

@@ -37,6 +37,7 @@ typedef struct box_opts {
 void text_box(buffer *out, const char *p, size_t n, const box_opts *o);
 
 typedef struct table_opts {
+  cell title;              /* a line above it, or empty */
   const cell *headers;     /* NULL for none */
   size_t cols;             /* at most TABLE_COLS_MAX */
   unsigned char align[TABLE_COLS_MAX];

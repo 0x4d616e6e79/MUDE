@@ -200,19 +200,6 @@ static int one_of(lua_State *L, const char *key, const char *const *names)
   return 0;
 }
 
-static void only_keys(lua_State *L, const char *const *names, const char *what)
-{
-  table_inside(L, 1);
-  lua_pushnil(L);
-  while (lua_next(L, -2)) {
-    int i;
-    lua_pop(L, 1);
-    for (i = 0; names[i] && (lua_type(L, -1) != LUA_TSTRING || strcmp(lua_tostring(L, -1), names[i]) != 0); i++) {}
-    if (!names[i]) luaL_error(L, "%s has no '%s'", what, luaL_tolstring(L, -1, NULL));
-  }
-  lua_pop(L, 1);
-}
-
 static int l_listen(lua_State *L)
 {
   static const char *const keys[] = { "activity", "scope", "actor", "actor_tag", "handler", NULL };
@@ -228,7 +215,7 @@ static int l_listen(lua_State *L)
   memset(&l, 0, sizeof l);
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
-  only_keys(L, keys, "listen");
+  only_options(L, 1, keys, "listen");
   if (d->listener_count >= 64) return luaL_error(L, "too many listeners");
   if (lua_getfield(L, 1, "activity") != LUA_TSTRING) return luaL_error(L, "listen needs an activity = \"name\"");
   z = lua_tolstring(L, -1, &n);
@@ -283,7 +270,7 @@ static int l_command(lua_State *L)
   const char *z;
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
-  only_keys(L, keys, "command");
+  only_options(L, 1, keys, "command");
   if (f->has_object) return luaL_error(L, "there can be only one command { } in a file");
   f->has_object = 1;
   if (lua_getfield(L, 1, "level") != LUA_TNIL) {

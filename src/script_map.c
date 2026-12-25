@@ -125,19 +125,13 @@ static void read_rows(lua_State *L, block *b)
 
 int make_map(lua_State *L)
 {
-  static const char *const keys[] = { "origin", "region", "legend", "rows" };
+  static const char *const keys[] = { "origin", "region", "legend", "rows", NULL };
   map_plan *plan = script_of(L)->plan;
   block *b;
   (void)opening(L, FILE_MAP, "map");
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
-  lua_pushnil(L);
-  while (lua_next(L, 1)) {
-    size_t i;
-    lua_pop(L, 1);
-    for (i = 0; i < ARRAY_LEN(keys) && !(lua_type(L, -1) == LUA_TSTRING && strcmp(lua_tostring(L, -1), keys[i]) == 0); i++) {}
-    if (i == ARRAY_LEN(keys)) return luaL_error(L, "map has no '%s'", luaL_tolstring(L, -1, NULL));
-  }
+  only_options(L, 1, keys, "map");
   if (plan->count == BLOCKS_MAX) return luaL_error(L, "a file can have at most %d maps", (int)BLOCKS_MAX);
   b = mem_zalloc(MEM_GENERAL, sizeof *b);
   if (!b) return raise_err(L, ERR_NOMEM, "cannot read the map");
@@ -351,6 +345,7 @@ err script_map(script *s, const char *name, int import, const map_hooks *hooks, 
 
 int term_draw_map(lua_State *L)
 {
+  static const char *const names[] = { "distance", "at", NULL };
   script *s = script_of(L);
   world *w = need_world(L);
   const container *c = check_character(L, 1);
@@ -362,6 +357,7 @@ int term_draw_map(lua_State *L)
   err e;
   lua_settop(L, 2);
   if (!lua_isnil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
+  only_options(L, 2, names, "draw_map");
   if (se) caps = se->caps; else caps_default(&caps);
   radius = (lua_Integer)map_fits(&caps);
   if (radius > 8) radius = 8;

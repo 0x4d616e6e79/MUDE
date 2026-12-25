@@ -1367,6 +1367,7 @@ static int char_act(lua_State *L)
   script *s = script_of(L);
   world *w = need_world(L);
   request q;
+  static const char *const names[] = { "action", "direction", "distance", "filter", "target", "data", NULL };
   int opts = 2, allowed;
   size_t n;
   const char *name;
@@ -1383,6 +1384,7 @@ static int char_act(lua_State *L)
     if (lua_getfield(L, 2, "action") != LUA_TSTRING) return luaL_error(L, "act needs an action = \"name\"");
   }
   luaL_checktype(L, opts, LUA_TTABLE);
+  only_options(L, opts, names, "act");
   name = lua_tolstring(L, -1, &n);
   q.activity = activity_find(w, name, n);
   if (q.activity != ACT_UNKNOWN && q.activity < ACT_BUILT_IN) return luaL_error(L, "'%s' is emitted by the server itself", name);

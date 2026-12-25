@@ -254,6 +254,25 @@ static void unwrap(lua_State *L, int idx) { if (is_frozen(L, idx)) lua_replace(L
 
 void table_inside(lua_State *L, int idx) { if (!is_frozen(L, idx)) lua_pushvalue(L, idx); }
 
+void only_options(lua_State *L, int idx, const char *const *names, const char *what)
+{
+  int i;
+  if (!lua_istable(L, idx)) return;
+  luaL_checkstack(L, 6, NULL);
+  table_inside(L, idx);
+  lua_pushnil(L);
+  while (lua_next(L, -2)) {
+    lua_pop(L, 1);
+    for (i = 0; names[i] && (lua_type(L, -1) != LUA_TSTRING || strcmp(lua_tostring(L, -1), names[i]) != 0); i++) { }
+    if (names[i]) continue;
+    lua_pushliteral(L, "");
+    for (i = 0; names[i]; i++) { lua_pushfstring(L, "%s%s%s", lua_tostring(L, -1), i ? ", " : "", names[i]); lua_remove(L, -2); }
+    (void)luaL_tolstring(L, -2, NULL);
+    luaL_error(L, "%s has no '%s', only: %s", what, lua_tostring(L, -1), lua_tostring(L, -2));
+  }
+  lua_pop(L, 1);
+}
+
 static int safe_rawset(lua_State *L)
 {
   luaL_checktype(L, 1, LUA_TTABLE);

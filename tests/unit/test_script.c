@@ -110,6 +110,50 @@ static void t_api_tour(void)
   stage_close(&g);
 }
 
+/* What authors mistype is found at once, and the message says what is right. */
+static void t_mistyped(void)
+{
+  static const char *const wrong[][2] = {
+    { "pc:box('x', { colour = 'red' })", "box has no 'colour', only: title, color, width, border, align" },
+    { "pc:box('x', { 'red' })", "box has no '1'" },
+    { "pc:box('x', { border = 'thick' })", "'thick' is not a border, only: none, line" },
+    { "pc:box('x', { border = {} })", "border must be text" },
+    { "pc:box('x', { align = 'middle' })", "'middle' is not an alignment, only: left, right, center" },
+    { "pc:box('x', 'red')", "table expected" },
+    { "text.box('x', { [pc] = 1 })", "box has no '" },
+    { "pc:table({ { 1 } }, { header = { 'a' } })", "table has no 'header', only: title, headers" },
+    { "pc:table({ { 1 } }, { align = 'right' })", "align must be a list" },
+    { "pc:table({ { 1 } }, { align = { 1 } })", "align must hold texts" },
+    { "pc:columns({ 'a' }, { widht = 1 })", "columns has no 'widht', only: width" },
+    { "pc:bar(1, 2, { colour = 'red' })", "bar has no 'colour'" },
+    { "pc:rule('x', { title = 'y' })", "rule has no 'title'" },
+    { "pc:ask('x', { hidden = true })", "ask has no 'hidden', only: default, max, timeout, secret" },
+    { "pc:ask_number('x', { minimum = 1 })", "ask_number has no 'minimum'" },
+    { "pc:menu('x', { 'a' }, { default = 1 })", "menu has no 'default'" },
+    { "pc:ask_lines('x', { min = 1 })", "ask_lines has no 'min'" },
+    { "pc:set_screen{ color = 16 }", "set_screen has no 'color'" },
+    { "pc:draw_map{ radius = 3 }", "draw_map has no 'radius', only: distance, at" },
+    { "pc:act{ action = 'x', range = 3 }", "act has no 'range'" },
+    { "pc:act('x', { dir = 'n' })", "act has no 'dir'" }
+  };
+  stage g;
+  size_t i;
+  open_basic(&g);
+  for (i = 0; i < ARRAY_LEN(wrong); i++) {
+    char code[300];
+    (void)snprintf(code, sizeof code, "local ok, e = pcall(function() %s end) pc:tell(tostring(ok) .. ' ' .. text.escape(tostring(e)))", wrong[i][0]);
+    CHECK_SEES(run(&g, code), "false");
+    { const char *seen = run(&g, code); char flat[600]; size_t k; for (k = 0; seen[k] && k + 1 < sizeof flat; k++) flat[k] = seen[k] == '\n' ? ' ' : seen[k]; flat[k] = 0; CHECK_SEES(flat, wrong[i][1]); }   /* long ones are wrapped */
+  }
+  /* The natural way to say yes and no, and nothing at all. */
+  CHECK_SEES(run(&g, "pc:box('inside', { border = true })"), "inside");
+  CHECK_TEXT(run(&g, "pc:table({ { 'a' } }, { title = 'You carry', border = 'ascii' })"), "You carry\n+---+\n| a |\n+---+");
+  CHECK_SEES(run(&g, "pc:tell(tostring(text.box('x', { border = true }) == text.box('x', { border = 'line' })))"), "true");
+  CHECK_SEES(run(&g, "pc:tell(tostring(text.table({ { 'x' } }, { border = false }) == text.table({ { 'x' } }, { border = 'none' })))"), "true");
+  CHECK_SEES(run(&g, "pc:tell(tostring(text.box('x', {}) == text.box('x')))"), "true");
+  stage_close(&g);
+}
+
 static void t_terminal(void)
 {
   stage g;
@@ -158,6 +202,20 @@ static void t_questions(void)
   CHECK_TEXT(type(&g, "4"), "Please choose one of the numbers.\nChoose 1-3: ");
   CHECK_TEXT(type(&g, "blu"), "42 2");
   CHECK_TEXT(run(&g, "pc:tell(tostring(pc:menu('Pick:', {})))"), "nil");
+  /* The way out is a line of its own, by number, by name, or with Enter; whatever else stands there. */
+  CHECK_TEXT(run(&g, "local v, i = pc:menu('Pick:', { 'Red', 'North' }, { cancel = 'Nothing' }) pc:tell(tostring(v) .. tostring(i))"), "Pick:\n 1) Red\n 2) North\n 3) Nothing\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "4"), "Please choose one of the numbers.\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "no"), "Please choose one of the numbers.\nChoose 1-3: ");
+  CHECK_TEXT(type(&g, "3"), "nilnil");
+  CHECK_SEES(run(&g, "local v, i = pc:menu('Pick:', { 'Red', 'North' }, { cancel = 'Nothing' }) pc:tell(tostring(v) .. tostring(i))"), "Choose 1-3: ");
+  CHECK_TEXT(type(&g, "noth"), "nilnil");
+  CHECK_SEES(run(&g, "local v, i = pc:menu('Pick:', { 'Red', 'North' }, { cancel = true }) pc:tell(tostring(v) .. tostring(i))"), " 3) Nothing\n");
+  CHECK_TEXT(type(&g, ""), "nilnil");
+  CHECK_SEES(run(&g, "local v, i = pc:menu('Pick:', { 'Red', 'North' }, { cancel = 'Nothing' }) pc:tell(tostring(v) .. tostring(i))"), "Choose 1-3: ");
+  CHECK_TEXT(type(&g, "2"), "North2");
+  CHECK_SEES(run(&g, "local v, i = pc:menu('Pick:', { 'Red' }, { cancel = false }) pc:tell(tostring(v) .. tostring(i))"), "Choose 1-1: ");
+  CHECK_TEXT(type(&g, ""), "Please choose one of the numbers.\nChoose 1-1: ");
+  CHECK_TEXT(type(&g, "1"), "Red1");
   CHECK_TEXT(run(&g, "pc:tell(pc:ask_lines('Write:'))"), "Write:\n> ");
   CHECK_TEXT(type(&g, "one"), "> ");
   CHECK_TEXT(type(&g, "two"), "> ");
@@ -864,6 +922,7 @@ const test_case suite_script[] = {
   { "values", t_values, T_PLAIN },
   { "stacks", t_stacks, T_PLAIN },
   { "api_tour", t_api_tour, T_PLAIN },
+  { "mistyped", t_mistyped, T_PLAIN },
   { "terminal", t_terminal, T_PLAIN },
   { "questions", t_questions, T_PLAIN },
   { "hangs_1", t_hangs_1, T_PLAIN },
