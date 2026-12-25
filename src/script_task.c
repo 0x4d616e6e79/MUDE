@@ -221,6 +221,7 @@ typedef struct running { script *s; task *t; int status, results; } running;
 
 static int trace_error(lua_State *L)
 {
+  const script *s = script_of(L);
   lua_State *co = lua_touserdata(L, 1);
   const char *msg = lua_type(co, -1) == LUA_TSTRING ? lua_tostring(co, -1) : NULL;
   if (!msg) {
@@ -229,7 +230,13 @@ static int trace_error(lua_State *L)
     lua_xmove(co, L, 1);
     msg = lua_pushfstring(L, "(the error is %s, not text)", shown(L, lua_gettop(L)));
   }
-  luaL_traceback(L, co, msg, 0);
+  /* It hit something else in the same moment: the log is to say why it really ended. */
+  if (s->tripped && !strstr(msg, "stopped: ")) {
+    size_t n = strlen(msg);
+    lua_pushlstring(L, msg, n < 200 ? n : 200);            /* the log cuts long lines */
+    msg = lua_pushfstring(L, "%s; stopped: %s", lua_tostring(L, -1), s->trip_text);
+  }
+  traceback(L, co, msg, 0);
   lua_setfield(L, LUA_REGISTRYINDEX, "mud.error");
   return 0;
 }
@@ -307,7 +314,7 @@ static int read_chargen(lua_State *L)
   only_options(L, 2, names, "what chargen returns");
   if (lua_getfield(L, 2, "name") != LUA_TSTRING) return luaL_error(L, "chargen must return a name");
   z = lua_tolstring(L, -1, &n);
-  if (!player_name_valid(z, n)) return luaL_error(L, "'%s' cannot be the name of a character", z);
+  if (!player_name_valid(z, n)) return luaL_error(L, "'%s' cannot be the name of a character", shown(L, -1));
   m->name = str_new(z, n);
   if (!m->name) return raise_err(L, ERR_NOMEM, "cannot create the character");
   if (lua_getfield(L, 2, "start") != LUA_TTABLE) return luaL_error(L, "chargen must return start = { x =, y =, z = }");
@@ -329,10 +336,13 @@ static int read_chargen(lua_State *L)
   }
   (void)lua_getfield(L, 2, "carries");
   e = to_supplies(L, 4, &m->supplies, &m->supply_count, &why);
-  if (e != ERR_OK) return luaL_error(L, "carries %s", e == ERR_ARG ? why : err_text(e));
+  if (e != ERR_OK) return luaL_error(L, "carries %s", e == ERR_NOMEM ? err_text(e) : why);
   for (i = 0; i < m->supply_count; i++) {
     const object *o = object_find(s->w, m->supplies[i].object->data, m->supplies[i].object->len);
-    if (!o || !o->has_def) return luaL_error(L, "carries names an object that does not exist");
+    if (!o || !o->has_def) {
+      lua_pushlstring(L, m->supplies[i].object->data, m->supplies[i].object->len);
+      return luaL_error(L, "carries names an object that does not exist: '%s'", shown(L, -1));
+    }
   }
   return 0;
 }
@@ -376,7 +386,7 @@ static err run_task(script *s, task *t)
   }
   if (e != ERR_OK) sorry(s, t);
   if (e == ERR_OK && r.status == LUA_YIELD && !t->dead) {
-    s->tripped = 0;
+    untrip(s);
     if (s->yielded == WAIT_ANSWER) {
       session *se = term_session(s, s->ask_whom);
       question *q = s->ask;
@@ -406,7 +416,7 @@ static err run_task(script *s, task *t)
     if (e == ERR_OK) {
       int top = lua_gettop(s->L);
       if (r.results == 0) lua_pushnil(t->co);
-      s->tripped = 0;
+      untrip(s);
       e = script_protected(s, s->L, read_chargen, t);
       if (e == ERR_OK) good = 1;
       else { take_error(s, s->L, top, path, what); sorry(s, t); }
@@ -689,7 +699,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   s->handler_depth--;
   s->events = live.up;
   if (s->tripped == 1) {                                   /* only this handler had to stop */
-    s->tripped = 0;
+    untrip(s);
     hook_on(s, L);
   }
   f->runs++;

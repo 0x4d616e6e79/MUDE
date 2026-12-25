@@ -275,7 +275,7 @@ int main(int argc, char **argv)
   }
   if (jobs_max == 0) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
-    jobs_max = n > 0 ? (unsigned long)n : 1;
+    jobs_max = n > 0 ? (unsigned long)n + (unsigned long)n / 2 : 1;       /* many tests wait for something */
   }
   running = calloc(jobs_max, sizeof *running);
   if (!running) return 2;

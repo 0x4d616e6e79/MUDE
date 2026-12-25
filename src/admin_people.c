@@ -821,7 +821,7 @@ const admin_command people_commands[] = {
   { "char", "rename", A_ASK, 2, 2, "<char> <new name>", "Changes its name.", "@char rename Bob Robert", prepare_char_rename, run_char_rename },
   { "char", "transfer", A_ASK | A_PASS, 2, 2, "<char> <account>", "Gives it to another account.", "@char transfer Bob Alice", prepare_transfer, run_transfer },
   { "char", "move", 0, 2, 4, "<char> <x> <y> <z>", "Moves it, whether it is in the world or not.", "@char move Bob 98 38 0", prepare_char_move, run_char_move },
-  { "char", "give", 0, 2, 3, "<char> <object> [count]", "Makes something that it then carries.", "@char give Bob gold 50", prepare_give, run_give },
+  { "char", "give", 0, 2, 3, "<char> <object> [count]", "Makes something that it then carries.", "@char give Bob dagger 2", prepare_give, run_give },
   { "char", "take", A_ASK, 2, 2, "<char> <ref>", "Deletes something that it carries.", "@char take Bob #1234", prepare_take, run_take },
   { "char", "delete", A_ASK | A_PASS, 1, 1, "<char>", "Deletes it with everything it has.", "@char delete Bob", prepare_char_delete, run_char_delete },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }

@@ -156,6 +156,7 @@ int must_stop(const script *s);
  * that a long loop can leave early; the script itself ends at its next instruction. */
 int script_work(script *s, size_t units);
 void trip(script *s, int level, const char *why);
+void untrip(script *s);
 void hook_on(script *s, lua_State *L);
 /* Runs a C function with a pointer under the limits of one command. */
 err script_protected(script *s, lua_State *L, lua_CFunction fn, void *arg);
@@ -163,6 +164,7 @@ void limits_begin(script *s);
 void limits_end(script *s);
 void note_error(script *s, const char *path, const char *what, const char *text, size_t n);
 int message_handler(lua_State *L);
+void traceback(lua_State *L, lua_State *co, const char *msg, int level);     /* pushes msg and the innermost calls */
 script_file *find_file(const file_set *f, const char *path);
 /* Makes a table and everything reachable from it read-only. */
 void freeze(lua_State *L, int idx);

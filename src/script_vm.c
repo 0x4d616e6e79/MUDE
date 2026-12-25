@@ -44,6 +44,7 @@ void trip(script *s, int level, const char *why)
 {
   if (level <= s->tripped) return;
   s->tripped = level;
+  s->steps.over = 1;
   s->trip_text = why;
   if (level == 2 && s->w->log.depth > 0 && s->w->doom == ERR_OK) s->w->doom = ERR_TIMEOUT;
 }
@@ -53,6 +54,8 @@ void hook_on(script *s, lua_State *L)
   s->hook_count = HOOK_EVERY;
   lua_sethook(L, on_hook, LUA_MASKCOUNT, HOOK_EVERY);
 }
+
+void untrip(script *s) { s->tripped = s->steps.over = 0; }
 
 static void on_hook(lua_State *L, lua_Debug *ar)
 {
@@ -110,7 +113,7 @@ static int on_tired(void *ctx, size_t units)
 void limits_begin(script *s)
 {
   s->running = 1;
-  s->tripped = 0;
+  untrip(s);
   s->trip_text = "";
   s->left_command = s->left_handler = (long)s->cfg->v[CFG_SCRIPT_COMMAND_INSTR];
   s->steps.left = (long)s->cfg->v[CFG_SCRIPT_PATTERN_STEPS];
@@ -124,7 +127,7 @@ void limits_begin(script *s)
 void limits_end(script *s)
 {
   s->running = 0;
-  s->tripped = 0;
+  untrip(s);
   s->cur = s->L;
   lua_sethook(s->L, NULL, 0, 0);
 }
@@ -163,12 +166,36 @@ void note_error(script *s, const char *path, const char *what, const char *text,
   log_script(LOG_ERROR, path ? path : "?", 0, text, n);
 }
 
+#define TRACE_LEVELS 20
+
+/* Lua's own traceback walks the whole stack for each line that it shows, which
+ * takes long when a function called itself for ever. */
+void traceback(lua_State *L, lua_State *co, const char *msg, int level)
+{
+  lua_Debug ar;
+  int n;
+  lua_pushstring(L, msg);
+  lua_pushliteral(L, "\nstack traceback:");
+  for (n = 0; lua_getstack(co, level + n, &ar); n++) {
+    if (n == TRACE_LEVELS) { lua_pushliteral(L, "\n\t..."); lua_concat(L, 2); break; }
+    (void)lua_getinfo(co, "Sln", &ar);
+    if (ar.currentline > 0) lua_pushfstring(L, "\n\t%s:%d: in ", ar.short_src, ar.currentline);
+    else lua_pushfstring(L, "\n\t%s: in ", ar.short_src);
+    if (*ar.what == 'm') lua_pushliteral(L, "the file");
+    else if (ar.name) lua_pushfstring(L, "%s '%s'", *ar.namewhat ? ar.namewhat : "function", ar.name);
+    else if (*ar.what == 'C') lua_pushliteral(L, "?");
+    else lua_pushfstring(L, "the function at line %d", ar.linedefined);
+    lua_concat(L, 3);
+  }
+  lua_concat(L, 2);                                        /* once, because msg can be long */
+}
+
 /* Adds where it happened. It must not run any script code itself. */
 int message_handler(lua_State *L)
 {
   const char *msg = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
   if (!msg) msg = lua_pushfstring(L, "(the error is %s, not text)", shown(L, 1));
-  if (script_of(L)->tripped == 0) luaL_traceback(L, L, msg, 1);
+  if (script_of(L)->tripped == 0) traceback(L, L, msg, 1);
   else lua_pushstring(L, msg);
   return 1;
 }
@@ -250,6 +277,7 @@ static int after_pcall(lua_State *L, int status, lua_KContext extra)
     if (status == LUA_ERRMEM) trip(s, 2, "there is no memory left for scripts");
     if (must_stop(s)) {                                   /* no script may catch this */
       const char *msg = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+      s->steps.over = 1;                                  /* and Lua need not ask at the next one */
       /* It hit something else in the same moment: the log is to say why it really ended. */
       if (s->tripped && status != LUA_ERRMEM && !strstr(msg, "stopped: ")) lua_pushfstring(L, "stopped: %s", s->trip_text);
       return lua_error(L);
@@ -325,7 +353,8 @@ void only_options(lua_State *L, int idx, const char *const *names, const char *w
     if (names[i]) continue;
     lua_pushliteral(L, "");
     for (i = 0; names[i]; i++) { lua_pushfstring(L, "%s%s%s", lua_tostring(L, -1), i ? ", " : "", names[i]); lua_remove(L, -2); }
-    luaL_error(L, "%s has no '%s', only: %s", what, shown(L, lua_gettop(L) - 1), lua_tostring(L, -2));
+    i = lua_type(L, -2) == LUA_TSTRING || lua_type(L, -2) == LUA_TNUMBER;
+    luaL_error(L, i ? "%s has no '%s', only: %s" : "%s has no place for %s, only: %s", what, shown(L, lua_gettop(L) - 1), lua_tostring(L, -2));
   }
   lua_pop(L, 1);
 }

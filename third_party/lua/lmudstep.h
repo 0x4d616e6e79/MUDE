@@ -9,6 +9,10 @@
 ** run out, the script is stopped at once. Work is for single operations that
 ** are only as long as their operands: every LMUD_LOOK bytes the host looks at
 ** the clock. That may happen anywhere, so 'look' must not raise an error.
+**
+** Once the host has set 'over', an error leaves the coroutine at once. To
+** stop at each pcall on the way takes time that grows with the square of
+** their number, and nobody would look at the clock.
 */
 
 #ifndef lmudstep_h
@@ -21,9 +25,13 @@ typedef struct lmud_steps {
   void (*tripped) (lua_State *L);     /* must raise a Lua error */
   size_t work;                        /* bytes since the last look */
   void (*look) (lua_State *L);        /* must set 'work' to 0 */
+  int over;                           /* no pcall of a coroutine may catch */
 } lmud_steps;
 
 #define LMUD_LOOK	8388608u
+
+/* work for each call that is passed on a walk over the stack */
+#define LMUD_CALL	16
 
 /* longer texts are not numbers, whatever they hold */
 #define LMUD_NUMERAL	1000
@@ -40,5 +48,7 @@ typedef struct lmud_steps {
 #define lmud_work(L,n) \
   { lmud_steps *ms_ = lmud_getsteps(L); \
     if (ms_ != 0 && (ms_->work += (size_t)(n)) > LMUD_LOOK) ms_->look(L); }
+
+#define lmud_over(L)	(lmud_getsteps(L) != 0 && lmud_getsteps(L)->over)
 
 #endif

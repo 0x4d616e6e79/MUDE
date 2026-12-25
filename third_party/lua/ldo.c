@@ -22,6 +22,7 @@
 #include "lfunc.h"
 #include "lgc.h"
 #include "lmem.h"
+#include "lmudstep.h"  /* MUD patch */
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lparser.h"
@@ -276,10 +277,13 @@ int luaD_growstack (lua_State *L, int n, int raiseerror) {
 static int stackinuse (lua_State *L) {
   CallInfo *ci;
   int res;
+  size_t calls = 0;  /* MUD patch */
   StkId lim = L->top.p;
   for (ci = L->ci; ci != NULL; ci = ci->previous) {
     if (lim < ci->top.p) lim = ci->top.p;
+    calls++;
   }
+  lmud_work(L, calls * LMUD_CALL);  /* MUD patch */
   lua_assert(lim <= L->stack_last.p + EXTRA_STACK);
   res = cast_int(lim - L->stack.p) + 1;  /* part of stack in use */
   if (res < LUA_MINSTACK)
@@ -298,8 +302,10 @@ static int stackinuse (lua_State *L) {
 ** will be reduced to a "regular" size.
 */
 void luaD_shrinkstack (lua_State *L) {
-  int inuse = stackinuse(L);
-  int max = (inuse > LUAI_MAXSTACK / 3) ? LUAI_MAXSTACK : inuse * 3;
+  int inuse, max;
+  if (lmud_over(L)) return;  /* MUD patch: the collector does it later */
+  inuse = stackinuse(L);
+  max = (inuse > LUAI_MAXSTACK / 3) ? LUAI_MAXSTACK : inuse * 3;
   /* if thread is currently not handling a stack overflow and its
      size is larger than maximum "reasonable" size, shrink it */
   if (inuse <= LUAI_MAXSTACK && stacksize(L) > max) {
@@ -753,7 +759,9 @@ static void unroll (lua_State *L, void *ud) {
 */
 static CallInfo *findpcall (lua_State *L) {
   CallInfo *ci;
+  if (lmud_over(L)) return NULL;  /* MUD patch */
   for (ci = L->ci; ci != NULL; ci = ci->previous) {  /* search for a pcall */
+    lmud_work(L, LMUD_CALL);  /* MUD patch */
     if (ci->callstatus & CIST_YPCALL)
       return ci;
   }

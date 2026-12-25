@@ -94,7 +94,7 @@ static void t_mistyped(void)
     { "pc:box('x', { border = {} })", "border must be text" },
     { "pc:box('x', { align = 'middle' })", "'middle' is not an alignment, only: left, right, center" },
     { "pc:box('x', 'red')", "table expected" },
-    { "text.box('x', { [pc] = 1 })", "box has no '" },
+    { "text.box('x', { [pc] = 1 })", "box has no place for a character" },
     { "pc:table({ { 1 } }, { header = { 'a' } })", "table has no 'header', only: title, headers" },
     { "pc:table({ { 1 } }, { align = 'right' })", "align must be a list" },
     { "pc:table({ { 1 } }, { align = { 1 } })", "align must hold texts" },
@@ -238,7 +238,7 @@ static void t_chains(void)
 static int by_a_limit(void)
 {
   static const char *const reasons[] = {
-    "stopped: ", "not enough memory", "limit reached", "out of memory", "timed out", "C stack overflow", ": full", "nested too deep"
+    "stopped: ", "not enough memory", "limit reached", "out of memory", "timed out", "stack overflow", ": full", "nested too deep"
   };
   buffer b;
   size_t i;
@@ -533,7 +533,7 @@ static void t_loading(void)
     { "objects/x.lua", "object { id = 'x', carries = { 'x' } }", "holds itself" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handler = 'no' }", "must define function no" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handlr = 'no' }", "listen has no 'handlr'" },
-    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'no' }", "not a good scope" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'no' }", "scope must be self, here, reach or a number of cells" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 99, handler = 'no' }", "scope" },
     { "objects/x.lua", "object { id = 'x' } while true do end", "stopped" },
     { "objects/x.lua", "object { id = 'x' } local t = {} while true do t[#t + 1] = ('x'):rep(100000) end", "objects/x.lua: " },

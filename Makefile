@@ -31,9 +31,9 @@ INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
 CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
           -Wstrict-prototypes -Wmissing-prototypes \
-          -D_POSIX_C_SOURCE=200809L -MMD -MP $(INC)
+          -D_POSIX_C_SOURCE=200809L -MD -MP $(INC)
 VFLAGS := -O2 -g -w -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
-          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX $(INC)
+          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX -MD -MP $(INC)
 LDLIBS := -lm -lpthread
 
 ifeq ($(MODE),debug)
@@ -64,11 +64,11 @@ $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 $(B)/soak: $(B)/tests/soak/soak.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(V)/%.o: third_party/%.c
+$(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(VFLAGS) -c $< -o $@
 
-$(B)/%.o: %.c
+$(B)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -89,4 +89,4 @@ soak:
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)

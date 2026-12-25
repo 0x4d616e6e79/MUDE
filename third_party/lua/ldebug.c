@@ -21,6 +21,7 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "lmudstep.h"  /* MUD patch */
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -158,7 +159,7 @@ LUA_API int lua_gethookcount (lua_State *L) {
 
 
 LUA_API int lua_getstack (lua_State *L, int level, lua_Debug *ar) {
-  int status;
+  int status, from = level;
   CallInfo *ci;
   if (level < 0) return 0;  /* invalid (negative) level */
   lua_lock(L);
@@ -169,6 +170,7 @@ LUA_API int lua_getstack (lua_State *L, int level, lua_Debug *ar) {
     ar->i_ci = ci;
   }
   else status = 0;  /* no such level */
+  lmud_work(L, (size_t)(from - level) * LMUD_CALL);  /* MUD patch */
   lua_unlock(L);
   return status;
 }

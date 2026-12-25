@@ -17,12 +17,17 @@
 #define HELP_MAX 65536u
 #define BASE_MAX 1000u                 /* values of one object */
 
+#define PROBLEM_MAX 400u
+
 void add_problem(script *s, const char *path, const char *text)
 {
-  const char *end = strchr(text, '\n');                   /* without the traceback */
+  const char *end = strstr(text, "\nstack traceback:");
+  size_t n = end ? (size_t)(end - text) : strlen(text), cut = PROBLEM_MAX;
   if (!s->problems) return;
   if (strncmp(text, path, strlen(path)) != 0) { buf_add_z(s->problems, path); buf_add_z(s->problems, ": "); }
-  log_escape(s->problems, text, end ? (size_t)(end - text) : strlen(text));
+  while (n > PROBLEM_MAX && cut > PROBLEM_MAX - 4 && ((unsigned char)text[cut] & 0xC0) == 0x80) cut--;       /* not inside a character */
+  log_escape(s->problems, text, n > PROBLEM_MAX ? cut : n);
+  if (n > PROBLEM_MAX) buf_add_z(s->problems, "...");
   buf_add_c(s->problems, '\n');
 }
 
@@ -151,17 +156,18 @@ static int l_object(lua_State *L)
   f->has_object = 1;
   if (lua_getfield(L, 1, "id") != LUA_TSTRING) return luaL_error(L, "object needs an id = \"name\"");
   z = lua_tolstring(L, -1, &n);
-  if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good id: use small letters, digits and _", z);
+  if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good id: use small letters, digits and _", shown(L, -1));
   if (strlen(f->path) != n + 12 || memcmp(f->path + 8, z, n) != 0) return luaL_error(L, "the id is '%s', but the file is %s", z, f->path);
   f->object_name = str_new(z, n);
   if (!f->object_name) return raise_err(L, ERR_NOMEM, "cannot load the object");
   if (lua_getfield(L, 1, "tags") != LUA_TNIL) {
-    luaL_checktype(L, -1, LUA_TTABLE);
+    need_option(L, lua_istable(L, -1), "tags", "a list of names");
     count = luaL_len(L, -1);
+    if (count > (lua_Integer)ARRAY_LEN(s->tags)) return luaL_error(L, "an object can have at most %d tags", (int)ARRAY_LEN(s->tags));
     for (k = 1; k <= count; k++) {
       if (lua_geti(L, -1, k) != LUA_TSTRING) return luaL_error(L, "tags must be a list of names");
       z = lua_tolstring(L, -1, &n);
-      if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", z);
+      if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", shown(L, -1));
       d->tags |= tag_for(L, z, n);
       lua_pop(L, 1);
     }
@@ -177,7 +183,7 @@ static int l_object(lua_State *L)
     d->owns = CONT_LOCATION;
   }
   e = to_supplies(L, d->owns == CONT_CHARACTER ? 2 : 3, &d->supplies, &d->supply_count, &why);
-  if (e != ERR_OK) return luaL_error(L, "%s %s", d->owns == CONT_CHARACTER ? "carries" : "holds", e == ERR_ARG ? why : err_text(e));
+  if (e != ERR_OK) return luaL_error(L, "%s %s", d->owns == CONT_CHARACTER ? "carries" : "holds", e == ERR_NOMEM ? err_text(e) : why);
   /* Everything else is a shared value. */
   lua_settop(L, 1);
   lua_newtable(L);
@@ -190,7 +196,7 @@ static int l_object(lua_State *L)
     z = lua_tolstring(L, -2, &n);
     for (i = 0; i < ARRAY_LEN(own); i++) skip |= strcmp(own[i], z) == 0;
     if (!skip) {
-      if (reserved_name(L, z, n)) return luaL_error(L, "'%s' already means something on every reference; use another name", z);
+      if (reserved_name(L, z, n)) return luaL_error(L, "'%s' already means something on every reference; use another name", shown(L, -2));
       check_base_value(L, z);
       lua_pushvalue(L, -2);
       lua_pushvalue(L, -2);
@@ -199,8 +205,7 @@ static int l_object(lua_State *L)
     lua_pop(L, 1);
   }
   e = to_values(L, base, BASE_MAX, &d->base);
-  if (e == ERR_ARG) return luaL_error(L, "a value of the object cannot be stored: use true, false, numbers, text and tables of these");
-  need_err(L, e, "cannot load the object");
+  if (e != ERR_OK) return raise_value(L, e, "the values of the object");
   for (i = 0; d->base && i < d->base->count; i++) need_err(L, value_allowed(s->w, &d->base->e[i].val), "a value of the object is too large");
   d->script = f;
   return 0;
@@ -208,12 +213,12 @@ static int l_object(lua_State *L)
 
 /* listen { } --------------------------------------------------------------- */
 
-static int one_of(lua_State *L, const char *key, const char *const *names)
+static int one_of(lua_State *L, const char *key, const char *const *names, const char *what)
 {
   int i;
-  const char *z = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "?";
+  const char *z = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
   for (i = 0; names[i]; i++) if (strcmp(z, names[i]) == 0) return i;
-  luaL_error(L, "'%s' is not a good %s", z, key);
+  need_option(L, 0, key, what);
   return 0;
 }
 
@@ -235,7 +240,7 @@ static int l_listen(lua_State *L)
   if (d->listener_count >= 64) return luaL_error(L, "too many listeners");
   if (lua_getfield(L, 1, "activity") != LUA_TSTRING) return luaL_error(L, "listen needs an activity = \"name\"");
   z = lua_tolstring(L, -1, &n);
-  if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good name for an activity", z);
+  if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good name for an activity", shown(L, -1));
   need_err(L, activity_add(s->w, z, n, &l.activity), "cannot listen");
   l.scope = SCOPE_REACH;
   if (lua_getfield(L, 1, "scope") == LUA_TNUMBER) {
@@ -245,15 +250,16 @@ static int l_listen(lua_State *L)
     l.cells = (uint8_t)c;
   } else if (!lua_isnil(L, -1)) {
     static const uint8_t codes[] = { SCOPE_REACH, SCOPE_SELF, SCOPE_HERE };
-    l.scope = codes[one_of(L, "scope", scopes)];
+    l.scope = codes[one_of(L, "scope", scopes, "self, here, reach or a number of cells")];
   }
   if (lua_getfield(L, 1, "actor") != LUA_TNIL) {
     static const uint8_t codes[] = { ACTOR_ANY, ACTOR_PC, ACTOR_NPC };
-    l.actor = codes[one_of(L, "actor", actors)];
+    l.actor = codes[one_of(L, "actor", actors, "any, pc or npc")];
   }
   if (lua_getfield(L, 1, "actor_tag") != LUA_TNIL) {
-    z = luaL_checklstring(L, -1, &n);
-    if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", z);
+    need_option(L, lua_type(L, -1) == LUA_TSTRING, "actor_tag", "the name of a tag");
+    z = lua_tolstring(L, -1, &n);
+    if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good tag", shown(L, -1));
     l.actor_tag = tag_for(L, z, n);
   }
   if (lua_getfield(L, 1, "handler") != LUA_TSTRING) return luaL_error(L, "listen needs a handler = \"function name\"");
@@ -293,20 +299,21 @@ static int l_command(lua_State *L)
     c->level = (int64_t)lua_tointeger(L, -1);
   }
   if (lua_getfield(L, 1, "help") != LUA_TNIL) {
-    z = luaL_checklstring(L, -1, &len);
+    need_option(L, lua_type(L, -1) == LUA_TSTRING, "help", "text");
+    z = lua_tolstring(L, -1, &len);
     if (len > HELP_MAX) return luaL_error(L, "help can have at most %d bytes", (int)HELP_MAX);
     c->help = str_new(z, len);
     if (!c->help) return raise_err(L, ERR_NOMEM, "cannot load the command");
   }
   if (lua_getfield(L, 1, "aliases") == LUA_TNIL) return 0;
-  luaL_checktype(L, -1, LUA_TTABLE);
+  need_option(L, lua_istable(L, -1), "aliases", "a list of words");
   n = luaL_len(L, -1);
   if (n > ALIASES_MAX) return luaL_error(L, "a command can have at most %d aliases", (int)ALIASES_MAX);
   for (i = 1; i <= n; i++) {
     str *a;
     if (lua_geti(L, -1, i) != LUA_TSTRING) return luaL_error(L, "aliases must be a list of words");
     z = lua_tolstring(L, -1, &len);
-    if (!command_name_valid(z, len)) return luaL_error(L, "'%s' cannot be an alias", z);
+    if (!command_name_valid(z, len)) return luaL_error(L, "'%s' cannot be an alias", shown(L, -1));
     a = str_new(z, len);
     if (!a) return raise_err(L, ERR_NOMEM, "cannot load the command");
     c->aliases[c->alias_count++] = a;
@@ -346,7 +353,7 @@ static int l_use(lua_State *L)
   if (n > 4 && memcmp(z + n - 4, ".lua", 4) == 0) n -= 4;
   if (n < 5 || n > 100 || memcmp(z, "lib/", 4) != 0) return luaL_error(L, "use needs a path such as \"lib/combat\"");
   for (i = 4; i < n; i++)
-    if (!((z[i] >= 'a' && z[i] <= 'z') || (z[i] >= '0' && z[i] <= '9') || z[i] == '_')) return luaL_error(L, "'%s' is not a good path", z);
+    if (!((z[i] >= 'a' && z[i] <= 'z') || (z[i] >= '0' && z[i] <= '9') || z[i] == '_')) return luaL_error(L, "'%s' is not a good path", shown(L, 1));
   (void)snprintf(path, sizeof path, "%.*s.lua", (int)n, z);
   f = s->staging ? find_file(&s->staged, path) : NULL;
   if (f && f->busy) return luaL_error(L, "%s and this file use each other", path);
@@ -382,7 +389,10 @@ static int find_function(lua_State *L, int env, const char *name, int needed)
   t = lua_rawget(L, env);
   if (t == LUA_TFUNCTION) return luaL_ref(L, LUA_REGISTRYINDEX);
   lua_pop(L, 1);
-  if (needed || t != LUA_TNIL) luaL_error(L, "this file must define function %s", name);
+  if (needed || t != LUA_TNIL) {
+    lua_pushstring(L, name);
+    luaL_error(L, "this file must define function %s", shown(L, -1));
+  }
   return LUA_NOREF;
 }
 
@@ -499,6 +509,7 @@ err load_file(script *s, const char *path, int kind, script_file **out)
   r.f = f;
   r.text = text;
   r.n = n;
+  if (n >= 3 && memcmp(text, "\xef\xbb\xbf", 3) == 0) { r.text += 3; r.n -= 3; }  /* the mark that some editors begin a file with */
   s->opening = f;
   e = script_protected(s, L, run_file, &r);
   s->opening = before;
@@ -726,7 +737,11 @@ static int place_tags(script *s)
   for (slot = 0, k = 0; k < s->tag_count; k++) {
     if (!todo[k]) continue;
     while (slot < ARRAY_LEN(s->tags) && s->tags_next[slot]) slot++;
-    if (slot == ARRAY_LEN(s->tags)) { add_problem(s, "objects", "there can be at most 64 different tags"); return 1; }
+    if (slot == ARRAY_LEN(s->tags)) {
+      for (i = 0; i + 1 < s->staged.count && !(def_tags(&s->staged.v[i]->def) >> k & 1u); i++) { }
+      add_problem(s, s->staged.v[i]->path, "there can be at most 64 different tags");
+      return 1;
+    }
     s->tag_slot[k] = (unsigned char)slot;
     s->tags_next[slot] = s->tags[k];
   }

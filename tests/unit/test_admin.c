@@ -1286,6 +1286,158 @@ static void t_garbage(void)
   game_close(&g);
 }
 
+/* Every command with one hostile word in every place, asked and agreed to. */
+static const char *const hostile_words[] = {
+  "", "0", "-1", "99999999999999999999", "1e999", "%n%s%x", "{bold}{", "\"", "'; DROP TABLE accounts; --", "../../../etc/passwd",
+  "\303\251\033[2J", "boss", "me", "here", "*", "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+};
+#define ORDERS 100                                         /* at least as many as there are commands */
+
+static void order(game *g, client *c, const char *line, int agree)
+{
+  static const char *const bad[] = { "(null)", "%s", "%lu", "nil value", "SQL", "sqlite", "constraint" };
+  size_t i, k;
+  int turn;
+  buf_clear(&c->in);
+  client_send(c, line, strlen(line));
+  SEND(c, "\r\n");
+  for (turn = 0; turn < 4; turn++) {
+    rounds(g, 2);
+    for (i = 0; i < 1500; i++) {                           /* until it is over, or asks something */
+      client_read(c);
+      if (c->eof || !running(g) || client_saw(c, "Type yes to do it: ") || client_saw(c, "Your password: ")) break;
+      server_round(g->v, 2);
+    }
+    if (i == 1500) { fprintf(stderr, "  %s\n  %.*s\n", line, (int)c->in.len, c->in.data); CHECK(0); }
+    time_test_advance_ms(300);
+    rounds(g, 2);
+    client_read(c);
+    if (c->eof || turn == 3) break;
+    if (client_saw(c, "Type yes to do it: ")) { buf_clear(&c->in); if (agree) SEND(c, "yes\r\n"); else SEND(c, "no\r\n"); }
+    else if (client_saw(c, "Your password: ")) { buf_clear(&c->in); SEND(c, PASS "\r\n"); }
+    else if (client_saw(c, "q to stop")) { buf_clear(&c->in); SEND(c, "q\r\n"); }
+    else break;
+  }
+  CHECK(c->in.len > 0 || c->eof);
+  if (getenv("MUD_MESSAGES")) {
+    FILE *f = fopen(getenv("MUD_MESSAGES"), "a");
+    if (f) { (void)fprintf(f, "%s => %.*s\n", line, (int)c->in.len, c->in.data); (void)fclose(f); }
+  }
+  for (i = 0; i < ARRAY_LEN(bad); i++) {
+    if (!client_saw(c, bad[i]) || strstr(line, bad[i]) || strstr(line, "help") || strstr(line, "@log") || strstr(line, "@ref")) continue;
+    fprintf(stderr, "  %s\n  %.*s\n", line, (int)c->in.len, c->in.data);
+    test_failed(__FILE__, __LINE__, "the answer is for people");
+  }
+  for (k = 0; k < CFG_COUNT; k++) if (!config_needs_restart((config_id)k)) server_admin(g->v)->cfg->v[k] = g->cfg.v[k];
+}
+
+/* The real game, with the people that @help talks about. */
+static void famous_world(game *g, client *me, client *alice, client *bob)
+{
+  game_config(g);
+  g->cfg.v[CFG_SESSION_IDLE_SEC] = 100000000;
+  CHECK_OK(game_open(g));
+  server_admin(g->v)->stop = count_stop;
+  join(g, me, "1", "boss");
+  hang_up(g, me);
+  make_admin(g, "boss");
+  sign_in(g, me, "boss");
+  expect(g, me, "1", " > ");
+  join(g, alice, "1", "alice");
+  join(g, bob, "2", "bob");
+}
+
+/* An example for each command, with a reference and a session that exist. */
+static const admin_command *example_line(game *g, size_t i, char out[300])
+{
+  char text[300], *p;
+  const admin_command *c = command_line(i, text);
+  const pc *bob = player(g, "bob");
+  if (!c) return NULL;
+  p = strstr(text, "#1234");
+  if (p) (void)snprintf(out, 300, "%.*s#%lu%s", (int)(p - text), text, UL(bob->body->first->by_id.id), p + 5);
+  else if (strcmp(text, "@session show 12") == 0) (void)snprintf(out, 300, "@session show %lu", UL(newest(g)->id));
+  else strcpy(out, text);
+  return c;
+}
+
+/* What @help shows as an example works just like that. */
+static void t_examples(void)
+{
+  static const char *const wrong[] = { "Usage: ", "There is no ", "There are no ", "is not ", "Nothing was ", "Something went wrong", "failed", "must be", "cannot", "no such" };
+  /* These have nothing to work on in a new world. */
+  static const char *const empty[] = { "@account list locked", "@account unlock", "@account unmute", "@script enable", "@script errors", "@ban", "@backup", "@map check", "@shutdown cancel", "@restart cancel", "@config reload", "@session unwatch",
+    "@motd", "@maintenance off", "@account create", "@audit", "@ref unset", "@object delete", "@log", "@session release", "@session list", "@stats", "@object list" };
+  game g;
+  client me, alice, bob;
+  char line[300];
+  size_t i;
+  famous_world(&g, &me, &alice, &bob);
+  if (example_line(&g, test_row(), line)) {
+    order(&g, &me, line, 1);
+    for (i = 0; i < ARRAY_LEN(empty) && strncmp(line, empty[i], strlen(empty[i])) != 0; i++) continue;
+    if (i == ARRAY_LEN(empty)) for (i = 0; i < ARRAY_LEN(wrong); i++) if (client_saw(&me, wrong[i])) {
+      fprintf(stderr, "  %s\n  %.*s\n", line, (int)me.in.len, me.in.data);
+      test_failed(__FILE__, __LINE__, "the example works");
+    }
+  }
+  settle(&g);
+  client_close(&me);
+  client_close(&alice);
+  client_close(&bob);
+  game_close(&g);
+}
+
+static void t_orders(void)
+{
+  size_t row = test_row() / ARRAY_LEN(hostile_words), i, k, n, words;
+  const char *bad = hostile_words[test_row() % ARRAY_LEN(hostile_words)];
+  char example[300], line[900], why[200];
+  game g;
+  client me, other, third;
+  size_t start[20];
+  if (!command_line(row, example)) return;
+  CHECK(!command_line(ORDERS, line));
+  if (test_row() % 2) {
+    famous_world(&g, &me, &third, &other);
+    (void)example_line(&g, row, example);
+    client_close(&third);
+  } else {
+    bag_content(&g);
+    g.cfg.v[CFG_SESSION_IDLE_SEC] = 100000000;
+    CHECK_OK(game_open(&g));
+    server_admin(g.v)->stop = count_stop;
+    boss_plays(&g, &me, "boss");
+    boss_plays(&g, &other, "carl");
+  }
+  for (words = 0, i = 0; example[i] && words < 20; i++) if (example[i] != ' ' && (i == 0 || example[i - 1] == ' ')) start[words++] = i;
+  for (i = 0; i <= words + 1; i++) {
+    int agree = (int)((i + test_row()) & 1);
+    if (i == words + 1) (void)snprintf(line, sizeof line, "%s", example);
+    else if (i == words) (void)snprintf(line, sizeof line, "%s %s %s %s", example, bad, bad, bad);
+    else {
+      k = start[i];
+      n = strcspn(example + k, " ");
+      (void)snprintf(line, sizeof line, "%.*s%s%s", (int)k, example, bad, example + k + n);
+      if (i == 0) (void)snprintf(line, sizeof line, "@%s%s", bad, example + n);
+    }
+    if (me.eof) break;                                     /* it may well shut itself out */
+    order(&g, &me, line, agree);
+    if (!world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  %s: %s\n", line, why); CHECK(0); }
+  }
+  settle(&g);
+  CHECK(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100") > 0);
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE target LIKE '%teapots%' OR action LIKE '%teapots%'"), 0);
+  server_admin(g.v)->sn->closed = 0;
+  client_close(&me);
+  client_close(&other);
+  time_test_advance_ms(130000);
+  rounds(&g, 10);
+  sign_up(&g, &me, "dora");                                /* it still serves */
+  client_close(&me);
+  game_close(&g);
+}
+
 /* The admin goes at every point of a long command. What was begun ends well, and nothing else begins. */
 static void t_gone(void)
 {
@@ -1749,6 +1901,8 @@ const test_case suite_admin[] = {
   { "backup", t_backup, T_PLAIN },
   { "backup_fails", t_backup_fails, T_PLAIN },
   { "garbage", t_garbage, T_LONG },
+  { "examples", t_examples, T_ROWS(ORDERS) },
+  { "orders", t_orders, T_ROWS(ORDERS * ARRAY_LEN(hostile_words)) },
   { "gone", t_gone, T_PLAIN },
   { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },
   { "saving_fails", t_saving_fails, T_PLAIN },

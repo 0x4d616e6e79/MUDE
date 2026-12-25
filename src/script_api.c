@@ -325,7 +325,7 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
   table_inside(L, idx);
   list = lua_gettop(L);
   n = (lua_Integer)lua_rawlen(L, list);
-  if (n > 1000) { lua_settop(L, top); return ERR_LIMIT; }
+  if (n > 1000) { *why = "can have at most 1000 entries"; lua_settop(L, top); return ERR_LIMIT; }
   if (n == 0) { lua_settop(L, top); return ERR_OK; }
   v = mem_zalloc(MEM_WORLD, (size_t)n * sizeof *v);
   if (!v) { lua_settop(L, top); return ERR_NOMEM; }
@@ -343,11 +343,19 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
       lua_pushliteral(L, "count");
       lua_rawget(L, item);
       e = to_mods(L, item + 2, &v[i].mods);
-      if (e == ERR_ARG) *why = "has values that cannot be stored, or a name that is taken";
-      if (lua_rawlen(L, item) > 2) e = ERR_ARG;            /* most likely a count without its name */
+      if (e != ERR_OK) {
+        script *s = script_of(L);
+        char text[sizeof s->why];
+        strcpy(text, s->why);
+        (void)snprintf(s->why, sizeof s->why, "has a wrong value: %.100s", text);
+        *why = s->why;
+      }
+      if (e == ERR_OK && lua_rawlen(L, item) > 2) e = ERR_ARG;            /* most likely a count without its name */
       if (!lua_isnil(L, item + 3)) {
         lua_Integer c = lua_isinteger(L, item + 3) ? lua_tointeger(L, item + 3) : 0;
-        if (c < 1 || c > 1000000) e = ERR_ARG; else v[i].count = (uint32_t)c;
+        if (e != ERR_OK) { }
+        else if (c >= 1 && c <= 1000000) v[i].count = (uint32_t)c;
+        else { e = ERR_ARG; *why = "has a count that is not a whole number from 1 to 1000000"; }
       }
       lua_settop(L, item + 1);
     }

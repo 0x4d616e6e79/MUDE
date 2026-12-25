@@ -291,7 +291,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 
 The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
 
-Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line. A reloaded library is replaced in every file that uses it.
+A file is UTF-8 text; the mark that some editors put at its start is skipped. Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line, each with its file and at most 400 characters. A reloaded library is replaced in every file that uses it.
 
 Loading the path of a file that is gone takes it out of the game, unless another file still needs it: an object that something else carries or holds, or a library that another file uses while it loads. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times `script.command_ms`.
 
@@ -394,6 +394,7 @@ A handler or command must not be able to run for long. That takes all of these l
 | Wall-clock deadline per command | Checked in the same hook |
 | Total Lua memory | The allocator passed to `lua_newstate` |
 | Largest single block, 4 MiB | The same allocator; keeps any one string operation short |
+| Lua stack, 50,000 values | Patched into `luaconf.h`. A function that calls itself for ever gets "stack overflow" and its line after some 16,000 calls; Lua's own limit is a million, which takes longer than a command may |
 | Work inside C library loops | A step counter patched into Lua's string and table libraries |
 | Work inside C between two hooks | A second counter, `work`, in units of about a nanosecond. Past 8 million the clock is looked at, wherever that is |
 
@@ -405,6 +406,8 @@ These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
 - **Some sizes need an end of their own**, because one call must not take long either. A numeral longer than 1,000 characters is not a number. Strings are compared by their bytes, not by `strcoll`. The text functions take 64 KiB at once, all cells together, and make at most 1 MiB. A value is measured while it is copied and refused as soon as it passes `value.bytes_max`: a table that contains itself twice, twenty levels deep, would otherwise become a million tables first.
 - **`xpcall` runs its message handler inside the hook.** When the count hook raises the error, Lua calls the script's handler at once, while hooks are switched off. `xpcall(function() while true do end end, function() while true do end end)` then never ends. Once a limit has tripped, no handler of a script is called.
 - **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. That is why the allocator counts as `work` too.
+- **Leaving many nested `pcall`s takes long.** At each one Lua walks over all the calls that are left: `local function f() return pcall(f) and pcall(f) end` held up the server for almost three seconds after its limit. Once a limit has tripped, an error therefore leaves the coroutine at once. Before that, walking over calls counts as `work`.
+- **A traceback of a deep stack is slow.** Lua's own walks the whole stack again for each line it shows: three quarters of a second after an endless recursion. Ours shows the innermost 20 calls.
 - **The counter may trip anywhere, so it raises nothing.** It sets the flag and asks for the hook at the next instruction, which raises the error where Lua allows it. If a script is catching errors at that moment, the log gets the reason of the limit, not the error caught last.
 
 The changes to Lua are `third_party/lua/mud-steps.patch`. The test `freeze.slow` holds a row for each way that was found: it is done for ever, and must end when its time is over.
@@ -1253,9 +1256,9 @@ INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
 CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
           -Wstrict-prototypes -Wmissing-prototypes \
-          -D_POSIX_C_SOURCE=200809L -MMD -MP $(INC)
+          -D_POSIX_C_SOURCE=200809L -MD -MP $(INC)
 VFLAGS := -O2 -g -w -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
-          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX $(INC)
+          -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DLUA_USE_POSIX -MD -MP $(INC)
 LDLIBS := -lm -lpthread
 
 ifeq ($(MODE),debug)
@@ -1286,11 +1289,11 @@ $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 $(B)/soak: $(B)/tests/soak/soak.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(V)/%.o: third_party/%.c
+$(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(VFLAGS) -c $< -o $@
 
-$(B)/%.o: %.c
+$(B)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1311,7 +1314,7 @@ soak:
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(VOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
 ```
 
 | Command | Does |
@@ -1335,9 +1338,20 @@ On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubu
 
 Tests exist to break the code. For every test that confirms normal behavior, write at least three that attack it.
 
-**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them; `--repeat n` runs each test n times, every time with the next seed. A test may have a table: then every row is a test of its own, `api.hostile.1551`.
+**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them; `--repeat n` runs each test n times, every time with the next seed. A test may have a table: then every row is a test of its own, `api.hostile.1551`. By default half as many tests again as there are cores run at once, because many of them wait for something.
 
 **The script API** has three suites that no new function may be missing from. `results` holds what each function answers, exactly. `api.hostile` gives each function every kind of wrong value in every argument and option: it must come back soon, leave the world whole, change nothing if it fails, and explain itself in a sentence that a script author understands. `api.inside` calls each function from everywhere a script can run: filters, comparisons, metamethods, loops, handlers, timers, the prompt.
+
+**Everything else that takes input** has tables too:
+
+| Suite | Gives |
+| --- | --- |
+| `door` | Each question the server ever asks, from the account name to a menu of a script: some 80 hostile lines, raw telnet, one byte at a time, and a connection that ends in mid-line. Nobody else may notice, nothing secret may reach a log, and nobody becomes an admin |
+| `admin.examples`, `admin.orders` | Every example of `@help` in the real game, where it must work, and every admin command with 16 hostile words in every place |
+| `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
+| `freeze` | Every way that was found to hold up the server |
+
+With `MUD_MESSAGES=file`, `files` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 
 **Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
 

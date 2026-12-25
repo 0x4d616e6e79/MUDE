@@ -200,16 +200,17 @@ static void t_timing(void)
   CHECK_OK(auth_open(&a, NULL));
   CHECK_OK(check_password(a, NULL, PASS, 1024, 2, 1, h));
   for (tries = 0; tries < 5; tries++) {
-    for (i = 0; i < N; i++) for (k = 0; k < 2; k++) {
+    for (i = 0; i < 2 * N; i++) {
       uint64_t start = time_mono_us();
+      k = (i ^ (i >> 1)) & 1;                              /* each goes first as often as the other */
       CHECK(check_password(a, k ? h : NULL, "not the right password", 1024, 2, 0, NULL) == ERR_DENIED);
-      t[k][i] = time_mono_us() - start;
+      t[k][i / 2] = time_mono_us() - start;
     }
     for (k = 0; k < 2; k++) qsort(t[k], N, sizeof t[k][0], by_size);
-    ratio = (double)t[0][N / 2] / (double)t[1][N / 2];
+    ratio = (double)t[0][N / 10] / (double)t[1][N / 10];   /* whatever else runs here only makes it slower */
     if (ratio > 0.95 && ratio < 1.05) break;               /* else the machine was busy with something else */
   }
-  if (tries == 5) fprintf(stderr, "  unknown account %lu us, wrong password %lu us\n", UL(t[0][N / 2]), UL(t[1][N / 2]));
+  if (tries == 5) fprintf(stderr, "  unknown account %lu us, wrong password %lu us\n", UL(t[0][N / 10]), UL(t[1][N / 10]));
   CHECK(tries < 5);
   auth_close(a);
 }

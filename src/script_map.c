@@ -97,8 +97,8 @@ static void read_legend(lua_State *L, block *b)
     y = &b->symbols[b->symbol_count++];
     y->cp = cp;
     e = to_supplies(L, lua_gettop(L), &y->things, &y->count, &why);
-    if (e != ERR_OK) luaL_error(L, "legend '%s' %s", z, e == ERR_ARG ? why : err_text(e));
-    if (y->count == 0 || y->count > THINGS_MAX) luaL_error(L, "legend '%s' needs a terrain and at most %d things on it", z, (int)THINGS_MAX - 1);
+    if (e != ERR_OK) luaL_error(L, "legend '%s' %s", shown(L, -2), e == ERR_NOMEM ? err_text(e) : why);
+    if (y->count == 0 || y->count > THINGS_MAX) luaL_error(L, "legend '%s' needs a terrain and at most %d things on it", shown(L, -2), (int)THINGS_MAX - 1);
     lua_pop(L, 1);
   }
   lua_pop(L, 1);
@@ -142,9 +142,9 @@ int make_map(lua_State *L)
   plan->v[plan->count++] = b;                             /* from here on the plan frees it */
   read_origin(L, b);
   if (lua_getfield(L, 1, "region") != LUA_TNIL) {
-    size_t n;
-    const char *z = luaL_checklstring(L, -1, &n);
-    if (n > VALUE_NAME_MAX) return luaL_error(L, "that is not the name of a region");
+    size_t n = 0;
+    const char *z = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &n) : NULL;
+    need_option(L, z && n <= VALUE_NAME_MAX, "region", "the name of an object");
     b->region = str_new(z, n);
     if (!b->region) return raise_err(L, ERR_NOMEM, "cannot read the map");
   }

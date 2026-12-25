@@ -25,6 +25,80 @@
    lua_pushboolean(L, lua_rawequal(L, 1, 2));
    return 1;
  }
+--- a/ldebug.c
++++ b/ldebug.c
+@@ -21,6 +21,7 @@
+ #include "ldebug.h"
+ #include "ldo.h"
+ #include "lfunc.h"
++#include "lmudstep.h"  /* MUD patch */
+ #include "lobject.h"
+ #include "lopcodes.h"
+ #include "lstate.h"
+@@ -158,7 +159,7 @@
+ 
+ 
+ LUA_API int lua_getstack (lua_State *L, int level, lua_Debug *ar) {
+-  int status;
++  int status, from = level;
+   CallInfo *ci;
+   if (level < 0) return 0;  /* invalid (negative) level */
+   lua_lock(L);
+@@ -169,6 +170,7 @@
+     ar->i_ci = ci;
+   }
+   else status = 0;  /* no such level */
++  lmud_work(L, (size_t)(from - level) * LMUD_CALL);  /* MUD patch */
+   lua_unlock(L);
+   return status;
+ }
+--- a/ldo.c
++++ b/ldo.c
+@@ -22,6 +22,7 @@
+ #include "lfunc.h"
+ #include "lgc.h"
+ #include "lmem.h"
++#include "lmudstep.h"  /* MUD patch */
+ #include "lobject.h"
+ #include "lopcodes.h"
+ #include "lparser.h"
+@@ -276,10 +277,13 @@
+ static int stackinuse (lua_State *L) {
+   CallInfo *ci;
+   int res;
++  size_t calls = 0;  /* MUD patch */
+   StkId lim = L->top.p;
+   for (ci = L->ci; ci != NULL; ci = ci->previous) {
+     if (lim < ci->top.p) lim = ci->top.p;
++    calls++;
+   }
++  lmud_work(L, calls * LMUD_CALL);  /* MUD patch */
+   lua_assert(lim <= L->stack_last.p + EXTRA_STACK);
+   res = cast_int(lim - L->stack.p) + 1;  /* part of stack in use */
+   if (res < LUA_MINSTACK)
+@@ -298,8 +302,10 @@
+ ** will be reduced to a "regular" size.
+ */
+ void luaD_shrinkstack (lua_State *L) {
+-  int inuse = stackinuse(L);
+-  int max = (inuse > LUAI_MAXSTACK / 3) ? LUAI_MAXSTACK : inuse * 3;
++  int inuse, max;
++  if (lmud_over(L)) return;  /* MUD patch: the collector does it later */
++  inuse = stackinuse(L);
++  max = (inuse > LUAI_MAXSTACK / 3) ? LUAI_MAXSTACK : inuse * 3;
+   /* if thread is currently not handling a stack overflow and its
+      size is larger than maximum "reasonable" size, shrink it */
+   if (inuse <= LUAI_MAXSTACK && stacksize(L) > max) {
+@@ -753,7 +759,9 @@
+ */
+ static CallInfo *findpcall (lua_State *L) {
+   CallInfo *ci;
++  if (lmud_over(L)) return NULL;  /* MUD patch */
+   for (ci = L->ci; ci != NULL; ci = ci->previous) {  /* search for a pcall */
++    lmud_work(L, LMUD_CALL);  /* MUD patch */
+     if (ci->callstatus & CIST_YPCALL)
+       return ci;
+   }
 --- a/lobject.c
 +++ b/lobject.c
 @@ -23,6 +23,7 @@
@@ -305,6 +379,17 @@
    for (i = 0; i < wanted && i < nextra; i++)
      setobjs2s(L, where + i, ci->func.p - nextra + i);
    for (; i < wanted; i++)   /* complete required results with nil */
+--- a/luaconf.h
++++ b/luaconf.h
+@@ -746,7 +746,7 @@
+ ** (It must fit into max(size_t)/32 and max(int)/2.)
+ */
+ #if LUAI_IS32INT
+-#define LUAI_MAXSTACK		1000000
++#define LUAI_MAXSTACK		50000  /* MUD patch: a stack overflow must come in time */
+ #else
+ #define LUAI_MAXSTACK		15000
+ #endif
 --- a/lutf8lib.c
 +++ b/lutf8lib.c
 @@ -19,6 +19,7 @@
