@@ -35,7 +35,7 @@ static void check_output(session *s)
 {
   if (buf_err(&s->out) != ERR_OK && !s->dead) {
     s->dead = 1;
-    log_info("session %lu does not read its output (%s)", UL(s->id), err_text(buf_err(&s->out)));
+    log_info("session %lu of %s does not read its output (%s)", UL(s->id), s->account[0] ? s->account : "nobody", err_text(buf_err(&s->out)));
   }
 }
 
@@ -140,9 +140,20 @@ void session_hide_typing(session *s, int hide)
   int was = s->tn.echo;
   telnet_hide_typing(&s->tn, hide, &s->out);
   /* The Enter key was not shown either. */
-  if (was && !hide) buf_add(&s->out, "\r\n", 2);
+  if (was && !hide && !telnet_typing_shown(&s->tn)) buf_add(&s->out, "\r\n", 2);
+  if (hide && !was) s->warned = 0;
+  session_check_hidden(s);
   check_output(s);
 }
+
+void session_check_hidden(session *s)
+{
+  if (!s->tn.echo || s->warned || !telnet_typing_shown(&s->tn)) return;
+  s->warned = 1;
+  session_tell_z(s, "{yellow}Careful: your program shows what you type here, so make sure that nobody is looking.{/}");
+}
+
+void session_log(const session *s) { log_context(s ? UL(s->id) : 0, s ? s->account : NULL); }
 
 void session_clear(session *s)
 {

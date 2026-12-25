@@ -17,7 +17,7 @@ typedef struct face {
 
 static const str *text_of(const value *v) { return v && v->kind == VAL_STR ? v->as.s : NULL; }
 
-/* The first character of a text value, if it can stand in a cell. */
+/* A text value that is one character which can stand in a cell. */
 static int take_glyph(const value *v, unsigned widest, face *f)
 {
   const str *s = text_of(v);
@@ -28,7 +28,7 @@ static int take_glyph(const value *v, unsigned widest, face *f)
   if (!s || s->len == 0) return 0;
   n = utf8_next(s->data, s->len, &cp, &valid);
   width = utf8_width(cp);
-  if (!valid || cp < 32 || cp == 127 || width == 0 || width > widest) return 0;
+  if (n != s->len || !valid || cp < 32 || cp == 127 || width == 0 || width > widest) return 0;
   f->glyph = s->data;
   f->len = (uint8_t)n;
   f->wide = width == 2;

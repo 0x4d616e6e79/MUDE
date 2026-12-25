@@ -67,6 +67,7 @@ static err import_as(stage *g, const char *name, int import, memory_of *m, const
   buf_init(&b, MEM_GENERAL, 0);
   e = script_map(g->s, name, import, m ? &h : NULL, &b);
   buf_add_c(&b, 0);
+  if (want && b.data && !strstr(b.data, want)) fprintf(stderr, "  not seen: %s\n", want);
   if (want && b.data) CHECK_SEES(b.data, want);
   buf_free(&b);
   return e;
@@ -309,7 +310,8 @@ static void t_bad_glyphs(void)
 {
   static const char *const bad[] = {
     "{ glyph = '' }", "{ glyph = '\\27[2J' }", "{ glyph = '\\n' }", "{ glyph = '\\xff\\xfb' }", "{ glyph = '\\u{301}' }",
-    "{ glyph = '\\u{1f37a}' }", "{ glyph = 7 }", "{ glyph = false }", "{ glyph_wide = '\\u{200d}' }", "{ glyph_wide = '\\0' }", "{ glyph = '\\127' }"
+    "{ glyph = '\\u{1f37a}' }", "{ glyph = 7 }", "{ glyph = false }", "{ glyph_wide = '\\u{200d}' }", "{ glyph_wide = '\\0' }", "{ glyph = '\\127' }",
+    "{ glyph = 'ab' }", "{ glyph = ' u' }", "{ glyph = 'e\\u{301}' }", "{ glyph = '{red}' }", "{ glyph_wide = 'ab' }", "{ glyph_wide = '\\u{1f37a}\\u{1f37a}' }", "{ glyph_wide = '\\u{1f37a} ' }"
   };
   stage g;
   size_t i;
@@ -330,12 +332,78 @@ static void t_bad_glyphs(void)
     stage_must_load(&g);
     (void)type(&g, "put");
   }
-  put(&g, "cup", "{ glyph = '{red}', color = 'nonsense} {clear' }", 0, 1);
+  put(&g, "cup", "{ glyph = '{', color = 'nonsense} {clear' }", 0, 1);
   CHECK_SEES(type(&g, "m"), "# . { . #");
   g.at[0].tn.caps.colors = 16777216;
   session_refresh_caps(&g.at[0]);
   put(&g, "cup", "{ color = '#ff0000' }", -1, 1);
   CHECK_SEES(type(&g, "m"), "\033[0;38;2;255;0;0mu\033[0m { . ");
+  stage_close(&g);
+}
+
+/* Every problem has its place, each thing that is missing is told once, and
+ * nothing has changed. */
+static void t_where_wrong(void)
+{
+  static const char *const maps[][3] = {
+    { "map { origin = { x = 65, y = 65 }, legend = { ['.'] = 'floor', ['#'] = 'marble' }, rows = { '....', '..##', '##..' } }", "row 2, column 3: there is no object 'marble'", "row 3" },
+    { "map { origin = { x = 65, y = 65 }, legend = { ['.'] = 'floor', ['o'] = { 'floor', 'ghost' } }, rows = { '....', '...o' } }", "row 2, column 4: there is no object 'ghost'", "row 1" },
+    { "map { origin = { x = 65, y = 65 }, legend = { ['.'] = 'floor', ['o'] = 'ghost' }, rows = { '....' } }", "the legend, not used in any row: there is no object 'ghost'", "row " },
+    { "map { origin = { x = 65, y = 65 }, legend = { ['.'] = 'floor' }, rows = { '....', '  ?.' } }", "row 2, column 3: '?' is not in the legend", "row 1" },
+    { "map { origin = { x = 8388606, y = 5 }, legend = { ['.'] = 'floor' }, rows = { '..', ' ..' } }", "row 2, column 3: the map goes over the edge of the world", "row 1" },
+    { "map { origin = { x = 5, y = 8388607 }, legend = { ['.'] = 'floor' }, rows = { '..', ' ..' } }", "row 2, column 2: the map goes over the edge of the world", "column 3" },
+    { "map { origin = { x = 65, y = 65 }, legend = { ['\xc3\xa9'] = 'ghost' }, rows = { '\xc3\xa9' } }", "row 1, column 1: there is no object 'ghost'", "row 2" }
+  };
+  stage g;
+  size_t i, before;
+  CHECK_OK(stage_open(&g));
+  stage_file(&g, "objects/floor.lua", "object { id = 'floor' }");
+  stage_must_load(&g);
+  before = g.w.refs.count;
+  for (i = 0; i < ARRAY_LEN(maps); i++) {
+    int import;
+    for (import = 0; import < 2; import++) {
+      buffer b;
+      buf_init(&b, MEM_GENERAL, 0);
+      stage_file(&g, "maps/a.lua", maps[i][0]);
+      CHECK(script_map(g.s, "a", import, NULL, &b) != ERR_OK);
+      buf_add_c(&b, 0);
+      CHECK_SEES(b.data, maps[i][1]);
+      if (strstr(b.data, maps[i][2])) { fprintf(stderr, "  %s\n  has: %s\n", b.data, maps[i][2]); CHECK(0); }
+      buf_free(&b);
+      CHECK_U(g.w.refs.count, before);
+      CHECK(is_named(terrain_at(&g, 65, 65, 0), ""));
+    }
+  }
+  stage_close(&g);
+}
+
+/* A map that gives terrain other values than before changes just that. */
+static void t_again_values(void)
+{
+  stage g;
+  CHECK_OK(stage_open(&g));
+  stage_file(&g, "objects/floor.lua", "object { id = 'floor', depth = 0 }");
+  stage_file(&g, "maps/a.lua", "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor', ['~'] = { { 'floor', { depth = 3, color = 'blue' } } } }, rows = { '.~~' } }");
+  stage_file(&g, "commands/look.lua", "command {} function cmd_look(pc) local t = {} for x = 0, 2 do local f = world.location(x, 0).terrain t[#t + 1] = f.depth .. (f.color or '-') .. (f.wet or '') end pc:tell(table.concat(t, ' ')) end");
+  stage_file(&g, "commands/wet.lua", "command {} function cmd_wet() world.location(1, 0).terrain.wet = 'w' world.location(0, 0).terrain.wet = 'w' end");
+  stage_file(&g, "commands/dry.lua", "command {} function cmd_dry() world.location(2, 0).terrain.depth = 0 end");
+  stage_must_load(&g);
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 2"));      /* one is floor already */
+  CHECK_TEXT(type(&g, "look"), "0- 3blue 3blue");
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 0"));
+  (void)type(&g, "wet");
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 0"));                /* a value the map says nothing about */
+  CHECK_TEXT(type(&g, "look"), "0-w 3bluew 3blue");
+  (void)type(&g, "dry");
+  CHECK_OK(import_as(&g, "a", 0, NULL, "terrain to change: 1"));
+  CHECK_TEXT(type(&g, "look"), "0-w 3bluew 0blue");
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 1"));
+  CHECK_TEXT(type(&g, "look"), "0-w 3bluew 3blue");
+  stage_file(&g, "maps/a.lua", "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor', ['~'] = { { 'floor', { depth = 5, color = 'blue' } } } }, rows = { '.~~' } }");
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 2"));
+  CHECK_TEXT(type(&g, "look"), "0-w 5blue 5blue");
+  CHECK_OK(import_as(&g, "a", 1, NULL, "terrain changed: 0"));
   stage_close(&g);
 }
 
@@ -423,6 +491,8 @@ const test_case suite_map[] = {
   { "bad_glyphs", t_bad_glyphs, T_PLAIN },
   { "small_screens", t_small_screens, T_PLAIN },
   { "in_words", t_in_words, T_PLAIN },
+  { "where_wrong", t_where_wrong, T_PLAIN },
+  { "again_values", t_again_values, T_PLAIN },
   { "draw_abuse", t_draw_abuse, T_PLAIN },
   { NULL, NULL, 0 }
 };

@@ -78,7 +78,8 @@ typedef struct task {
 
 typedef struct live_event { uint64_t serial; event *e; struct live_event *up; } live_event;
 
-typedef struct script_error { int64_t at; char path[128]; str *text; } script_error;
+/* what: the activity, command or task that ran */
+typedef struct script_error { int64_t at; char path[128], what[100]; str *text; } script_error;
 #define ERRORS_KEPT 100
 
 struct script {
@@ -158,7 +159,7 @@ void hook_on(script *s, lua_State *L);
 err script_protected(script *s, lua_State *L, lua_CFunction fn, void *arg);
 void limits_begin(script *s);
 void limits_end(script *s);
-void note_error(script *s, const char *path, const char *text, size_t n);
+void note_error(script *s, const char *path, const char *what, const char *text, size_t n);
 int message_handler(lua_State *L);
 script_file *find_file(const file_set *f, const char *path);
 /* Makes a table and everything reachable from it read-only. */

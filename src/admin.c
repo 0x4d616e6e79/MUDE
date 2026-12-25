@@ -274,6 +274,14 @@ static err may(const admin *a, const session *s, const op *o)
   return ERR_OK;
 }
 
+/* What it does could not be stored. Said before any question is asked. */
+static err can_store(op *o)
+{
+  if ((o->cmd->flags & (A_VIEW | A_ANYWAY)) || o->view || !o->a->st->failed) return ERR_OK;
+  buf_clear(&o->out);
+  return op_say(o, ERR_DB, "Nothing can be stored at the moment, so nothing was changed. See @log server.");
+}
+
 /* Everything can have changed while the op was waiting. 0 when it is over. */
 static int refresh(op *o, int last)
 {
@@ -296,6 +304,7 @@ static int refresh(op *o, int last)
   if (e == ERR_OK && buf_err(&o->effect) != ERR_OK) e = ERR_NOMEM;
   same = before.len == o->effect.len && (before.len == 0 || memcmp(before.data, o->effect.data, before.len) == 0);
   buf_free(&before);
+  if (e == ERR_OK) e = can_store(o);
   if (e == ERR_OK && !same && last) e = op_say(o, ERR_BUSY, "Something has changed meanwhile, so nothing was done. Please try again.");
   if (e != ERR_OK) { op_end(o, e); return 0; }
   if (!same) o->agreed = 0;
@@ -464,7 +473,9 @@ static void start(admin *a, session *s, const admin_command *c, const char *p, s
   }
   if (e == ERR_OK && c->prepare) e = c->prepare(o);
   if (e == ERR_OK) e = buf_err(&o->effect);
-  if (e == ERR_ARG) { answer(o, e); drop(o); }
+  if (e == ERR_OK) e = can_store(o);
+  /* A mistake in typing, a name that nobody has included: nothing was attempted. */
+  if (e == ERR_ARG || e == ERR_NOT_FOUND || e == ERR_EXISTS) { answer(o, e); drop(o); }
   else if (e != ERR_OK) op_end(o, e);
   else proceed(o);
 }

@@ -57,6 +57,13 @@ static void ask(signin *sn, session *s, const char *prompt, int secret, ask_done
   console_ask(s, q);
 }
 
+/* It is not the visitor's doing, so the time to sign in starts again. */
+static void not_now(session *s, const char *why)
+{
+  visitor_of(s)->used_ms = 0;
+  session_tell_z(s, why);
+}
+
 /* Spaces at both ends do not matter, except in passwords. */
 static void trim(const char **p, size_t *n)
 {
@@ -90,7 +97,9 @@ static void note(signin *sn, const session *s, const char *account_name, const c
 static session *waiting(const signin *sn, uint64_t id)
 {
   session *s = net_session(sn->net, id);
-  return s && !s->dead && s->state == SESS_WAIT ? s : NULL;
+  if (s && (s->dead || s->state != SESS_WAIT)) s = NULL;
+  session_log(s);
+  return s;
 }
 
 static void in_words(uint64_t ms, char out[40])
@@ -155,8 +164,7 @@ static err hash_it(signin *sn, session *s, int what, const account_row *row, con
   j->addr = s->addr;
   strcpy(j->addr_text, s->addr_text);
   e = auth_send(sn->hasher, j);
-  /* Being sent away is not the visitor's fault, so the time to sign in starts again. */
-  if (e != ERR_OK) { auth_job_free(j); v->used_ms = 0; return e; }
+  if (e != ERR_OK) { auth_job_free(j); return e; }
   if (what != FOR_PROOF && auth_waiting(sn->hasher) > MANY_WAIT) session_tell_z(s, "Many people are signing in, so this can take a minute. Please wait.");
   if (what == FOR_PROOF) s->busy++; else session_set_state(s, SESS_WAIT, time_mono_ms());
   return ERR_OK;
@@ -183,7 +191,7 @@ static int check_it(signin *sn, session *s, int what, const account_row *row, co
     if (e != ERR_OK) (void)brake_end(&sn->guesses, v->name, ERR_BUSY, now);
   }
   if (e == ERR_OK) return 1;
-  session_tell_z(s, busy);
+  not_now(s, busy);
   return 0;
 }
 
@@ -198,7 +206,7 @@ static void on_password(void *ctx, uint64_t tag, session *s, ask_outcome how, co
   e = account_named(db_main(sn->d), v->name, strlen(v->name), &row);
   if (e != ERR_OK && e != ERR_NOT_FOUND) {
     log_error("an account cannot be read: %s", err_text(e));      /* not the name: it may be a password */
-    session_tell_z(s, broken);
+    not_now(s, broken);
     ask_name(sn, s);
   } else if (!check_it(sn, s, FOR_SIGN_IN, e == ERR_OK ? &row : NULL, p, n) && s->state != SESS_CLOSING) ask_name(sn, s);
   sys_wipe(&row, sizeof row);
@@ -213,6 +221,7 @@ static void take_over(signin *sn, account *a)
   if (!v || v->acc != a) return;
   sn->let_go(sn->ctx, o);
   v->acc = NULL;
+  o->account[0] = 0;
   session_close(o, "You have signed in from somewhere else, so this connection ends.", time_mono_ms());
 }
 
@@ -258,6 +267,8 @@ static void signed_in(signin *sn, session *s, const account_row *row, int is_new
   a->seen_at = row->a.seen_at;
   a->session = s->id;
   v->acc = a;
+  strcpy(s->account, a->name);
+  session_log(s);
   v->proven_ms = time_mono_ms();
   signin_level(sn, a, row->a.level);
   if (!is_new) note(sn, s, a->name, "sign-in", NULL, "succeeded");      /* the new account has its entry */
@@ -289,7 +300,7 @@ static void sign_in_checked(signin *sn, session *s, const auth_job *j)
     ask_name(sn, s);
   } else if (e != ERR_OK) {
     log_error("a password cannot be checked: %s (account %lu)", err_text(e), UL(j->account_id));
-    session_tell_z(s, broken);
+    not_now(s, broken);
     ask_name(sn, s);
   } else if (account_is_locked(&row, time_wall_sec())) {
     char text[400], when[TIME_TEXT_MAX];
@@ -316,7 +327,7 @@ static void sign_in_checked(signin *sn, session *s, const auth_job *j)
 
 /* New accounts and new passwords ------------------------------------------- */
 
-static int may_sign_up(signin *sn, session *s)
+static int may_sign_up(const signin *sn, session *s)
 {
   if (sn->closed) { session_tell_z(s, "No new accounts can be made at the moment. Please try again later."); return 0; }
   if (limits_signups(&sn->net->lim, &s->addr, time_mono_ms()) < (unsigned)sn->cfg->v[CFG_RATE_SIGNUPS_PER_IP_HOUR]) return 1;
@@ -401,7 +412,7 @@ static void on_same_password(void *ctx, uint64_t tag, session *s, ask_outcome ho
   if (e == ERR_OK) e = hash_it(sn, s, v->acc ? FOR_CHANGE : FOR_SIGN_UP, v->acc ? &row : NULL, p, n);
   if (v->acc) sys_wipe(&row, sizeof row);
   if (e == ERR_OK) return;
-  session_tell_z(s, e == ERR_BUSY ? busy : broken);
+  not_now(s, e == ERR_BUSY ? busy : broken);
   ask(sn, s, "New password: ", 1, on_new_password);
 }
 
@@ -449,6 +460,8 @@ static void store_hash(signin *sn, session *s, const auth_job *j)
     ask_new_password(sn, s);
     return;
   }
+  /* Many connections may have got this far at once. */
+  if (e == ERR_OK && !v->acc && !may_sign_up(sn, s)) { ask_name(sn, s); return; }
   if (e == ERR_OK) { w = db_job_new(v->acc ? password_changed : account_made, sn, s->id); if (!w) e = ERR_NOMEM; }
   if (e == ERR_OK) {
     memset(&entry, 0, sizeof entry);
@@ -475,7 +488,7 @@ static void store_hash(signin *sn, session *s, const auth_job *j)
   }
   if (e == ERR_OK) return;
   log_error("a new password cannot be stored: %s", err_text(e));
-  session_tell_z(s, e == ERR_BUSY ? busy : broken);
+  not_now(s, e == ERR_BUSY ? busy : broken);
   ask_new_password(sn, s);
 }
 
@@ -486,6 +499,7 @@ static void on_auth(void *ctx, auth_job *j)
   signin *sn = ctx;
   session *s = j->what == FOR_PROOF ? net_session(sn->net, j->session) : waiting(sn, j->session);
   uint64_t now = time_mono_ms();
+  session_log(s);
   if (!j->set) {
     /* A failure counts even if nobody waited for the answer. */
     unsigned failures = brake_end(&sn->guesses, j->name, j->result, now);
@@ -559,7 +573,7 @@ void signin_menu(signin *sn, session *s)
     buf_addf(&b, "%3lu  Play {bold}%s{/}%*s{dim}last played %.10s{/}\n", UL(i + 1), v->rows[i].name, (int)(PLAYER_NAME_MAX + 2 - strlen(v->rows[i].name)), "", when);
   }
   for (i = v->row_count; i < choices(v); i++) buf_addf(&b, "%3lu  %s%s", UL(i + 1), others[i - v->row_count], i + 1 < choices(v) ? "\n" : "");
-  if (buf_err(&b) == ERR_OK) session_tell(s, b.data, b.len); else session_tell_z(s, broken);
+  if (buf_err(&b) == ERR_OK) session_tell(s, b.data, b.len); else not_now(s, broken);
   buf_free(&b);
   ask_choice(sn, s);
 }
@@ -574,6 +588,7 @@ static void sign_out(signin *sn, session *s)
   log_info("%s signs out", v->acc->name);
   forget_account(v->acc);
   v->acc = NULL;
+  s->account[0] = 0;
   v->used_ms = 0;
   v->looked_ms = time_mono_ms();
   s->factor = 1;
@@ -688,7 +703,7 @@ static void on_current(void *ctx, uint64_t tag, session *s, ask_outcome how, con
   if (n == 0) { signin_menu(sn, s); return; }
   strcpy(v->name, v->acc->name);
   e = account_by_id(db_main(sn->d), v->acc->id, &row);
-  if (e != ERR_OK) { session_tell_z(s, broken); signin_menu(sn, s); }
+  if (e != ERR_OK) { not_now(s, broken); signin_menu(sn, s); }
   else if (!check_it(sn, s, FOR_CURRENT, &row, p, n)) signin_menu(sn, s);
   sys_wipe(&row, sizeof row);
 }
@@ -705,7 +720,7 @@ static void on_proof(void *ctx, uint64_t tag, session *s, ask_outcome how, const
   if (how != ASK_ANSWERED || n == 0) { v->proved(v->prove_ctx, s, 0); return; }
   strcpy(v->name, v->acc->name);
   e = account_by_id(db_main(sn->d), v->acc->id, &row);
-  if (e != ERR_OK) session_tell_z(s, broken);
+  if (e != ERR_OK) not_now(s, broken);
   if (e != ERR_OK || !check_it(sn, s, FOR_PROOF, &row, p, n)) v->proved(v->prove_ctx, s, 0);
   sys_wipe(&row, sizeof row);
 }
@@ -717,7 +732,7 @@ void signin_prove(signin *sn, session *s, void (*done)(void *ctx, session *s, in
   question *q = question_new(prompt, sizeof prompt - 1);
   v->proved = done;
   v->prove_ctx = ctx;
-  if (!q) { session_tell_z(s, broken); done(ctx, s, 0); return; }
+  if (!q) { not_now(s, broken); done(ctx, s, 0); return; }
   q->secret = 1;
   q->max = PASSWORD_BYTES;
   q->done = on_proof;

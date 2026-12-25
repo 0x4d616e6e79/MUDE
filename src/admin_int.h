@@ -14,7 +14,8 @@ enum {
   A_PLAY = 8,                          /* needs a character in the world */
   A_REST = 16,                         /* the last word goes on to the end of the line */
   A_LONG = 32,                         /* the session need not wait for it */
-  A_SECRET = 64                        /* the answer holds a password: nobody who watches sees it */
+  A_SECRET = 64,                       /* the answer holds a password: nobody who watches sees it */
+  A_ANYWAY = 128                       /* stores nothing, so it works while saving fails */
 };
 
 typedef struct op op;
@@ -24,8 +25,8 @@ typedef struct admin_command {
   const char *words, *what, *example;
   /* Reads the words and finds what they name; changes nothing. It runs again
    * after every wait, and must then put the same into effect. What op_say adds
-   * is shown before the question. ERR_ARG is a mistake in typing and leaves no
-   * entry. */
+   * is shown before the question. ERR_ARG, ERR_NOT_FOUND and ERR_EXISTS are
+   * mistakes in typing and leave no entry. */
   err (*prepare)(op *o);
   void (*run)(op *o);                  /* ends the op, at once or later */
 } admin_command;

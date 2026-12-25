@@ -8,7 +8,7 @@
 #include "platform_time.h"
 #include "utf8.h"
 
-#define RING 1000u
+#define RING LOG_LINES_KEPT
 #define LINE_MAX_BYTES 2048u
 
 typedef struct log_file {

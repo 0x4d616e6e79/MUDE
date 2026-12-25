@@ -1249,6 +1249,133 @@ closed:
   game_close(&g);
 }
 
+/* Who sees what is typed at a password must know it before typing. */
+static void t_typing_seen(void)
+{
+  static const char careful[] = "Careful: your program shows what you type here";
+  game g;
+  client c;
+  int i;
+  bag_content(&g);
+  write_file(&g, "commands/hush.lua", "command {} function cmd_hush(pc) local s = pc:ask('Secret: ', { secret = true }) pc:tell('Got ' .. #s) pc:ask('Open: ') end");
+  CHECK_OK(game_open(&g));
+  /* It says nothing about telnet at all: warned before the question, every time once. */
+  CHECK_OK(client_open(&c, server_port(g.v)));
+  c.plain = 1;
+  rounds(&g, 2);
+  time_test_advance_ms(2100);
+  CHECK(wait_for(&g, &c, "Account name, or new: "));
+  expect(&g, &c, "nobody", "Password: ");
+  buf_add_c(&c.in, 0);
+  CHECK(client_saw(&c, careful) && strstr(c.in.data, careful) < strstr(c.in.data, "Password: "));
+  expect(&g, &c, PASS, "Account name, or new: ");
+  expect(&g, &c, "nobody", "Password: ");
+  CHECK(client_saw(&c, careful));
+  hang_up(&g, &c);
+  /* It speaks telnet and agrees: no warning. */
+  arrive(&g, &c);
+  expect(&g, &c, "nobody", "Password: ");
+  SEND(&c, "\377\375\001");
+  rounds(&g, 5);
+  client_read(&c);
+  CHECK(!client_saw(&c, careful));
+  expect(&g, &c, PASS, "do not belong together");
+  SEND(&c, "\377\376\001");                               /* the answer to the end of hiding */
+  /* Now it refuses, after the question: warned at once, and asked again. */
+  expect(&g, &c, "nobody", "Password: ");
+  CHECK(!client_saw(&c, careful));
+  buf_clear(&c.in);
+  SEND(&c, "\377\376\001");
+  CHECK(wait_for(&g, &c, careful) && wait_for(&g, &c, "Password: "));
+  /* Changing its mind again and again does not repeat it. */
+  buf_clear(&c.in);
+  for (i = 0; i < 50; i++) SEND(&c, "\377\375\001\377\376\001");
+  rounds(&g, 10);
+  client_read(&c);
+  CHECK(!client_saw(&c, careful) && c.in.len < 100);
+  hang_up(&g, &c);
+  /* Scripts that ask for something secret get the same. */
+  sign_up(&g, &c, "anna");
+  enter_new(&g, &c, "anna");
+  expect(&g, &c, "hush", "Secret: ");
+  CHECK(!client_saw(&c, careful));
+  buf_clear(&c.in);
+  SEND(&c, "\377\376\001");
+  CHECK(wait_for(&g, &c, careful) && wait_for(&g, &c, "Secret: "));
+  expect(&g, &c, "abc", "Got 3");
+  CHECK(wait_for(&g, &c, "Open: "));
+  buf_clear(&c.in);
+  SEND(&c, "\377\376\001");
+  rounds(&g, 5);
+  client_read(&c);
+  CHECK(!client_saw(&c, careful));                         /* nothing is hidden now */
+  client_close(&c);
+  game_close(&g);
+}
+
+/* Many connections that have all been let past the first check. */
+static void t_signups_at_once(void)
+{
+  enum { MANY_HERE = 8, ALLOWED = 3 };
+  game g;
+  client c[MANY_HERE];
+  char name[8];
+  int i, made = 0, told = 0;
+  bag_content(&g);
+  g.cfg.v[CFG_RATE_SIGNUPS_PER_IP_HOUR] = ALLOWED;
+  CHECK_OK(game_open(&g));
+  for (i = 0; i < MANY_HERE; i++) {
+    strcpy(name, "racerx");
+    name[5] = (char)('a' + i);
+    arrive(&g, &c[i]);
+    expect(&g, &c[i], "new", "Name for your account");
+    expect(&g, &c[i], name, "New password: ");
+    expect(&g, &c[i], PASS, "The same password again: ");
+    buf_clear(&c[i].in);
+  }
+  for (i = 0; i < MANY_HERE; i++) SEND(&c[i], PASS "\r\n");
+  for (i = 0; i < MANY_HERE; i++) {
+    CHECK(wait_either(&g, &c[i], "Your account is ready", "many new accounts from your address"));
+    if (client_saw(&c[i], "Your account is ready")) made++; else { told++; CHECK(wait_for(&g, &c[i], "Account name, or new: ")); }
+  }
+  CHECK_U(made, ALLOWED);
+  CHECK_U(told, MANY_HERE - ALLOWED);
+  settle(&g);
+  CHECK_U(count_rows(&g, "accounts"), ALLOWED);
+  for (i = 0; i < MANY_HERE; i++) client_close(&c[i]);
+  game_close(&g);
+}
+
+/* Being told to try again later is not the visitor's doing. */
+static void t_clock_starts_again(void)
+{
+  game g;
+  client c[7];
+  int i;
+  bag_content(&g);
+  g.cfg.v[CFG_SESSION_LOGIN_SEC] = 60;
+  CHECK_OK(game_open(&g));
+  for (i = 0; i < 7; i++) { arrive(&g, &c[i]); expect(&g, &c[i], "zara", "Password: "); }
+  seconds(&g, 50);
+  /* Six at the same moment: five are checked, and the sixth is sent away. */
+  for (i = 0; i < 7; i++) buf_clear(&c[i].in);
+  for (i = 0; i < 6; i++) SEND(&c[i], "one two three four\r\n");
+  for (i = 0; i < 6; i++) CHECK(wait_either(&g, &c[i], "do not belong together", "The server is busy"));
+  for (i = 0; i < 6 && !client_saw(&c[i], "The server is busy"); i++) continue;
+  if (i < 6) {                                             /* else the hashing was too fast this time */
+    client *late = &c[i];
+    buf_clear(&late->in);
+    seconds(&g, 20);
+    client_read(late);
+    CHECK(!client_saw(late, "is over"));
+    CHECK(wait_for(&g, &c[6], "is over"));                 /* the one that did nothing */
+    seconds(&g, 45);
+    CHECK(wait_for(&g, late, "is over"));
+  }
+  for (i = 0; i < 7; i++) client_close(&c[i]);
+  game_close(&g);
+}
+
 const test_case suite_account[] = {
   { "return", t_return, T_PLAIN },
   { "password_rules", t_password_rules, T_PLAIN },
@@ -1276,6 +1403,9 @@ const test_case suite_account[] = {
   { "limits", t_limits, T_PLAIN },
   { "audit_late", t_audit_late, T_PLAIN },
   { "refused", t_refused, T_PLAIN },
+  { "typing_seen", t_typing_seen, T_PLAIN },
+  { "signups_at_once", t_signups_at_once, T_PLAIN },
+  { "clock_starts_again", t_clock_starts_again, T_PLAIN },
   { "kill", t_kill, T_LONG },
   { "sweep", t_sweep, T_SWEEP },
   { NULL, NULL, 0 }

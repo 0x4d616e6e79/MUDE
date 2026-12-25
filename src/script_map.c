@@ -18,7 +18,7 @@
 #define ROW_BYTES 4194304u             /* all rows of a file together */
 #define PROBLEMS_MAX 20u
 
-typedef struct symbol { uint32_t cp; supply *things; uint32_t count; } symbol;
+typedef struct symbol { uint32_t cp; supply *things; uint32_t count; int checked; } symbol;
 
 typedef struct block {
   cellpos origin;
@@ -167,7 +167,7 @@ typedef struct importing {
 
 static object *object_named(world *w, const str *name) { return object_find(w, name->data, name->len); }
 
-static const symbol *symbol_of(const block *b, uint32_t cp)
+static symbol *symbol_of(const block *b, uint32_t cp)
 {
   uint32_t i;
   for (i = 0; i < b->symbol_count; i++) if (b->symbols[i].cp == cp) return &b->symbols[i];
@@ -196,6 +196,19 @@ static err place(importing *im, const cellpos *at, const symbol *y)
   return ERR_OK;
 }
 
+/* Whether the terrain has every value that the map gives it. */
+static int has_values(const container *at, const vtable *mods)
+{
+  uint32_t k;
+  const vtable *own = at && at->terrain ? at->terrain->mods : NULL;
+  for (k = 0; mods && k < mods->count; k++) {
+    const str *key = mods->e[k].key.as.s;
+    const value *v = vtable_get(own, key->data, key->len);
+    if (!v || !val_same(v, &mods->e[k].val)) return 0;
+  }
+  return 1;
+}
+
 static err do_cell(importing *im, const block *b, const cellpos *at, const symbol *y)
 {
   world *w = im->s->w;
@@ -212,7 +225,7 @@ static err do_cell(importing *im, const block *b, const cellpos *at, const symbo
   if (at->x > n->high.x) n->high.x = at->x;
   if (at->y > n->high.y) n->high.y = at->y;
   if (at->z > n->high.z) n->high.z = at->z;
-  if (cell_terrain(w, c, chunk_index(at)) != floor) {
+  if (cell_terrain(w, c, chunk_index(at)) != floor || !has_values(c->at[chunk_index(at)], y->things[0].mods)) {
     n->terrain++;
     if (im->doing) e = cell_set_terrain(w, at, floor, y->things[0].mods);
   }
@@ -252,25 +265,33 @@ static err walk(void *ctx)
   return ERR_OK;
 }
 
+/* Returns how many of the objects of a symbol do not exist. */
+static size_t check_things(script *s, const char *path, const char *where, const symbol *y)
+{
+  uint32_t t;
+  size_t bad = 0;
+  char text[200];
+  for (t = 0; t < y->count; t++) {
+    const object *o = object_named(s->w, y->things[t].object);
+    if (o && o->has_def) continue;
+    (void)snprintf(text, sizeof text, "%s: there is no object '%.60s'", where, y->things[t].object->data);
+    add_problem(s, path, text);
+    bad++;
+  }
+  return bad;
+}
+
 /* Everything that would make an import fail and can be known now. */
 static err check_plan(script *s, const char *path, const map_plan *plan)
 {
   size_t i, bad = 0;
-  uint32_t k, t;
-  char text[200];
+  uint32_t k;
+  char text[200], where[40];
   if (plan->count == 0) { add_problem(s, path, "there is no map { } in this file"); return ERR_SCRIPT; }
   for (i = 0; i < plan->count && bad < PROBLEMS_MAX; i++) {
     const block *b = plan->v[i];
     const object *o = b->region ? object_named(s->w, b->region) : NULL;
     if (b->region && (!o || !o->has_def)) { (void)snprintf(text, sizeof text, "there is no region '%.60s'", b->region->data); add_problem(s, path, text); bad++; }
-    for (k = 0; k < b->symbol_count; k++) for (t = 0; t < b->symbols[k].count && bad < PROBLEMS_MAX; t++) {
-      const str *name = b->symbols[k].things[t].object;
-      o = object_named(s->w, name);
-      if (o && o->has_def) continue;
-      (void)snprintf(text, sizeof text, "there is no object '%.60s'", name->data);
-      add_problem(s, path, text);
-      bad++;
-    }
     for (k = 0; k < b->row_count && bad < PROBLEMS_MAX; k++) {
       const char *p = b->rows[k]->data;
       size_t left = b->rows[k]->len;
@@ -279,15 +300,24 @@ static err check_plan(script *s, const char *path, const map_plan *plan)
       for (; left > 0 && bad < PROBLEMS_MAX; at.x++) {
         uint32_t cp;
         size_t n = utf8_next(p, left, &cp, NULL);
-        if (cp != ' ' && !symbol_of(b, cp)) {
-          (void)snprintf(text, sizeof text, "row %u, column %u: '%.*s' is not in the legend", (unsigned)k + 1, (unsigned)(at.x - b->origin.x) + 1, (int)n, p);
+        symbol *y = cp == ' ' ? NULL : symbol_of(b, cp);
+        (void)snprintf(where, sizeof where, "row %u, column %u", (unsigned)k + 1, (unsigned)(at.x - b->origin.x) + 1);
+        if (cp != ' ' && !y) {
+          (void)snprintf(text, sizeof text, "%s: '%.*s' is not in the legend", where, (int)n, p);
           add_problem(s, path, text);
           bad++;
-        } else if (cp != ' ' && !cell_valid(&at)) { add_problem(s, path, "the map goes over the edge of the world"); bad++; break; }
+        } else if (y && !cell_valid(&at)) {
+          (void)snprintf(text, sizeof text, "%s: the map goes over the edge of the world", where);
+          add_problem(s, path, text);
+          bad++;
+          break;
+        } else if (y && !y->checked) { y->checked = 1; bad += check_things(s, path, where, y); }
         p += n;
         left -= n;
       }
     }
+    for (k = 0; k < b->symbol_count && bad < PROBLEMS_MAX; k++)
+      if (!b->symbols[k].checked) bad += check_things(s, path, "the legend, not used in any row", &b->symbols[k]);
   }
   return bad ? ERR_SCRIPT : ERR_OK;
 }

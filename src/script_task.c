@@ -149,12 +149,28 @@ static int prepare_command(lua_State *L)
   return 0;
 }
 
-static void take_error(script *s, lua_State *L, int top, const char *path)
+static void take_error(script *s, lua_State *L, int top, const char *path, const char *what)
 {
   size_t n = 0;
   const char *z = lua_gettop(L) > top ? lua_tolstring(L, top + 1, &n) : NULL;
-  if (z) note_error(s, path, z, n); else note_error(s, path, "no memory for the message", 25);
+  if (z) note_error(s, path, what, z, n); else note_error(s, path, what, "no memory for the message", 25);
   lua_settop(L, top);
+}
+
+#define WHAT_MAX 100
+
+static const char *task_what(const task *t, char out[WHAT_MAX])
+{
+  if (t->kind == TASK_CHARGEN) (void)snprintf(out, WHAT_MAX, "character generation");
+  else (void)snprintf(out, WHAT_MAX, "a %s of #%lu", t->kind == TASK_STARTED ? "task" : "command", UL(t->actor));
+  return out;
+}
+
+static const char *event_what(const script *s, const event *e, char out[WHAT_MAX])
+{
+  const str *a = activity_name(s->w, e->activity);
+  (void)snprintf(out, WHAT_MAX, "%s %.*s of #%lu", e->request ? "request" : "fact", a ? (int)(a->len < 60 ? a->len : 60) : 10, a ? a->data : "of no name", UL(e->subject));
+  return out;
 }
 
 /* Finds the command in a line and makes the task ready to run it. */
@@ -190,8 +206,9 @@ static err command_of(script *s, task *t, const char *line, size_t n, int *known
   limits_begin(s);
   {
     int top = lua_gettop(s->L);
+    char what[WHAT_MAX];
     e = script_protected(s, s->L, prepare_command, &a);
-    if (e != ERR_OK) take_error(s, s->L, top, f->path);
+    if (e != ERR_OK) take_error(s, s->L, top, f->path, task_what(t, what));
   }
   limits_end(s);
   return e;
@@ -216,14 +233,16 @@ static void note_task_error(script *s, const task *t)
   int top = lua_gettop(s->L);
   size_t n;
   const char *z;
+  char what[WHAT_MAX];
+  (void)task_what(t, what);
   s->left_command = s->left_handler = s->steps.left = 1000000;
   if (script_protected(s, s->L, trace_error, t->co) == ERR_OK && lua_checkstack(s->L, 2) &&
       lua_getfield(s->L, LUA_REGISTRYINDEX, "mud.error") == LUA_TSTRING) {
     z = lua_tolstring(s->L, -1, &n);
-    note_error(s, t->path, z, n);
+    note_error(s, t->path, what, z, n);
   } else if (lua_type(t->co, -1) == LUA_TSTRING) {
     z = lua_tolstring(t->co, -1, &n);
-    note_error(s, t->path, z, n);
+    note_error(s, t->path, what, z, n);
   }
   lua_settop(s->L, top);
 }
@@ -332,9 +351,10 @@ static err run_task(script *s, task *t)
   uint64_t owner = t->owner, id = t->actor, session_id = t->kind == TASK_CHARGEN ? t->actor : 0;
   chargen_done done = NULL;
   void *done_ctx = t->done_ctx;
-  char path[128];
+  char path[128], what[WHAT_MAX];
   int good = 0;
   memcpy(path, t->path, sizeof path);
+  (void)task_what(t, what);
   r.s = s;
   r.t = t;
   r.status = LUA_OK;
@@ -346,7 +366,7 @@ static err run_task(script *s, task *t)
   if (e != ERR_OK && (r.status == LUA_OK || r.status == LUA_YIELD)) {
     char text[120];
     (void)snprintf(text, sizeof text, "all of it was undone: %s", err_text(e));
-    note_error(s, path, text, strlen(text));
+    note_error(s, path, what, text, strlen(text));
   }
   if (e != ERR_OK) sorry(s, t);
   if (e == ERR_OK && r.status == LUA_YIELD && !t->dead) {
@@ -383,7 +403,7 @@ static err run_task(script *s, task *t)
       s->tripped = 0;
       e = script_protected(s, s->L, read_chargen, t);
       if (e == ERR_OK) good = 1;
-      else { take_error(s, s->L, top, path); sorry(s, t); }
+      else { take_error(s, s->L, top, path, what); sorry(s, t); }
     }
   }
   question_free(s->ask);
@@ -450,13 +470,14 @@ static void go_on(script *s, task *t)
     t->asked = 0;
     if (a) {
       preparing p;
+      char what[WHAT_MAX];
       memset(&p, 0, sizeof p);
       p.t = t;
       p.p = a->data;
       p.n = a->len;
       limits_begin(s);
       if (script_protected(s, s->L, prepare_answer, &p) != ERR_OK) {
-        take_error(s, s->L, top, t->path);
+        take_error(s, s->L, top, t->path, task_what(t, what));
         limits_end(s);
         str_unref(a);
         drop_task(s, t);
@@ -496,7 +517,9 @@ unsigned script_run_ready(script *s, uint64_t slice_us)
       continue;
     }
     t->state = WAIT_NONE;
+    session_log(term_session(s, t->kind == TASK_CHARGEN ? t->actor | TERM_SESSION : t->actor));
     go_on(s, t);
+    session_log(NULL);
     ran++;
   }
   while (!link_empty(&held)) {
@@ -564,7 +587,7 @@ unsigned script_run_timers(script *s, uint64_t slice_us)
   f.w = w;
   while ((f.r = timer_first(w)) != NULL && f.r->due_ms <= w->now_ms) {
     uint64_t from = time_mono_us(), by = f.r->timer_by, id = f.r->by_id.id;
-    char text[160];
+    char text[160], what[WHAT_MAX];
     err e;
     if (from >= end) break;
     limits_begin(s);
@@ -573,7 +596,8 @@ unsigned script_run_timers(script *s, uint64_t slice_us)
     if (e != ERR_OK) {
       /* All of it was undone, the timer too: without this it would be due again. */
       (void)snprintf(text, sizeof text, "the timer of reference %lu was undone: %s", UL(id), err_text(e));
-      note_error(s, "", text, strlen(text));
+      (void)snprintf(what, sizeof what, "the timer of #%lu", UL(id));
+      note_error(s, "", what, text, strlen(text));
       f.r = world_ref(w, id);
       if (f.r && (e != ERR_NOMEM || world_command(w, 0, by, again_later, &f) != ERR_OK)) (void)world_command(w, 0, 0, silence, &f);
     }
@@ -638,6 +662,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   live_event live;
   handling h;
   uint64_t from;
+  char what[WHAT_MAX];
   err r;
   if (!f || f->disabled) return ERR_OK;
   (void)script_work(s, 1000);                              /* short ones may never reach a hook */
@@ -653,7 +678,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   s->handler_depth++;
   s->left_handler = (long)s->cfg->v[CFG_SCRIPT_HANDLER_INSTR];
   r = script_protected(s, L, handle, &h);
-  if (r != ERR_OK) { f->errors++; take_error(s, L, top, f->path); }
+  if (r != ERR_OK) { f->errors++; take_error(s, L, top, f->path, event_what(s, e, what)); }
   s->left_handler = left;                                  /* the one outside goes on where it was */
   s->handler_depth--;
   s->events = live.up;
@@ -691,7 +716,7 @@ static err plain_run(void *ctx)
   plain *p = ctx;
   int top = lua_gettop(p->s->L);
   err e = script_protected(p->s, p->s->L, plain_body, p);
-  if (e != ERR_OK) take_error(p->s, p->s->L, top, p->path);
+  if (e != ERR_OK) take_error(p->s, p->s->L, top, p->path, p->out ? "the prompt" : "migrate");
   return e;
 }
 
@@ -762,7 +787,7 @@ err script_chargen(script *s, uint64_t session_id, chargen_done done, void *ctx)
   a.f = f;
   limits_begin(s);
   e = script_protected(s, s->L, prepare_chargen, &a);
-  if (e != ERR_OK) take_error(s, s->L, top, f->path);
+  if (e != ERR_OK) take_error(s, s->L, top, f->path, "character generation");
   limits_end(s);
   if (e != ERR_OK) { drop_task(s, t); return e; }
   (void)run_task(s, t);                                    /* done hears how it ended */

@@ -740,8 +740,7 @@ static void t_no_audit(void)
   expect(&g, &a, "@char give anna coin", "cannot be stored at the moment");
   CHECK_U(total_of(&g, "coin"), 21);
   expect(&g, &a, "@char give anna coin", "so nothing was changed");
-  expect(&g, &a, "@char delete anna", "Type yes");
-  expect(&g, &a, "yes", "so nothing was changed");
+  expect(&g, &a, "@char delete anna", "so nothing was changed");
   expect(&g, &b, "more", "Now 2");
   (void)ask_db(&g, "DROP TRIGGER no_audit");
   settle(&g);
@@ -1473,6 +1472,260 @@ static void t_sweep_world(void)
   sweep(lines, ARRAY_LEN(lines));
 }
 
+/* While the last save waits to be tried again, nothing that has to be stored
+ * is begun, not even a question; everything else works. */
+static void t_saving_fails(void)
+{
+  static const char *const refused[] = {
+    "@account create gus", "@account lock anna 1h", "@account unlock carl", "@account mute anna 1h", "@account password anna", "@account level anna admin",
+    "@account rename anna eve", "@account delete anna", "@account note anna Something", "@char rename anna eve", "@char move anna 1 0 0", "@char give anna coin 5",
+    "@char delete anna", "@ban add 192.0.2.0/24 1h", "@maintenance on", "@motd set Hello", "@motd clear", "@spawn coin 5", "@terrain set floor", "@region set coin",
+    "@goto 1 0 0", "@map import m", "@script reload all"
+  };
+  static const char *const work[][2] = {
+    { "@status", "saving fails" }, { "@save", "" }, { "@who", "Anna" }, { "@account list", "Anna" }, { "@account show anna", "Anna" }, { "@char show anna", "coin" }, { "@config get db.save_ms", "db.save_ms" },
+    { "@config set rate.cmd_per_sec 500", "Type yes" }, { "yes", "Done" }, { "@say Hold on", "Hold on" }, { "@tell anna Hi", "Done" }, { "@session hold anna 5m", "Done" }, { "@session release anna", "Done" },
+    { "@script disable commands/away.lua", "Type yes" }, { "yes", "Done" }, { "@script trace anna 5", "you see every activity" }, { "@session watch anna", "You see what" }, { "@session stop", "Done" },
+    { "@log server 5", "could not be saved" }, { "@audit carl", "new account" }, { "@db check", "good" }, { "@shutdown 5", "Type yes" }, { "yes", "" }, { "@shutdown cancel", "cancel" }, { "@session kick anna", "Done" }
+  };
+  game g;
+  client a, b, c;
+  size_t i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  server_admin(g.v)->stop = count_stop;
+  sign_up(&g, &c, "carl");
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  say_yes(&g, &a, "@account lock carl forever", "Carl", "Done");
+  settle(&g);
+  (void)ask_db(&g, "CREATE TRIGGER no_save BEFORE UPDATE ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
+  (void)ask_db(&g, "CREATE TRIGGER no_save_2 BEFORE INSERT ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
+  expect(&g, &b, "more", "Now 2");
+  store_hurry(server_store(g.v));
+  for (i = 0; i < 500 && !server_store(g.v)->failed; i++) server_round(g.v, 2);
+  CHECK(server_store(g.v)->failed != NULL);
+  for (i = 0; i < ARRAY_LEN(refused); i++) {
+    visitor_of(of(&g, "boss"))->proven_ms = time_mono_ms();
+    expect(&g, &a, refused[i], "Nothing can be stored at the moment, so nothing was changed.");
+    CHECK(!client_saw(&a, "Type yes"));
+    CHECK(server_store(g.v)->failed != NULL);
+  }
+  for (i = 0; i < ARRAY_LEN(work); i++) {
+    visitor_of(of(&g, "boss"))->proven_ms = time_mono_ms();
+    if (strcmp(work[i][0], "@save") == 0) continue;        /* tried below */
+    expect(&g, &a, work[i][0], work[i][1]);
+    if (client_saw(&a, "Nothing can be stored")) { fprintf(stderr, "  refused: %s\n", work[i][0]); CHECK(0); }
+  }
+  CHECK(player(&g, "anna") && player(&g, "anna")->at.x == 0 && stops == 0);
+  (void)ask_db(&g, "DROP TRIGGER no_save");
+  (void)ask_db(&g, "DROP TRIGGER no_save_2");
+  settle(&g);
+  expect(&g, &a, "@motd set Hello", "Everybody who signs in sees");
+  expect(&g, &a, "@spawn coin 5", "Done.");
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE outcome = 'started'"), 0);
+  client_close(&a);
+  client_close(&b);
+  client_close(&c);
+  game_close(&g);
+}
+
+static uint64_t purses_at(const game *g, int x)
+{
+  const container *c;
+  const ref *r;
+  cellpos at;
+  uint64_t n = 0;
+  memset(&at, 0, sizeof at);
+  at.x = x;
+  c = world_container(server_world(g->v), cell_id(ID_CELL, &at));
+  for (r = c ? c->first : NULL; r; r = r->next) if (strcmp(r->obj->name->data, "purse") == 0) n += r->count;
+  return n;
+}
+
+/* A count, a place, both or neither, in every form a place can have. */
+static void t_spawn_forms(void)
+{
+  static const struct { const char *line; int n, x; const char *answer; } forms[] = {
+    { "@spawn purse", 1, 1, "Done." }, { "@spawn purse here", 1, 1, "Done." }, { "@spawn purse 3", 3, 1, "Done." }, { "@spawn purse 4 here", 4, 1, "Done." },
+    { "@spawn purse 0 0 0", 1, 0, "Done." }, { "@spawn purse 2 0 0 0", 2, 0, "Done." }, { "@spawn purse 0 here", 0, 0, "" }, { "@spawn purse -1 here", 0, 0, "" },
+    { "@spawn purse here 5", 0, 0, "" }, { "@spawn purse here here", 0, 0, "" }, { "@spawn purse 1 2", 0, 0, "" }, { "@spawn purse 5 here 0", 0, 0, "" },
+    { "@spawn purse 5 0 0 here", 0, 0, "" }, { "@spawn purse 1 0 0 0 0", 0, 0, "" }, { "@spawn purse 99999999999999999999 here", 0, 0, "" }, { "@spawn purse 1e3 here", 0, 0, "" }
+  };
+  game g;
+  client a;
+  size_t i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@goto 1 0 0", "Done.");
+  for (i = 0; i < ARRAY_LEN(forms); i++) {
+    uint64_t before = total_of(&g, "purse"), there = purses_at(&g, forms[i].x);
+    time_test_advance_ms(1000);
+    expect(&g, &a, forms[i].line, forms[i].n ? forms[i].answer : "\n> ");
+    if (!forms[i].n && client_saw(&a, "Done.")) { fprintf(stderr, "  accepted: %s\n", forms[i].line); CHECK(0); }
+    finish(&g);
+    CHECK_U(total_of(&g, "purse") - before, forms[i].n);
+    CHECK_U(purses_at(&g, forms[i].x) - there, forms[i].n);
+  }
+  client_close(&a);
+  game_close(&g);
+}
+
+/* @script errors names what the server was doing. */
+static void t_what_failed(void)
+{
+  game g;
+  client a;
+  char want[80];
+  bag_content(&g);
+  write_file(&g, "commands/bad.lua", "command {} function cmd_bad(pc) error('one') end");
+  write_file(&g, "commands/slow.lua", "command {} function cmd_slow(pc) pc:tell('Waits.') wait(1) error('two') end");
+  write_file(&g, "commands/begin.lua", "command {} function cmd_begin(pc) start(function() wait(1) error('three') end) pc:tell('Started.') end");
+  write_file(&g, "commands/poke.lua", "command {} function cmd_poke(pc) pc:act{ action = 'poke' } pc:emit('boom') pc:find_one{ object = 'purse' }:after(1) pc:tell('Poked.') end");
+  write_file(&g, "objects/purse.lua", "object { id = 'purse', value = 0 } listen { activity = 'boom', handler = 'h' } listen { activity = 'timer', scope = 'self', handler = 'h' } "
+                                      "listen { activity = 'poke', handler = 'h' } function h(self, event) error('four') end");
+  write_file(&g, "prompt.lua", "function prompt(pc) if pc:get('purse') == 1 then error('five') end return '> ' end");
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@spawn purse", "Done.");
+  expect(&g, &a, "bad", "Something went wrong");
+  expect(&g, &a, "slow", "Waits.");
+  expect(&g, &a, "begin", "Started.");
+  expect(&g, &a, "poke", "Poked.");
+  seconds(&g, 3);
+  (void)snprintf(want, sizeof want, "commands/bad.lua  during a command of #%lu", UL(player(&g, "boss")->by_id.id));
+  expect(&g, &a, "@script errors commands/bad.lua", want);
+  (void)snprintf(want, sizeof want, "commands/slow.lua  during a command of #%lu", UL(player(&g, "boss")->by_id.id));
+  expect(&g, &a, "@script errors commands/slow.lua", want);
+  (void)snprintf(want, sizeof want, "commands/begin.lua  during a task of #%lu", UL(player(&g, "boss")->by_id.id));
+  expect(&g, &a, "@script errors commands/begin.lua", want);
+  expect(&g, &a, "@script errors objects/purse.lua", "during fact boom of #");
+  CHECK(client_saw(&a, "during fact timer of #") && client_saw(&a, "during request poke of #"));
+  expect(&g, &a, "@script errors prompt.lua", "during the prompt");
+  client_close(&a);
+  game_close(&g);
+}
+
+/* Who the lines of the log are about, and that nobody is left over. */
+static void t_log_names(void)
+{
+  game g;
+  client a, b;
+  buffer log;
+  session *s;
+  char want[80];
+  bag_content(&g);
+  write_file(&g, "commands/bad.lua", "command {} function cmd_bad(pc) error('one') end");
+  write_file(&g, "commands/slow.lua", "command {} function cmd_slow(pc) pc:tell('Waits.') wait(1) error('two') end");
+  CHECK_OK(game_open(&g));
+  plays(&g, &a, "anna");
+  plays(&g, &b, "bob");
+  buf_init(&log, MEM_GENERAL, 0);
+#define LOGGED(kind, filter, z) do { \
+    buf_clear(&log); log_recent((kind), 1, (filter), strlen(filter), &log); buf_add_c(&log, 0); \
+    if (!strstr(log.data, (z))) { fprintf(stderr, "  %s\n  not in: %s", (z), log.data); CHECK(0); } } while (0)
+  s = of(&g, "bob");
+  (void)snprintf(want, sizeof want, " s=%lu a=Bob ", UL(s->id));
+  LOGGED(LOG_SERVER, "Bob enters the world", want);
+  LOGGED(LOG_SERVER, "Bob signs in", want);
+  expect(&g, &b, "bad", "Something went wrong");
+  LOGGED(LOG_SCRIPT, "one", want);
+  expect(&g, &b, "slow", "Waits.");
+  expect(&g, &a, "count", "coins");
+  seconds(&g, 3);
+  CHECK(wait_for(&g, &b, "Something went wrong"));
+  LOGGED(LOG_SCRIPT, "two", want);
+  hang_up(&g, &b);
+  LOGGED(LOG_SERVER, "Bob lost", want);
+  seconds(&g, 61);                                         /* nobody is there any more */
+  LOGGED(LOG_SERVER, "Bob leaves", " INFO  src/server.c");
+  CHECK(!strstr(log.data, "s=") && !strstr(log.data, "a="));
+  expect(&g, &a, "quit", "Choose 1-");
+  expect(&g, &a, "5", "signed out");
+  (void)snprintf(want, sizeof want, " s=%lu a=Anna ", UL(newest(&g)->id));
+  LOGGED(LOG_SERVER, "Anna signs out", want);
+  CHECK(newest(&g)->account[0] == 0);
+  log_info("nobody at all");
+  LOGGED(LOG_SERVER, "nobody at all", "nobody at all");
+  CHECK(!strstr(log.data, "s=") && !strstr(log.data, "a=Anna"));
+#undef LOGGED
+  buf_free(&log);
+  client_close(&a);
+  game_close(&g);
+}
+
+/* @account show knows every place where a password can be wrong. */
+static void t_wrong_passwords(void)
+{
+  game g;
+  client a, b;
+  const char *p;
+  int n = 0;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &b, "anna");
+  expect(&g, &b, "3", "password now: ");
+  expect(&g, &b, "not my password", "That is not your password.");
+  expect(&g, &b, "4", "signed out");
+  expect(&g, &b, "anna", "Password: ");
+  expect(&g, &b, "not my password", "do not belong together");
+  boss_plays(&g, &a, "boss");
+  forget(&g);
+  expect(&g, &a, "@account create gus", "Your password: ");
+  expect(&g, &a, "not my password", "Nothing was done.");
+  settle(&g);
+  expect(&g, &a, "@account show anna", "Failed sign-in");
+  buf_add_c(&a.in, 0);
+  for (p = a.in.data; (p = strstr(p, "Failed sign-in")) != NULL; p++) n++;
+  CHECK_U(n, 2);
+  time_test_advance_ms(1000);
+  expect(&g, &a, "@account show boss", "Failed sign-in");
+  expect(&g, &a, "@status", "version " MUD_VERSION);
+  expect(&g, &a, "@log server 1000", "Boss");
+  expect(&g, &a, "@log server 1001", "1000");
+  CHECK(!client_saw(&a, "signs in"));
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
+/* A name that nobody has is a mistake in typing: nothing was attempted. What
+ * was tried and refused has an entry. */
+static void t_typing_errors(void)
+{
+  static const char *const lines[] = {
+    "@account lock nobody 1h", "@account rename anna boss", "@account rename anna x", "@account level nobody admin", "@account note nobody hello", "@char delete nobody",
+    "@char give anna nothing", "@char give nobody coin", "@char move anna 1", "@char move anna 99999999 0 0", "@char transfer anna nobody", "@char rename anna boss",
+    "@session kick 999", "@session kick nobody", "@ban remove 192.0.2.1", "@ban add x 1h", "@spawn nothing", "@spawn coin 0", "@ref set #1 a", "@ref delete #99999", "@ref delete coin",
+    "@object delete nothing", "@terrain set nothing", "@goto nobody", "@summon nobody", "@script disable nothing.lua", "@config set nothing 1", "@config set rate.cmd_per_sec x", "@shutdown x", "@shutdown cancel"
+  };
+  game g;
+  client a, b;
+  size_t i;
+  int64_t before;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  settle(&g);
+  before = count_rows(&g, "audit");
+  for (i = 0; i < ARRAY_LEN(lines); i++) {
+    time_test_advance_ms(1000);
+    expect(&g, &a, lines[i], "\n> ");
+    finish(&g);
+    settle(&g);
+    if (count_rows(&g, "audit") == before) continue;
+    fprintf(stderr, "  has an entry: %s\n", lines[i]);
+    CHECK(0);
+  }
+  expect(&g, &a, "@account delete boss", "your own");
+  CHECK(audited(&g, "@account delete", "refused") == 1);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
 const test_case suite_admin[] = {
   { "server", t_server, T_PLAIN },
   { "people", t_people, T_PLAIN },
@@ -1497,6 +1750,12 @@ const test_case suite_admin[] = {
   { "garbage", t_garbage, T_LONG },
   { "gone", t_gone, T_PLAIN },
   { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },
+  { "saving_fails", t_saving_fails, T_PLAIN },
+  { "spawn_forms", t_spawn_forms, T_PLAIN },
+  { "what_failed", t_what_failed, T_PLAIN },
+  { "log_names", t_log_names, T_PLAIN },
+  { "typing_errors", t_typing_errors, T_PLAIN },
+  { "wrong_passwords", t_wrong_passwords, T_PLAIN },
   { "sweep_people", t_sweep_people, T_SWEEP },
   { "sweep_server", t_sweep_server, T_SWEEP },
   { "sweep_world", t_sweep_world, T_SWEEP },

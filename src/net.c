@@ -247,6 +247,7 @@ static void take_bytes(network *n, session *s, const char *p, size_t len, uint64
     }
   }
   if (s->tn.caps_changed) { s->tn.caps_changed = 0; session_refresh_caps(s); }
+  session_check_hidden(s);
   if (buf_err(&s->out) != ERR_OK) s->dead = 1;
 }
 
@@ -366,6 +367,7 @@ unsigned net_run_lines(network *n, uint64_t slice_us)
       bucket_spend(&s->cmd_rate, 1);
       s->want_prompt = 1;
       before_us = s->total_us;
+      session_log(s);
       n->on_line(n->ctx, s, n->line, len);
       sys_wipe(n->line, len);
       ran++;
@@ -373,6 +375,7 @@ unsigned net_run_lines(network *n, uint64_t slice_us)
       before_us = s->total_us - before_us;                /* a command has charged its own part already */
       session_charge(s, n->cfg, t1 - t0 > before_us ? t1 - t0 - before_us : 0, t1 / 1000u);
       t0 = t1;
+      session_log(NULL);
       if (t1 - start >= slice_us) { n->turn = (n->turn + i + 1) % count; return ran; }
     }
   } while (ran > before);
@@ -397,7 +400,9 @@ void net_tick(network *n, uint64_t now)
     }
     if (s->state == SESS_NEGOTIATE && (telnet_settled(&s->tn) || time_since(now, s->state_ms) >= NEGOTIATE_MS)) {
       session_refresh_caps(s);
+      session_log(s);
       n->on_open(n->ctx, s);
+      session_log(NULL);
     }
     if (s->hold_until_ms && s->hold_until_ms <= now) {
       s->hold_until_ms = 0;
@@ -440,14 +445,18 @@ void net_flush(network *n, uint64_t now)
     session *s = n->sessions[i];
     if (!s->dead && s->state != SESS_CLOSING && s->want_prompt && !s->busy) {
       s->want_prompt = 0;
+      session_log(s);
       n->on_prompt(n->ctx, s);                            /* may want it again, to be asked next time */
+      session_log(NULL);
     }
     if (!s->dead && s->out.len > 0) send_to(s);
     if (s->state == SESS_CLOSING && (s->out.len == 0 || time_since(now, s->state_ms) > CLOSE_MS)) s->dead = 1;
     if (!s->dead) { i++; continue; }
     n->count--;                                           /* out of the list first: closing may look others up */
     memmove(n->sessions + i, n->sessions + i + 1, (n->count - i) * sizeof *n->sessions);
+    session_log(s);
     if (n->on_close) n->on_close(n->ctx, s);
+    session_log(NULL);
     free_session(n, s);
   }
 }

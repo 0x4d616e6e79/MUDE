@@ -66,7 +66,7 @@ READ(ACCOUNTS_LIKE, "SELECT name, level, locked_until, muted_until, last_seen_at
                     "WHERE instr(lower(name), ?1) > 0 AND level >= ?2 AND (?3 = 0 OR locked_until < 0 OR locked_until > ?3) "
                     "AND (?4 = 0 OR coalesce(last_seen_at, created_at) < ?4) ORDER BY name COLLATE NOCASE LIMIT 1000")
 READ(NOTES, "SELECT at, author, body FROM account_notes WHERE account_id = ?1 ORDER BY note_id")
-READ(FAILED_SIGN_INS, "SELECT at, address FROM audit WHERE account = ?1 AND action = 'sign-in' AND outcome = 'failed' ORDER BY at DESC LIMIT 5")
+READ(FAILED_SIGN_INS, "SELECT at, address FROM audit WHERE account = ?1 AND action IN ('sign-in', 'password', 'admin password') AND outcome = 'failed' ORDER BY at DESC LIMIT 5")
 READ(SETTING, "SELECT value FROM settings WHERE key = ?1")
 READ(BANS, "SELECT range, until, reason, created_by FROM bans")
 /* ?1 account, ?2 part of the action, ?3 not before; empty text for any */

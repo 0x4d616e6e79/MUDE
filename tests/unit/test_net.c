@@ -71,6 +71,30 @@ static void t_telnet_options(void)
   feed_close(&f);
 }
 
+/* o: any option; h: the server hides typing; s: shows it again; y and n: DO and
+ * DONT ECHO. A client answers each change once, and late. */
+static const struct { const char *does; int shown; } echoes[] = {
+  { "h", 1 }, { "oh", 0 }, { "ohy", 0 }, { "ohn", 1 }, { "hy", 0 }, { "hn", 1 },
+  { "ohysn", 0 }, { "ohysnh", 0 }, { "ohysnhy", 0 }, { "ohyshny", 0 }, { "ohshyny", 0 }, { "ohyshn", 0 },
+  { "ohshnn", 1 }, { "ohsn", 1 }, { "ohsnh", 1 }, { "ohsnhn", 1 }, { "ohnsh", 1 }, { "ohnshy", 0 }, { "ohnshn", 1 },
+  { "ohyn", 1 }, { "ohyny", 0 }, { "ohynyn", 1 }, { "ohyyyy", 0 }, { "ohnnnn", 1 }, { "oy", 0 }, { "on", 0 }, { "onh", 0 }, { "oyyyh", 0 }, { "oyyyhn", 1 },
+  { "ohyshyshyshynynynyny", 0 }, { "ohyshshshsnyny", 0 }, { "ohhhhhy", 0 }, { "ohhhhhn", 1 }, { "ohysssn", 0 }, { "ohysssnhn", 1 }
+};
+
+static void t_telnet_echo(void)
+{
+  const char *p;
+  feed f;
+  feed_open(&f);
+  for (p = echoes[test_row()].does; *p; p++) {
+    if (*p == 'o') FEED(&f, "\377\374\037");
+    else if (*p == 'h' || *p == 's') telnet_hide_typing(&f.t, *p == 'h', &f.reply);
+    else if (*p == 'y') FEED(&f, "\377\375\001"); else FEED(&f, "\377\376\001");
+  }
+  if (telnet_typing_shown(&f.t) != echoes[test_row()].shown) { fprintf(stderr, "  %s\n", echoes[test_row()].does); CHECK(0); }
+  feed_close(&f);
+}
+
 static void t_telnet_no_loops(void)
 {
   feed f;
@@ -833,6 +857,7 @@ const test_case suite_net[] = {
   { "bad_characters", t_bad_characters, 0 },
   { "holds", t_holds, 0 },
   { "hidden_typing", t_hidden_typing, 0 },
+  { "telnet_echo", t_telnet_echo, T_ROWS(ARRAY_LEN(echoes)) },
   { "hostile_crowd", t_hostile_crowd, 0 },
   { NULL, NULL, 0 }
 };

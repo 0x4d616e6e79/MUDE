@@ -353,11 +353,11 @@ static err delete_ref(void *ctx)
 
 static void run_delete(op *o) { op_world(o, 0, delete_ref); }
 
-/* object, object count, object x y z, or object count x y z */
+/* object, then a count or nothing, then a place or nothing */
 static err prepare_spawn(op *o)
 {
   object *what;
-  size_t place = o->words == 2 || o->words == 5 ? 2 : 1;
+  size_t place = o->words == 2 || o->words == 5 || (o->words == 3 && word_is(o, 2, "here")) ? 2 : 1;
   err e = word_object(o, 0, &what);
   o->number = 1;
   if (o->words == 2 && word_is(o, 1, "here")) place = 1;
@@ -651,7 +651,7 @@ const admin_command world_commands[] = {
   { "ref", "unset", 0, 2, 2, "<ref> <key>", "Removes a value, so that the object's counts again.", "@ref unset #1234 health", prepare_set, run_set },
   { "ref", "move", 0, 2, 4, "<ref> <char|x y z>", "Moves it, whatever it is in.", "@ref move #1234 Bob", prepare_move, run_move },
   { "ref", "delete", A_ASK, 1, 1, "<ref>", "Deletes it and what it owns.", "@ref delete #1234", prepare_delete, run_delete },
-  { "spawn", NULL, 0, 1, 5, "<object> [count] [x y z]", "Makes copies of an object.", "@spawn goblin 3 98 38 0", prepare_spawn, run_spawn },
+  { "spawn", NULL, 0, 1, 5, "<object> [count] [here|x y z]", "Makes copies of an object.", "@spawn goblin 3 98 38 0", prepare_spawn, run_spawn },
   { "object", "list", A_VIEW, 0, 1, "[part of a name]", "The objects and how many copies there are.", "@object list door", NULL, list_objects },
   { "object", "show", A_VIEW, 1, 1, "<object>", "Values, tags, limits and listeners.", "@object show goblin", prepare_object, show_object },
   { "object", "find", A_VIEW, 1, 1, "<object>", "Where its loaded copies are.", "@object find goblin", prepare_object, find_object },

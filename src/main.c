@@ -83,7 +83,7 @@ int main(int argc, char **argv)
     else if (strcmp(argv[i], "--check-db") == 0) check_db = 1;
     else if (strcmp(argv[i], "--make-admin") == 0 && i + 1 < argc) admin = argv[++i];
     else if (strcmp(argv[i], "--version") == 0) {
-      printf("mud, with %s and SQLite %s\n", LUA_RELEASE, sqlite3_libversion());
+      printf("mud " MUD_VERSION ", with %s and SQLite %s\n", LUA_RELEASE, sqlite3_libversion());
       return 0;
     } else { fputs(usage, stderr); return 2; }
   }

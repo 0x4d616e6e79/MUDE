@@ -410,6 +410,7 @@ static void renamed(op *o)
   account *acc = signin_live(o->a->sn, o->row.a.id);
   session *s = session_of_account(o->a, o->row.a.id);
   if (acc) strcpy(acc->name, o->name);
+  if (s) strcpy(s->account, o->name);
   if (s && s->id != o->session) {
     char text[120];
     (void)snprintf(text, sizeof text, "The staff has renamed your account. Sign in as %s from now on.", o->name);
@@ -815,7 +816,7 @@ const admin_command people_commands[] = {
   { "account", "delete", A_ASK | A_PASS, 1, 1, "<account>", "Deletes it with all its characters.", "@account delete Bob", prepare_delete, run_delete },
   { "account", "note", A_REST, 1, 2, "<account> [text]", "Shows the notes of the staff, or adds one.", "@account note Bob Warned for the second time.", prepare_note, run_note },
   { "char", "list", A_VIEW, 0, 1, "[part of a name]", "Searches the characters.", "@char list man", prepare_char_list, list_characters },
-  { "char", "show", 0, 1, 1, "<char>", "Everything about one character, and what it carries.", "@char show Alice", prepare_char, show_character },
+  { "char", "show", A_ANYWAY, 1, 1, "<char>", "Everything about one character, and what it carries.", "@char show Alice", prepare_char, show_character },
   { "char", "rename", A_ASK, 2, 2, "<char> <new name>", "Changes its name.", "@char rename Bob Robert", prepare_char_rename, run_char_rename },
   { "char", "transfer", A_ASK | A_PASS, 2, 2, "<char> <account>", "Gives it to another account.", "@char transfer Bob Alice", prepare_transfer, run_transfer },
   { "char", "move", 0, 2, 4, "<char> <x> <y> <z>", "Moves it, whether it is in the world or not.", "@char move Bob 98 38 0", prepare_char_move, run_char_move },

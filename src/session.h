@@ -30,6 +30,7 @@ struct character;
 
 typedef struct session {
   uint64_t id;
+  char account[24];                /* who has signed in, for the log */
   int fd;
   session_state state;
   uint64_t state_ms;               /* when it was entered */
@@ -55,6 +56,7 @@ typedef struct session {
   int midline;                     /* the last output did not end its line */
   size_t col;                      /* and it is that far */
   int want_prompt;
+  int warned;                      /* that typing can be seen, since it was to be hidden */
 
   bucket cmd_rate, byte_rate;
   unsigned factor;                 /* admins have higher limits */
@@ -86,6 +88,9 @@ void session_tell_private(session *s, const char *p, size_t n);
 /* Shows a line the player typed to whoever watches, unless typing is hidden. */
 void session_watched_line(session *s, const char *p, size_t n);
 void session_hide_typing(session *s, int hide);
+/* The client may have refused by now: then the player must know. */
+void session_check_hidden(session *s);
+void session_log(const session *s);         /* the next lines of the log are about it, or nobody */
 void session_clear(session *s);              /* the screen; nothing for a screen reader */
 void session_bell(session *s);
 void session_set_state(session *s, session_state st, uint64_t now_ms);

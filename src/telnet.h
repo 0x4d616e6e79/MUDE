@@ -16,6 +16,9 @@ typedef struct telnet {
   uint8_t naws_seen, ttype_seen;     /* the client answered, either way */
   uint8_t ttype_asked;               /* how many names were asked for */
   uint8_t echo;                      /* the server has promised to echo */
+  uint8_t answers;                   /* it speaks telnet at all */
+  uint8_t echo_agreed, echo_refused; /* what the client said to that last */
+  uint8_t echo_wills, echo_wonts;    /* sent, and the answer is still to come */
   char *sub;                         /* sub_max bytes, owned by the caller */
   size_t sub_len, sub_max;
   char last_type[32];
@@ -32,6 +35,7 @@ void telnet_start(telnet *t, buffer *reply);
 int telnet_feed(telnet *t, unsigned char c, buffer *reply);
 /* While the server claims to echo and does not, the client shows no typing. */
 void telnet_hide_typing(telnet *t, int hide, buffer *reply);
+int telnet_typing_shown(const telnet *t);   /* the client shows it nevertheless */
 int telnet_settled(const telnet *t);   /* every question was answered */
 
 typedef struct line_editor {

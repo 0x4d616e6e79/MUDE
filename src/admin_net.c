@@ -302,15 +302,15 @@ static void run_tell(op *o)
 const admin_command net_commands[] = {
   { "who", NULL, A_VIEW, 0, 0, "", "Everybody who is connected.", NULL, NULL, run_who },
   { "session", "show", A_VIEW, 1, 1, "<id|char>", "One connection in detail.", "@session show 12", prepare_session, show_session },
-  { "session", "kick", A_REST, 1, 2, "<id|char> [reason]", "Disconnects.", "@session kick Bob Please calm down.", prepare_kick, run_kick },
-  { "session", "hold", 0, 2, 2, "<id|char> <duration>", "Nothing that is typed there runs for a while.", "@session hold Bob 5m", prepare_hold, run_hold },
-  { "session", "release", 0, 1, 1, "<id|char>", "Ends a hold.", NULL, prepare_session, run_release },
-  { "session", "watch", A_PASS, 1, 1, "<id|char>", "Shows you what is seen and typed there, except passwords.", "@session watch Bob", prepare_kick, run_watch },
-  { "session", "stop", 0, 0, 0, "", "Ends the watching.", NULL, NULL, run_stop },
+  { "session", "kick", A_REST | A_ANYWAY, 1, 2, "<id|char> [reason]", "Disconnects.", "@session kick Bob Please calm down.", prepare_kick, run_kick },
+  { "session", "hold", A_ANYWAY, 2, 2, "<id|char> <duration>", "Nothing that is typed there runs for a while.", "@session hold Bob 5m", prepare_hold, run_hold },
+  { "session", "release", A_ANYWAY, 1, 1, "<id|char>", "Ends a hold.", NULL, prepare_session, run_release },
+  { "session", "watch", A_PASS | A_ANYWAY, 1, 1, "<id|char>", "Shows you what is seen and typed there, except passwords.", "@session watch Bob", prepare_kick, run_watch },
+  { "session", "stop", A_ANYWAY, 0, 0, "", "Ends the watching.", NULL, NULL, run_stop },
   { "ban", "add", A_ASK | A_REST, 2, 3, "<address or range> <duration> [reason]", "Refuses connections.", "@ban add 192.0.2.0/24 7d Flooding.", prepare_ban, run_ban },
   { "ban", "list", A_VIEW, 0, 0, "", "All bans.", NULL, NULL, list_bans },
   { "ban", "remove", 0, 1, 1, "<address or range>", "Lifts a ban.", NULL, prepare_unban, run_unban },
-  { "say", NULL, A_REST, 1, 1, "<text>", "Tells everybody something.", "@say The tide is coming in.", NULL, run_say },
-  { "tell", NULL, A_REST, 2, 2, "<char> <text>", "Tells one player something.", "@tell Bob Come and see me.", prepare_tell, run_tell },
+  { "say", NULL, A_REST | A_ANYWAY, 1, 1, "<text>", "Tells everybody something.", "@say The tide is coming in.", NULL, run_say },
+  { "tell", NULL, A_REST | A_ANYWAY, 2, 2, "<char> <text>", "Tells one player something.", "@tell Bob Come and see me.", prepare_tell, run_tell },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 };

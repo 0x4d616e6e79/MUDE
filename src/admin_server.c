@@ -213,9 +213,9 @@ static void run_status(op *o)
   buffer b;
   buf_init(&b, MEM_GENERAL, 0);
 #ifdef BUILD_DEBUG
-  buf_addf(&b, "Program\tbuilt %s, debug\n", __DATE__);
+  buf_addf(&b, "Program\tversion " MUD_VERSION ", built %s, debug\n", __DATE__);
 #else
-  buf_addf(&b, "Program\tbuilt %s, release\n", __DATE__);
+  buf_addf(&b, "Program\tversion " MUD_VERSION ", built %s, release\n", __DATE__);
 #endif
   buf_add_z(&b, "Running for\t");
   add_age(&b, time_since(now, a->started_ms) / 1000u);
@@ -645,22 +645,22 @@ void server_tick(admin *a, uint64_t now)
 const admin_command server_commands[] = {
   { "status", NULL, A_VIEW, 0, 0, "", "How the server is doing.", NULL, NULL, run_status },
   { "stats", NULL, A_VIEW, 0, 1, "[memory|time|db|scripts]", "Numbers about memory, time, saving and scripts.", "@stats time", prepare_stats, run_stats },
-  { "save", NULL, 0, 0, 0, "", "Saves now, and says when it is done.", NULL, NULL, run_save },
-  { "backup", "now", A_LONG, 0, 0, "", "Makes a backup and checks it.", NULL, can_back_up, run_backup },
+  { "save", NULL, A_ANYWAY, 0, 0, "", "Saves now, and says when it is done.", NULL, NULL, run_save },
+  { "backup", "now", A_LONG | A_ANYWAY, 0, 0, "", "Makes a backup and checks it.", NULL, can_back_up, run_backup },
   { "backup", "list", A_VIEW, 0, 0, "", "Shows the backups.", NULL, NULL, list_backups },
   { "db", "check", A_VIEW | A_LONG, 0, 0, "", "Checks everything that is stored.", NULL, NULL, run_check },
   { "config", "list", A_VIEW, 0, 1, "[prefix]", "The settings and their defaults.", "@config list rate.", NULL, list_config },
   { "config", "get", A_VIEW, 1, 1, "<key>", "One setting, and what it means.", "@config get db.save_ms", NULL, get_config },
-  { "config", "set", A_ASK, 2, 2, "<key> <value>", "Changes a setting until the next reload or restart.", "@config set rate.cmd_per_sec 6", prepare_set, run_set },
-  { "config", "reload", A_ASK, 0, 0, "", "Reads the configuration file again.", NULL, prepare_reload, run_set },
+  { "config", "set", A_ASK | A_ANYWAY, 2, 2, "<key> <value>", "Changes a setting until the next reload or restart.", "@config set rate.cmd_per_sec 6", prepare_set, run_set },
+  { "config", "reload", A_ASK | A_ANYWAY, 0, 0, "", "Reads the configuration file again.", NULL, prepare_reload, run_set },
   { "maintenance", "on", A_ASK | A_REST, 0, 1, "[message]", "Lets only admins sign in.", "@maintenance on Back at eight.", prepare_close, run_close },
   { "maintenance", "off", A_ASK, 0, 0, "", "Lets everybody sign in.", NULL, prepare_open, run_open },
   { "motd", "show", A_VIEW, 0, 0, "", "The message everybody sees at sign-in.", NULL, NULL, show_motd },
   { "motd", "set", A_REST, 1, 1, "<text>", "Changes it. \\n begins a new line; colors work.", "@motd set {bold}Market day!{/}\\nCome to the harbor.", text_fits, run_motd },
   { "motd", "clear", 0, 0, 0, "", "Removes it.", NULL, NULL, run_motd },
-  { "shutdown", NULL, A_ASK | A_PASS | A_REST, 1, 2, "<minutes> [reason]", "Warns everybody, counts down, saves and stops.", "@shutdown 10 New hardware.", prepare_stop, run_stop },
-  { "shutdown", "cancel", 0, 0, 0, "", "Stops the countdown.", NULL, prepare_cancel, run_cancel },
-  { "restart", NULL, A_ASK | A_PASS | A_REST, 1, 2, "<minutes> [reason]", "The same, but the server comes back.", "@restart 5 A new version.", prepare_stop, run_stop },
-  { "restart", "cancel", 0, 0, 0, "", "Stops the countdown.", NULL, prepare_cancel, run_cancel },
+  { "shutdown", NULL, A_ASK | A_PASS | A_REST | A_ANYWAY, 1, 2, "<minutes> [reason]", "Warns everybody, counts down, saves and stops.", "@shutdown 10 New hardware.", prepare_stop, run_stop },
+  { "shutdown", "cancel", A_ANYWAY, 0, 0, "", "Stops the countdown.", NULL, prepare_cancel, run_cancel },
+  { "restart", NULL, A_ASK | A_PASS | A_REST | A_ANYWAY, 1, 2, "<minutes> [reason]", "The same, but the server comes back.", "@restart 5 A new version.", prepare_stop, run_stop },
+  { "restart", "cancel", A_ANYWAY, 0, 0, "", "Stops the countdown.", NULL, prepare_cancel, run_cancel },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 };

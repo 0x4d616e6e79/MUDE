@@ -16,6 +16,7 @@ typedef enum config_id {
   CFG_COUNT
 } config_id;
 
+#define MUD_VERSION "1.0.0"
 #define CONFIG_TEXT_MAX 512
 
 typedef struct config {

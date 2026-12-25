@@ -208,9 +208,11 @@ static void check_players(server *v)
     character *c = character_of(LINK_OWNER(pc, all, l));
     const session *s = c->p.user;
     l = l->next;
+    session_log(s);
     if (c->leaving || (c->lost_ms && time_since(now, c->lost_ms) >= CFG(v, CFG_SESSION_LINKDEAD_SEC) * 1000u)) leave_world(v, c, NULL);
     else if (s && time_since(now, s->input_ms) >= CFG(v, CFG_SESSION_IDLE_SEC) * 1000u) leave_world(v, c, "You have been idle for too long.");
   }
+  session_log(NULL);
 }
 
 /* What scripts ask for ----------------------------------------------------- */
@@ -303,7 +305,11 @@ static void tick(server *v, uint64_t now)
   size_t i;
   script_tick(v->scripts);
   if (script_run_timers(v->scripts, CFG(v, CFG_WORLD_TIMER_MS) * 1000u) > 0) v->busy = 1;
-  for (i = 0; i < v->net.count; i++) console_tick(v->net.sessions[i], now);
+  for (i = 0; i < v->net.count; i++) {
+    session_log(v->net.sessions[i]);
+    console_tick(v->net.sessions[i], now);
+  }
+  session_log(NULL);
   net_tick(&v->net, now);
   signin_tick(&v->sn, now);
   store_tick(&v->st, now);
@@ -322,6 +328,7 @@ void server_round(server *v, int wait_ms)
   advance(v);
   (void)auth_results(v->hasher);
   (void)db_results(v->d);
+  session_log(NULL);
   /* Half of the slice at most for those that were waiting, the rest for new ones. */
   slice = CFG(v, CFG_WORLD_COMMAND_MS) * 1000u;
   now = time_mono_us();

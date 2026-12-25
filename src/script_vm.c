@@ -138,7 +138,7 @@ static void on_guard(void *ctx, int on)
 
 /* Errors ------------------------------------------------------------------- */
 
-void note_error(script *s, const char *path, const char *text, size_t n)
+void note_error(script *s, const char *path, const char *what, const char *text, size_t n)
 {
   script_error *e = &s->errors[s->error_next];
   int line = 0;
@@ -150,6 +150,7 @@ void note_error(script *s, const char *path, const char *text, size_t n)
   e->text = str_new(text, n);
   e->at = time_wall_sec();
   (void)snprintf(e->path, sizeof e->path, "%.120s", path ? path : "");
+  (void)snprintf(e->what, sizeof e->what, "%.99s", what);
   if (colon && (size_t)(colon - text) < 128) {
     char where[129];
     size_t len = (size_t)(colon - text);
@@ -673,7 +674,9 @@ void script_errors(const script *s, const char *path, buffer *out)
     char when[TIME_TEXT_MAX];
     if (!e->text || (path && strcmp(path, e->path) != 0)) continue;
     time_format(e->at, when);
-    buf_addf(out, "%s  %s\n", when, e->path);
+    buf_addf(out, "%s  %s  during ", when, e->path);
+    log_escape(out, e->what, strlen(e->what));
+    buf_add_c(out, '\n');
     log_escape(out, e->text->data, e->text->len);
     buf_add_c(out, '\n');
   }

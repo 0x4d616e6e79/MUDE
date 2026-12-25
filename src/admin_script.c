@@ -127,7 +127,7 @@ static void show_log(op *o)
   const char *filter;
   buffer b;
   if (o->words && o->word[0].p[0] >= '0' && o->word[0].p[0] <= '9') {
-    if (word_number(o, 0, 1, 10000, &n) != ERR_OK) { op_end(o, ERR_ARG); return; }
+    if (word_number(o, 0, 1, LOG_LINES_KEPT, &n) != ERR_OK) { op_end(o, ERR_ARG); return; }
     i = o->word[0].n;
     while (i < o->len && o->line[i] == ' ') i++;
   }
@@ -207,11 +207,11 @@ const admin_command script_commands[] = {
   { "script", "check", A_VIEW, 1, 1, "<file|all>", "Loads it without using it, and shows the problems.", "@script check objects/goblin.lua", NULL, run_check },
   { "script", "reload", 0, 1, 1, "<file|all>", "Uses the new version, if all of it is good.", "@script reload all", NULL, run_reload },
   { "script", "errors", A_VIEW, 0, 1, "[file]", "The latest errors, with file and line.", "@script errors objects/goblin.lua", NULL, run_errors },
-  { "script", "disable", A_ASK, 1, 1, "<file>", "Stops its listeners or its command.", "@script disable objects/goblin.lua", prepare_disable, run_disable },
-  { "script", "enable", A_ASK, 1, 1, "<file>", "Lets them run again.", NULL, prepare_disable, run_disable },
-  { "script", "trace", 0, 2, 2, "<char|ref> <seconds>", "Shows what happens around one, and which listeners hear it.", "@script trace Bob 30", prepare_trace, run_trace },
+  { "script", "disable", A_ASK | A_ANYWAY, 1, 1, "<file>", "Stops its listeners or its command.", "@script disable objects/goblin.lua", prepare_disable, run_disable },
+  { "script", "enable", A_ASK | A_ANYWAY, 1, 1, "<file>", "Lets them run again.", NULL, prepare_disable, run_disable },
+  { "script", "trace", A_ANYWAY, 2, 2, "<char|ref> <seconds>", "Shows what happens around one, and which listeners hear it.", "@script trace Bob 30", prepare_trace, run_trace },
   { "log", "server", A_VIEW | A_REST, 0, 2, "[lines] [part of a line]", "The latest lines of the server log.", "@log server 20 saved", NULL, show_log },
   { "log", "script", A_VIEW | A_REST, 0, 2, "[lines] [part of a line]", "The latest lines of the script log.", "@log script 20 goblin", NULL, show_log },
-  { "audit", NULL, 0, 0, 3, "[account] [action] [since]", "Searches the audit log. * is any account.", "@audit * sign-in 7d", prepare_audit, run_audit },
+  { "audit", NULL, A_ANYWAY, 0, 3, "[account] [action] [since]", "Searches the audit log. * is any account.", "@audit * sign-in 7d", prepare_audit, run_audit },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 };

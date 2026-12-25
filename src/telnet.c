@@ -37,6 +37,30 @@ void telnet_hide_typing(telnet *t, int hide, buffer *reply)
   if (t->echo == (hide != 0)) return;
   t->echo = hide != 0;
   say(reply, hide ? WILL : WONT, OPT_ECHO);
+  /* A client answers each change once, so a no may be meant for an older one. */
+  if (hide) { if (t->echo_wills < 255) t->echo_wills++; }
+  else if ((t->echo_agreed || t->echo_wills) && t->echo_wonts < 255) t->echo_wonts++;
+}
+
+int telnet_typing_shown(const telnet *t) { return t->echo_refused || !t->answers; }
+
+static void echo_allowed(telnet *t)
+{
+  if (t->echo_wills) t->echo_wills--;
+  t->echo_agreed = 1;
+  t->echo_refused = 0;
+}
+
+static void echo_forbidden(telnet *t)
+{
+  if (t->echo_agreed) {
+    t->echo_agreed = 0;
+    if (t->echo_wonts) { t->echo_wonts--; return; }       /* it only says that it has heard */
+  } else if (t->echo_wills) {
+    t->echo_wills--;
+    if (t->echo_wonts) t->echo_wonts--;                   /* nothing changes there, so it will not answer */
+  } else return;
+  t->echo_refused = 1;
 }
 
 int telnet_settled(const telnet *t)
@@ -62,6 +86,7 @@ static void ask_type(telnet *t, buffer *reply)
 
 static void option(telnet *t, int command, int opt, buffer *reply)
 {
+  t->answers = 1;
   switch (command) {
     case WILL:
       if (opt == OPT_NAWS) { t->naws_seen = 1; return; }
@@ -76,10 +101,12 @@ static void option(telnet *t, int command, int opt, buffer *reply)
       if (opt == OPT_TTYPE) { t->ttype_seen = 1; t->ttype_asked = 0; }
       return;
     case DO:
-      if (opt == OPT_ECHO && t->echo) return;
+      if (opt == OPT_ECHO && (t->echo || t->echo_wills)) { echo_allowed(t); return; }
       if (first_time(t->refused_do, opt)) say(reply, WONT, opt);
       return;
-    default: return;      /* DONT: nothing to stop doing */
+    default:              /* DONT: nothing else to stop doing */
+      if (opt == OPT_ECHO) echo_forbidden(t);
+      return;
   }
 }
 

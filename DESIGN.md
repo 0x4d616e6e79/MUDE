@@ -255,7 +255,7 @@ A listener belongs to the shared object, so every copy listens the same way. Its
 | `reach` | Any activity that reaches this reference |
 | A number | Activity that reaches it and began within that many cells |
 
-Activity inside an owned container also reaches the owner, as `self`. A chest hears a coin dropped into it, and a goblin hears the timer of the poison it carries. A handler that cares which one it was compares `event.subject` with `self`.
+Activity inside an owned container also reaches the owner, as `self`. A chest hears a coin dropped into it, and a goblin hears the timer of the poison it carries. A handler that cares which one it was compares `event.subject` with `self`. This is about facts: a request with a target reaches what section 6.1 says and nothing else, so a command that takes something out of a chest asks the chest too.
 
 ### 6.3 Processing order
 
@@ -478,12 +478,12 @@ Text typed by a player reaches scripts already escaped, so it can be shown as it
 
 A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`. Each wait is a commit point. What the command did so far is final, and the rest runs later as a new command with its own limits. So a script that waited must check again anything that could have changed.
 
-1. While a question is open, the player's next line is the answer. Other commands run normally during a `wait`. Lines starting with `@` always go to section 12.
+1. While a question is open, the player's next line is the answer. Other commands run normally during a `wait`. Lines starting with `@` go to section 12, except while typing is hidden and while a character is being made, when nobody plays yet.
 2. Handlers, the prompt and code called from them cannot wait, because their caller needs a result now. They use `start(fn, ...)`, which runs `fn` as a task as soon as the current command has committed. If the command is rolled back, the task never starts.
 3. A task may do everything a command may. Its time is charged to the player whose command started it.
 4. Two scripts asking one player at once take turns.
 5. Nothing can wait inside a function that C code calls back: a `sort` comparison, a `gsub` replacement, a `where` filter, or a metamethod.
-6. When the player asked leaves, the waiting script ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
+6. When a player leaves the world, every script that waits for them or was started by their commands ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
 7. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
 
 ## 8. Script examples
@@ -707,10 +707,10 @@ map {
 }
 ```
 
-`origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the cell alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before.
+`origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the cell alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before. Terrain that is the same object is laid anew when it lacks a value that the map gives it; other values it got in play stay.
 
 - A file may contain several `map { }` blocks, for example one per floor. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
-- Everything is checked first: unknown objects, symbols missing from the legend and cells outside the world are reported with their row and column, and nothing changes.
+- Everything is checked first: unknown objects, symbols missing from the legend and cells outside the world are reported with their row and column, and nothing changes. An object that is missing is reported once, where its symbol stands first.
 - The import is one command, with more time and room for events than a player's. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
 - When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once.
 
@@ -758,9 +758,11 @@ Admin sessions follow the same rules with higher limits.
 | --- | --- | --- |
 | NAWS | Screen size, clamped to 40–250 × 10–100 | 80 × 24 |
 | TTYPE, MTTS | Color depth, UTF-8, screen reader | 16 colors, ASCII |
-| ECHO | Server turns it on while a password is typed, so the client stops showing keys | The prompt warns that typing is visible |
+| ECHO | Server turns it on while a password is typed, so the client stops showing keys | A warning before the question that typing is visible |
 
 Refuse every other option once, then ignore repeats so negotiation cannot loop.
+
+Typing is visible when the client refuses ECHO, or when it has never answered anything about telnet. An answer can arrive after the question: then the warning is given at once and the question is asked again. A client confirms the end of hiding with the same bytes as a refusal, so the server counts what it still expects an answer to.
 
 ### 10.5 Output
 
@@ -770,7 +772,7 @@ Refuse every other option once, then ignore repeats so negotiation cannot loop.
 - Byte 255 is sent doubled.
 - Output waits in a per-session buffer. Past `net.output_max`, disconnect that session. A script never waits for the network.
 - `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`. The character itself is `@` in white, others are `@` in cyan.
-- Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A glyph that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
+- Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A `glyph` or `glyph_wide` that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
 - The prompt comes after the output of a command, and not before the next question of a command that is still running.
 - When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction.
 
@@ -865,7 +867,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 - **P** means it also asks for the admin's password, unless given in the last 5 minutes on this session. Signing in counts as giving it. Wrong answers count as failed sign-ins.
 - Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done. Three exceptions need Lua or the whole world, which only the game thread may touch: `@script check`, `@script reload` and `@map`. They take as long as the files take to load.
 - While an answer is awaited, anything but `yes` calls the command off. What the command affects is looked up again after the answer; if it changed in the meantime, the question comes again with the new text, and a change at the very last moment refuses the command.
-- While the last save has failed and waits to be tried again, commands that change something are refused.
+- While the last save has failed and waits to be tried again, commands that change something stored are refused before they ask anything. What works then: everything that only shows, `@save`, `@backup`, `@config`, `@shutdown`, `@restart`, `@session`, `@say`, `@tell`, and `@script disable`, `enable` and `trace`.
 - Durations are `30m`, `12h`, `7d` or `forever`.
 
 ### 12.3 Commands
@@ -892,7 +894,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | Command | Does | |
 | --- | --- | --- |
 | `@account list [part of a name] [admin] [locked] [unseen <duration>]` | Search by name, level, locked, or last seen | |
-| `@account show <account>` | Level, state, characters, created, last seen, recent failed sign-ins | |
+| `@account show <account>` | Level, state, characters, created, last seen, the last wrong passwords under its present name | |
 | `@account create <account>` | Create with a one-time password | P |
 | `@account lock <account> <duration> [reason]` / `unlock` | Block sign-in and disconnect | C |
 | `@account mute <account> <duration> [reason]` / `unmute` | Set `is_muted`, which speech scripts must respect | |
@@ -940,7 +942,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@ref set <ref> <key> <value>` / `unset <ref> <key>` | Change a modifier | |
 | `@ref move <ref> <char\|x y z>` | Move it | |
 | `@ref delete <ref>` | Delete it and what it owns | C |
-| `@spawn <object> [count] [x y z]` | Create references | |
+| `@spawn <object> [count] [here\|x y z]` | Create references | |
 | `@object list [filter]` / `@object show <object>` | Objects, copy counts, limits, listeners | |
 | `@object find <object>` | Where its loaded copies are | |
 | `@object delete <object>` | Remove an unused object whose script is gone | C P |
@@ -964,7 +966,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 
 | Command | Does | |
 | --- | --- | --- |
-| `@log server [n] [filter]` / `@log script [n] [filter]` | Recent log lines | |
+| `@log server [n] [filter]` / `@log script [n] [filter]` | Recent log lines, out of the last 1,000 since the start | |
 | `@audit [account] [action] [since]` | Search the audit log: `*` is any account, the action may be a part of it, and `7d` means the last seven days | |
 
 World changes made by these commands use the same operations as scripts: they emit the same facts, can be rolled back, and are saved the same way.
@@ -974,7 +976,7 @@ World changes made by these commands use the same operations as scripts: they em
 - Every admin command except plain viewing writes an entry: time, admin, address, command with its arguments, what it affected, and whether it succeeded, failed or was refused. `@session watch`, `@char show` and `@audit` are recorded although they only view.
 - Passwords are never included.
 - The entry is saved before the command runs, with the outcome `started`. If that fails, nothing happens. The outcome is then saved in one transaction with the change, so an entry never claims more or less than what was stored. One that still says `started` belongs to a command that a crash interrupted.
-- What was mistyped, or not confirmed, leaves no entry: nothing was attempted.
+- What was mistyped, a name that does not exist included, or not confirmed, leaves no entry: nothing was attempted.
 - No command edits or deletes audit entries, and the server never removes them by itself.
 - New accounts, sign-ins, failed sign-ins, changed passwords, deleted characters, level changes and refused `@` commands are recorded for every account.
 - Of a refused `@` command only the first word is recorded, and of a sign-in under an unknown name only that it was unknown: what was typed might be a password.
@@ -987,9 +989,9 @@ World changes made by these commands use the same operations as scripts: they em
 | Thread | Does |
 | --- | --- |
 | Main | Network, commands, Lua, world, timers. The only thread that touches game state |
-| Writer | Save batches, backups, integrity checks |
+| Writer | Save batches, and everything else that changes the database |
 | Auth | Password hashing |
-| Loader | Reads neighboring chunks |
+| Loader | Everything that only reads: neighboring chunks, the long lists of admin commands, backups, integrity checks |
 
 They talk through fixed-size queues guarded by a mutex and a condition variable. Messages carry bytes and IDs, never pointers into the world. A pipe wakes the main thread's `poll` when a result is ready. If a queue is full, the caller waits its turn or refuses the work; it never blocks the main thread.
 
@@ -1020,7 +1022,7 @@ Nothing waits for the last byte. World: from three quarters on, a chunk is idle 
 Every change to the world first records how to reverse it, including changes made from Lua. If the record cannot be made, the change must not happen.
 
 - Marks nest: one around each command or timer, one around each handler inside it.
-- Rolling back to a mark reverses changes newest first. It must need no memory, disk or Lua, so it cannot fail.
+- Rolling back to a mark reverses changes newest first. It must need no memory, no disk and no script, so it cannot fail.
 - Deleted references and containers are kept until the outermost commit.
 - Text to players, disconnections and audit entries wait in the log and are released on commit. A rolled-back command shows only a short generic apology.
 
@@ -1137,7 +1139,7 @@ CREATE INDEX audit_account ON audit (account, at);
 - Players see a short generic message. Details go to the log once, where the error is handled.
 - Ignore `SIGPIPE`. `SIGTERM` and `SIGINT` start a clean shutdown.
 
-Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Escape player text so it cannot forge a line. Rotate by size.
+Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size.
 
 **Startup**, where any failure undoes the earlier steps and reports why:
 
@@ -1341,7 +1343,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `map` | Map importer |
 | `proxy`, `markup`, `config`, `blob` | PROXY line, markup, configuration, stored containers and chunks |
 
-`play`, `admin` and `map` run a whole server, check the world after every input, and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
+`play`, `admin` and `map` run a whole server, check the world after every input (`map` after every eighth), and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
 
 **Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards. A pause below 500 ms (`--pause`) measures the command rate each player is allowed, not the server. With `--server build/debug/mud` it also finds memory errors and leaks.
 
