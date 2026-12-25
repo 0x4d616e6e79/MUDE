@@ -316,6 +316,8 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
   lua_Integer i, n;
   supply *v;
   err e = ERR_OK;
+  static const char *const names[] = { "count", NULL };
+  script *s = script_of(L);
   *out = NULL;
   *count = 0;
   if (lua_isnoneornil(L, idx)) return ERR_OK;
@@ -326,6 +328,12 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
   list = lua_gettop(L);
   n = (lua_Integer)lua_rawlen(L, list);
   if (n > 1000) { *why = "can have at most 1000 entries"; lua_settop(L, top); return ERR_LIMIT; }
+  if (stray_key(L, list, n, NULL)) {
+    (void)snprintf(s->why, sizeof s->why, "is a list and has no place for '%.60s'", shown(L, lua_gettop(L)));
+    *why = s->why;
+    lua_settop(L, top);
+    return ERR_ARG;
+  }
   if (n == 0) { lua_settop(L, top); return ERR_OK; }
   v = mem_zalloc(MEM_WORLD, (size_t)n * sizeof *v);
   if (!v) { lua_settop(L, top); return ERR_NOMEM; }
@@ -344,13 +352,20 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
       lua_rawget(L, item);
       e = to_mods(L, item + 2, &v[i].mods);
       if (e != ERR_OK) {
-        script *s = script_of(L);
         char text[sizeof s->why];
         strcpy(text, s->why);
         (void)snprintf(s->why, sizeof s->why, "has a wrong value: %.100s", text);
         *why = s->why;
       }
-      if (e == ERR_OK && lua_rawlen(L, item) > 2) e = ERR_ARG;            /* most likely a count without its name */
+      if (e == ERR_OK && stray_key(L, item, 2, names)) {
+        e = ERR_ARG;
+        if (lua_type(L, -1) != LUA_TNUMBER) {              /* a number is most likely a count without its name */
+          name = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : NULL;
+          if (!name || !object_name_valid(name, len)) name = "something else";      /* v is held: nothing here may raise an error */
+          (void)snprintf(s->why, sizeof s->why, "has a thing with '%.64s', but besides its values only count can be there", name);
+          *why = s->why;
+        }
+      }
       if (!lua_isnil(L, item + 3)) {
         lua_Integer c = lua_isinteger(L, item + 3) ? lua_tointeger(L, item + 3) : 0;
         if (e != ERR_OK) { }

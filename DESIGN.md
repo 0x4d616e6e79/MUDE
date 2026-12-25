@@ -293,7 +293,7 @@ The first word typed is matched to a command by name, alias or unambiguous prefi
 
 A file is UTF-8 text; the mark that some editors put at its start is skipped. Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line, each with its file and at most 400 characters. A reloaded library is replaced in every file that uses it.
 
-Loading the path of a file that is gone takes it out of the game, unless another file still needs it: an object that something else carries or holds, or a library that another file uses while it loads. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times `script.command_ms`.
+Loading the path of a file that is gone takes it out of the game, unless another file still needs it: an object that something else carries or holds, or a library that another file uses while it loads. An object whose file is gone stays in the world as a placeholder without values. While files load, the API that touches the world is refused, and the deadline is ten times `script.command_ms`. What a file gives must be exactly what is described here: an unknown option, or a name in a place for a list (`tags = { item = true }`), refuses the file with a reason, because a silent mistake is hard to find.
 
 ### 7.2 API
 
@@ -849,7 +849,7 @@ function chargen(session)
 end
 ```
 
-The core checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play. If it fails, nothing of it stays and the character is not let in: with an old version in play, scripts might spoil it for good.
+The name may be in capital or small letters: the core writes it as `ask_name` does. It checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play. If it fails, nothing of it stays and the character is not let in: with an old version in play, scripts might spoil it for good.
 
 ## 12. Administration
 

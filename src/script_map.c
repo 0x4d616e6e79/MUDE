@@ -110,6 +110,7 @@ static void read_rows(lua_State *L, map_plan *plan, block *b)
   if (lua_getfield(L, 1, "rows") != LUA_TTABLE) luaL_error(L, "map needs rows = { }");
   n = luaL_len(L, -1);
   if (n < 1 || n > (lua_Integer)ROWS_MAX) luaL_error(L, "a map needs 1 to %d rows", (int)ROWS_MAX);
+  only_list(L, -1, n, "rows");
   b->rows = mem_zalloc(MEM_GENERAL, (size_t)n * sizeof *b->rows);
   if (!b->rows) raise_err(L, ERR_NOMEM, "cannot read the map");
   for (i = 1; i <= n; i++) {

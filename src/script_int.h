@@ -173,6 +173,8 @@ void table_inside(lua_State *L, int idx);
 /* Raises when the table at idx has a key that is not in names, which ends with
  * NULL: a mistyped option should not be silently ignored. Anything but a table passes. */
 void only_options(lua_State *L, int idx, const char *const *names, const char *what);
+void only_list(lua_State *L, int idx, lua_Integer n, const char *what);
+int stray_key(lua_State *L, int idx, lua_Integer n, const char *const *names);      /* never raises */
 int safe_next(lua_State *L);
 void open_sandbox(lua_State *L);
 int raise_err(lua_State *L, err e, const char *what);

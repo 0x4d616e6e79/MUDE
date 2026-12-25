@@ -164,6 +164,7 @@ static int l_object(lua_State *L)
     need_option(L, lua_istable(L, -1), "tags", "a list of names");
     count = luaL_len(L, -1);
     if (count > (lua_Integer)ARRAY_LEN(s->tags)) return luaL_error(L, "an object can have at most %d tags", (int)ARRAY_LEN(s->tags));
+    only_list(L, -1, count, "tags");
     for (k = 1; k <= count; k++) {
       if (lua_geti(L, -1, k) != LUA_TSTRING) return luaL_error(L, "tags must be a list of names");
       z = lua_tolstring(L, -1, &n);
@@ -309,6 +310,7 @@ static int l_command(lua_State *L)
   need_option(L, lua_istable(L, -1), "aliases", "a list of words");
   n = luaL_len(L, -1);
   if (n > ALIASES_MAX) return luaL_error(L, "a command can have at most %d aliases", (int)ALIASES_MAX);
+  only_list(L, -1, n, "aliases");
   for (i = 1; i <= n; i++) {
     str *a;
     if (lua_geti(L, -1, i) != LUA_TSTRING) return luaL_error(L, "aliases must be a list of words");

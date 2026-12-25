@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -909,6 +910,7 @@ static void t_version_6(void)
     echo_stop(&e);                                         /* this machine has none */
     return;
   }
+  CHECK(fcntl(c.fd, F_SETFL, O_NONBLOCK) == 0);
   SEND(&c, "\377\374\037\377\374\030");
   CHECK(wait_for(&e, &c, "Welcome."));
   net_addr_format(&e.n.sessions[0]->addr, text);

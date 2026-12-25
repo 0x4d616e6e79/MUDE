@@ -340,6 +340,33 @@ static void unwrap(lua_State *L, int idx) { if (is_frozen(L, idx)) lua_replace(L
 
 void table_inside(lua_State *L, int idx) { if (!is_frozen(L, idx)) lua_pushvalue(L, idx); }
 
+/* Is there a key besides 1 to n and the names? It is then at the top. */
+int stray_key(lua_State *L, int idx, lua_Integer n, const char *const *names)
+{
+  int i, inside;
+  table_inside(L, idx);
+  inside = lua_gettop(L);
+  lua_pushnil(L);
+  while (lua_next(L, inside)) {
+    lua_pop(L, 1);
+    if (lua_isinteger(L, -1) && lua_tointeger(L, -1) >= 1 && lua_tointeger(L, -1) <= n) continue;
+    for (i = 0; names && names[i] && (lua_type(L, -1) != LUA_TSTRING || strcmp(lua_tostring(L, -1), names[i]) != 0); i++) { }
+    if (names && names[i]) continue;
+    lua_remove(L, inside);
+    return 1;
+  }
+  lua_pop(L, 1);
+  return 0;
+}
+
+/* { item = true } where { "item" } is meant would otherwise count as empty. */
+void only_list(lua_State *L, int idx, lua_Integer n, const char *what)
+{
+  if (!lua_istable(L, idx)) return;
+  luaL_checkstack(L, 6, NULL);
+  if (stray_key(L, lua_absindex(L, idx), n, NULL)) luaL_error(L, "%s is a list and has no place for '%s'", what, shown(L, lua_gettop(L)));
+}
+
 void only_options(lua_State *L, int idx, const char *const *names, const char *what)
 {
   int i;

@@ -110,19 +110,23 @@ static uint16_t listens(run *r)
 }
 
 /* The program is another process, so its clock is the real one. */
-static void answer(client *c, const char *line, const char *z)
+static int either(client *c, const char *line, const char *z, const char *other)
 {
   uint64_t start = time_mono_ms();
   if (line) { buf_clear(&c->in); client_send(c, line, strlen(line)); SEND(c, "\r\n"); }
   for (;;) {
     client_read(c);
-    if (client_saw(c, z)) return;
+    if (other && client_saw(c, other)) return 1;
+    if (client_saw(c, z)) return 0;
     if (c->eof || time_since(time_mono_ms(), start) > 40000) break;
     time_sleep_ms(1);
   }
   fprintf(stderr, "  typed: %s\n  seen: %.*s\n  not seen: %s\n", line ? line : "", (int)c->in.len, c->in.data ? c->in.data : "", z);
   CHECK(0);
+  return 0;
 }
+
+static void answer(client *c, const char *line, const char *z) { (void)either(c, line, z, NULL); }
 
 static void visit(client *c, uint16_t port, const char *who, int first)
 {
@@ -393,8 +397,8 @@ static void t_full(void)
     a.plain = 1;
     answer(&a, NULL, "or new: ");
     for (i = 0; i < 40 && !good; i++) {
-      answer(&a, "new", i ? ": " : "Name for your account");
-      answer(&a, "Anna", ": ");
+      /* A slow machine: what the last round sent has let us in meanwhile. */
+      if (either(&a, "new", i ? ": " : "Name for your account", "> ") || either(&a, "Anna", ": ", "> ")) { good = 1; break; }
       SEND(&a, PASS "\r\n");
       time_sleep_ms(20);
       SEND(&a, PASS "\r\n");

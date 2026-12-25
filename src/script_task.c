@@ -305,6 +305,7 @@ static int read_chargen(lua_State *L)
   chargen_result *m = &s->made;
   size_t n, i;
   const char *z, *why;
+  char name[PLAYER_NAME_MAX];
   lua_Integer v[3];
   static const char *const axes[] = { "x", "y", "z" }, *const names[] = { "name", "start", "version", "carries", NULL };
   err e;
@@ -314,8 +315,8 @@ static int read_chargen(lua_State *L)
   only_options(L, 2, names, "what chargen returns");
   if (lua_getfield(L, 2, "name") != LUA_TSTRING) return luaL_error(L, "chargen must return a name");
   z = lua_tolstring(L, -1, &n);
-  if (!player_name_valid(z, n)) return luaL_error(L, "'%s' cannot be the name of a character", shown(L, -1));
-  m->name = str_new(z, n);
+  if (!player_name_fix(z, n, name)) return luaL_error(L, "'%s' cannot be the name of a character", shown(L, -1));
+  m->name = str_new(name, n);
   if (!m->name) return raise_err(L, ERR_NOMEM, "cannot create the character");
   if (lua_getfield(L, 2, "start") != LUA_TTABLE) return luaL_error(L, "chargen must return start = { x =, y =, z = }");
   for (i = 0; i < 3; i++) {
@@ -416,6 +417,7 @@ static err run_task(script *s, task *t)
     if (e == ERR_OK) {
       int top = lua_gettop(s->L);
       if (r.results == 0) lua_pushnil(t->co);
+      if (r.results > 1) lua_pop(t->co, r.results - 1);    /* the first one counts, as in Lua */
       untrip(s);
       e = script_protected(s, s->L, read_chargen, t);
       if (e == ERR_OK) good = 1;

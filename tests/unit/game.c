@@ -19,6 +19,7 @@ void game_config(game *g)
   g->cfg.v[CFG_RATE_CMD_BURST] = g->cfg.v[CFG_RATE_CMD_PER_SEC] = 1000;
   g->cfg.v[CFG_AUTH_MEMORY_KB] = 64;
   g->cfg.v[CFG_BUDGET_CPU_MS] = 600000;                    /* this build is slow; tests about the budget set their own */
+  g->cfg.v[CFG_SCRIPT_COMMAND_MS] = 1000;                  /* the same */
   g->cfg.v[CFG_AUTH_PASSES] = 1;
   strcpy(g->cfg.var_dir, test_path("var"));
   buf_init(&g->why, MEM_GENERAL, 0);
@@ -95,11 +96,19 @@ int wait_for(game *g, client *c, const char *z)
 
 void expect(game *g, client *c, const char *line, const char *z)
 {
+  int k;
   buf_clear(&c->in);
   client_send(c, line, strlen(line));
   client_send(c, "\r\n", 2);
   if (wait_for(g, c, z)) return;
   fprintf(stderr, "  typed: %s\n  seen: %.*s\n  not seen: %s\n", line, (int)c->in.len, c->in.data ? c->in.data : "", z);
+  for (k = 0; k < LOG_KINDS; k++) {                        /* the reason is often here */
+    buffer b;
+    buf_init(&b, MEM_GENERAL, 0);
+    log_recent(k ? LOG_SCRIPT : LOG_SERVER, 8, "", 0, &b);
+    if (b.len) fprintf(stderr, "%s\n%.*s", k ? "  scripts:" : "  server:", (int)b.len, b.data);
+    buf_free(&b);
+  }
   CHECK(0);
 }
 
@@ -202,8 +211,12 @@ int64_t count_rows(game *g, const char *table)
 /* A small world with things to carry, where characters choose their names. */
 void write_file(const game *g, const char *name, const char *text)
 {
-  char full[700];
+  char full[700], *slash;
   (void)snprintf(full, sizeof full, "%s/content/%s", g->cfg.base_dir, name);
+  slash = strrchr(full, '/');
+  *slash = 0;
+  (void)dir_make(full);
+  *slash = '/';
   if (test_sweeping() && file_write_all(full, text, strlen(text)) == ERR_OK) return;
   CHECK_OK(file_write_all(full, text, strlen(text)));
 }

@@ -8,6 +8,8 @@
 
 #include <stdlib.h>
 
+#include "game.h"
+#include "log.h"
 #include "platform_time.h"
 #include "utf8.h"
 #include "undo.h"
@@ -212,7 +214,18 @@ static const struct { int kind; const char *text, *why; } texts[] = {
   { K_OBJECT, "object { id = 'x', 'stray' }", "every value of an object needs a name" },
   { K_OBJECT, "object { id = 'x', tags = 'item' }", "tags must be a list of names, not 'item'" },
   { K_OBJECT, "object { id = 'x', tags = { 'Two Words' } }", "'Two Words' is not a good tag" },
-  { K_OBJECT, "object { id = 'x', tags = { a = true } }", "" },
+  { K_OBJECT, "object { id = 'x', tags = { a = true } }", "tags is a list and has no place for 'a'" },
+  { K_OBJECT, "object { id = 'x', tags = { 'item', [3] = 'small' } }", "tags " },
+  { K_OBJECT, "object { id = 'x', tags = { 'item', [{}] = 1 } }", "tags is a list and has no place for 'a table'" },
+  { K_OBJECT, "object { id = 'x', holds = { thing = 3 } }", "holds is a list and has no place for 'thing'" },
+  { K_OBJECT, "object { id = 'x', holds = { 'thing', thing = 3 } }", "holds is a list and has no place for 'thing'" },
+  { K_OBJECT, "object { id = 'x', holds = { { 'thing', number = 3 } } }", "holds has a thing with 'number', but besides its values only count can be there" },
+  { K_OBJECT, "object { id = 'x', holds = { { 'thing', ['a b'] = 3 } } }", "holds has a thing with 'something else'" },
+  { K_OBJECT, "object { id = 'x', holds = { { 'thing', {}, 3 } } }", "holds " },
+  { K_COMMAND, "command { aliases = { xx = true } } function cmd_x() end", "aliases is a list and has no place for 'xx'" },
+  { K_COMMAND, "command { aliases = { 'xx', yy = 'zz' } } function cmd_x() end", "aliases is a list and has no place for 'yy'" },
+  { K_MAP, "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '.', a = '.' } }", "rows is a list and has no place for 'a'" },
+  { K_MAP, "map { origin = { x = 0, y = 0 }, legend = { ['.'] = { 'floor', thing = 3 } }, rows = { '.' } }", "has no place for 'thing'" },
   { K_OBJECT, "object { id = 'x', tags = { 'item', 'item' } }", "" },
   { K_OBJECT, "object { id = 'x', max_copies = 0 }", "above 0" },
   { K_OBJECT, "object { id = 'x', max_copies = 1.0 }", "above 0" },
@@ -382,7 +395,220 @@ static void t_broken(void)
   stage_close(&g);
 }
 
+/* What chargen returns, with a hostile value in every place. A character is made
+ * whole or not at all, and one that is made can play and come back. */
+#define MADE(name, start, more) "return { name = " name ", start = " start ", " more " }"
+#define HERE_0 "{ x = 0, y = 0, z = 0 }"
+static const char *const made_of[] = {
+  "return v", "return nil, v", MADE("v", HERE_0, "carries = {}"), MADE("name", "v", "carries = {}"), MADE("name", "{ x = v, y = 0, z = 0 }", "carries = {}"), MADE("name", "{ x = 0, y = v }", "carries = {}"),
+  MADE("name", "{ x = 0, y = 0, z = v }", "carries = {}"), MADE("name", HERE_0, "version = v"), MADE("name", HERE_0, "carries = v"), MADE("name", HERE_0, "carries = { v }"), MADE("name", HERE_0, "carries = { { v } }"),
+  MADE("name", HERE_0, "carries = { { 'coin', v } }"), MADE("name", HERE_0, "carries = { { 'coin', { value = v } } }"), MADE("name", HERE_0, "carries = { { 'coin', { deep = { v, { v } } } } }"),
+  MADE("name", HERE_0, "carries = { { 'coin', count = v } }"), MADE("name", HERE_0, "carries = { { 'bag', count = v } }"), "local t = { name = name, start = " HERE_0 " } t[v] = 1 return t",
+  "local t = { name = name, start = " HERE_0 ", carries = { { 'coin', {} } } } t.carries[1][2][v] = 1 return t", "error(v)", "s:tell(v) s:ask(v) " MADE("name", HERE_0, "carries = {}"), "setmetatable(_ENV, v) return x",
+  "return setmetatable({}, { __index = function(_, k) if k == 'name' then return name end return v end })", "s:ask_name(v) " MADE("name", HERE_0, "carries = {}"), "s.x = v s[v] = 1 return s"
+};
+
+/* From the menu. 1 when somebody is playing now. */
+static int new_character(game *g, client *c, unsigned made)
+{
+  char line[20];
+  int i;
+  (void)sprintf(line, "%u\r\n", made + 1);
+  buf_clear(&c->in);
+  client_send(c, line, strlen(line));
+  for (i = 1; i < 3000; i++) {
+    client_read(c);
+    if (!client_saw(c, "Choose 1-") && !client_saw(c, "Here you are.")) {
+      if (i % 100 == 0) { char name[20]; (void)sprintf(name, "Nobody%c\r\n", 'a' + i / 100); client_send(c, name, strlen(name)); }         /* it asks something */
+      server_round(g->v, 2);
+      continue;
+    }
+    if (client_saw(c, "Here you are.")) return 1;
+    CHECK(client_saw(c, "No character was made.") || client_saw(c, "Your character could not be made.") || client_saw(c, "That name has just been taken."));
+    return 0;
+  }
+  fprintf(stderr, "  seen: %.*s\n", (int)c->in.len, c->in.data);
+  CHECK(0);
+  return 0;
+}
+
+static void t_made_of(void)
+{
+  const size_t place = test_row() / ARRAY_LEN(values), group = test_row() % ARRAY_LEN(values);
+  static char text[8000];
+  size_t n, i;
+  unsigned made = 0;
+  game g;
+  client c;
+  bag_content(&g);
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 20;
+  for (i = n = 0; evil[i]; i++) n += (size_t)sprintf(text + n, "%s\n", evil[i]);
+  write_file(&g, "lib/evil.lua", text);
+  n = (size_t)sprintf(text, "local evil, tries = use('lib/evil'), 0\nlocal all = {");
+  for (i = 0; i < GROUP; i++) n += (size_t)sprintf(text + n, " function() return %s end,", values[group][i]);
+  n += (size_t)sprintf(text + n, " }\nfunction chargen(s)\n  tries = tries + 1\n  local name = 'Evi' .. ('abcdefgh'):sub(tries, tries)\n"
+                       "  if tries > %d then " MADE("name", HERE_0, "carries = { { 'coin', count = 3 }, 'bag', { 'purse', { value = 1 } } }") " end\n"
+                       "  local v = all[tries]()\n  %s\nend", GROUP, made_of[place]);
+  write_file(&g, "chargen.lua", text);
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &c, "anna");
+  for (i = 0; i <= GROUP; i++) {
+    if (new_character(&g, &c, made)) {
+      made++;
+      if (i == GROUP) expect(&g, &c, "count", "coins 3 purse 1 bag 7.");
+      expect(&g, &c, "quit", "Choose 1-");
+    } else CHECK(i < GROUP);
+    CHECK(!client_saw(&c, "(null)"));
+  }
+  settle(&g);
+  CHECK_U(count_rows(&g, "characters"), made);
+  client_close(&c);
+  game_close(&g);
+  CHECK_OK(game_open(&g));                                 /* and all of them come back */
+  sign_in(&g, &c, "anna");
+  for (i = 0; i < made; i++) {
+    char line[20];
+    (void)sprintf(line, "%u", (unsigned)i + 1);
+    expect(&g, &c, line, "Here you are.");
+    expect(&g, &c, "quit", "Choose 1-");
+  }
+  client_close(&c);
+  game_close(&g);
+}
+
+/* The same with the answer that must come: "" for a character, a reason for the
+ * script log, or with ! what the player is told. */
+static const char *const made_how[][2] = {
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = {} }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = nil, version = nil }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0 } }", "" },
+  { "return { name = 'EVA', start = { x = 0, y = 0, z = 0 } }", "" },
+  { "return { name = 'eva', start = { x = 0, y = 0, z = 0 } }", "" },
+  { "return { name = 'Ev', start = { x = 0, y = 0, z = 0 } }", "'Ev' cannot be the name of a character" },
+  { "return { name = ('e'):rep(16), start = { x = 0, y = 0, z = 0 } }", "" },
+  { "return { name = ('e'):rep(17), start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = '', start = { x = 0, y = 0, z = 0 } }", "'' cannot be the name of a character" },
+  { "return { name = 'Eva ', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 'Eva\\n', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 'Eva\\0', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 'Eva1', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = '\\u{415}va', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 'here', start = { x = 0, y = 0, z = 0 } }", "'here' cannot be the name of a character" },
+  { "return { name = 'NEW', start = { x = 0, y = 0, z = 0 } }", "'NEW' cannot be the name of a character" },
+  { "return { name = 'all', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 'none', start = { x = 0, y = 0, z = 0 } }", "cannot be the name of a character" },
+  { "return { name = 12345, start = { x = 0, y = 0, z = 0 } }", "chargen must return a name" },
+  { "return { start = { x = 0, y = 0, z = 0 } }", "chargen must return a name" },
+  { "return {}", "chargen must return a name" },
+  { "return", "chargen must return a table" },
+  { "return 'Eva'", "chargen must return a table" },
+  { "return 'Eva', { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "chargen must return a table" },
+  { "return s", "chargen must return a table" },
+  { "return { name = 'Bob', start = { x = 0, y = 0, z = 0 } }", "!taken" },
+  { "return { name = 'BOB', start = { x = 0, y = 0, z = 0 } }", "!taken" },
+  { "return { name = 'Eva' }", "chargen must return start" },
+  { "return { name = 'Eva', start = 'here' }", "chargen must return start" },
+  { "return { name = 'Eva', start = world.location(0, 0, 0) }", "chargen must return start" },
+  { "return { name = 'Eva', start = {} }", "start.x must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0 } }", "start.y must be a whole number" },
+  { "return { name = 'Eva', start = { 0, 0, 0 } }", "start.x must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0.5, y = 0 } }", "start.x must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0.0, y = 0 } }", "start.x must be a whole number" },
+  { "return { name = 'Eva', start = { x = '0', y = 0 } }", "start.x must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = false } }", "start.z must be a whole number" },
+  { "return { name = 'Eva', start = { x = 8388607, y = -8388608, z = 8191 } }", "" },
+  { "return { name = 'Eva', start = { x = -8388608, y = 8388607, z = -8192 } }", "" },
+  { "return { name = 'Eva', start = { x = 8388608, y = 0 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = -8388609, y = 0 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = 0, y = 8388608 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 8192 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = -8193 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = math.maxinteger, y = 0 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = 1 << 32, y = 0 } }", "start is outside the world" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = 0 }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = 1000000000 }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = 1000000001 }", "version must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = -1 }", "version must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = 1.5 }", "version must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = '1' }", "version must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, version = false }", "version must be a whole number" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, level = 100 }", "'level'" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, 'coin' }", "what chargen returns" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, owner = 'bob', carries = {} }", "'owner'" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = 'coin' }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { 'nosuch' } }", "carries names an object that does not exist: 'nosuch'" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { 'coin', { 'nosuch' } } }", "does not exist: 'nosuch'" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { 'COIN' } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', count = 0 } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', count = -1 } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', count = 1.5 } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', count = '3' } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', number = 3 } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', { id = 5 } } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', { f = print } } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', { f = 0/0 } } } }", "carries " },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', { t = ('x'):rep(4000) } } } }", "" },
+  { "return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', { t = ('x'):rep(5000) } } } }", "carries " },
+  { "local t = {} for i = 1, 32 do t['k' .. i] = i end return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', t } } }", "" },
+  { "local t = {} for i = 1, 33 do t['k' .. i] = i end return { name = 'Eva', start = { x = 0, y = 0, z = 0 }, carries = { { 'coin', t } } }", "carries has a wrong value" },
+  { "error('no')", "no" },
+  { "error()", "" },
+  { "local x = nil + 1", "attempt to perform arithmetic" },
+  { "while true do end", "chargen" },
+  { "local function f() return f() + 1 end return f()", "stack overflow" },
+  { "s:ask() return nil", "bad argument #1 to 'ask'" },
+  { "world.location(0, 0, 0):create('coin') return { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "" },
+  { "world.location(0, 0, 0):create('coin', {}, 5) error('gone again')", "gone again" },
+  { "wait(1) return { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "" },
+  { "s:leave_game() return { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "leave_game" }
+};
+
+static void t_made_how(void)
+{
+  const char *what = made_how[test_row()][0], *want = made_how[test_row()][1];
+  char text[600];
+  game g;
+  client c;
+  buffer b;
+  int plays;
+  uint64_t coins;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));                                 /* a character named Bob is there already */
+  sign_up(&g, &c, "bob");
+  enter_new(&g, &c, "Bob");
+  expect(&g, &c, "quit", "Choose 1-");
+  client_close(&c);
+  game_close(&g);
+  (void)sprintf(text, "function chargen(s) %s end", what);
+  write_file(&g, "chargen.lua", text);
+  CHECK_OK(game_open(&g));
+  coins = total_of(&g, "coin");
+  sign_up(&g, &c, "anna");
+  plays = new_character(&g, &c, 0);
+  if (plays != !*want) { fprintf(stderr, "  %s: %s\n", what, plays ? "it is accepted" : "it is refused"); CHECK(plays || strcmp(what, "error()") == 0); }
+  buf_init(&b, MEM_GENERAL, 0);
+  if (*want == '!') { if (!client_saw(&c, want[1] == 't' ? "That name has just been taken." : "Your character could not be made.")) { fprintf(stderr, "  seen: %.*s\n", (int)c.in.len, c.in.data); CHECK(0); } }
+  else if (*want) {
+    log_recent(LOG_SCRIPT, 3, want, strlen(want), &b);
+    if (!b.len) {
+      log_recent(LOG_SCRIPT, 3, "", 0, &b);
+      fprintf(stderr, "  %s\n  want: %s\n  log: %.*s\n", what, want, (int)b.len, b.data ? b.data : "");
+      CHECK(0);
+    }
+    CHECK_U(total_of(&g, "coin"), coins);
+  }
+  buf_free(&b);
+  if (plays) expect(&g, &c, "quit", "Choose 1-");
+  settle(&g);
+  CHECK_U(count_rows(&g, "characters"), 1 + (unsigned)plays);
+  client_close(&c);
+  game_close(&g);
+}
+
 const test_case suite_files[] = {
+  { "made_how", t_made_how, T_ROWS(ARRAY_LEN(made_how)) },
+  { "made_of", t_made_of, T_ROWS(ARRAY_LEN(made_of) * ARRAY_LEN(values)) },
   { "values", t_values, T_ROWS(ARRAY_LEN(holes) * ARRAY_LEN(values)) },
   { "texts", t_texts, T_ROWS(ARRAY_LEN(texts)) },
   { "broken", t_broken, T_ROWS(CUTS * 3) },
