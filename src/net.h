@@ -18,7 +18,6 @@ typedef struct network {
   char *line;                      /* the line being run */
   limits lim;
   uint64_t accept_pause_ms, tidy_ms;
-  int accepting;
 
   void *ctx;                       /* the layer above */
   void (*on_open)(void *ctx, session *s);           /* negotiation is over */

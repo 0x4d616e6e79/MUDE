@@ -25,7 +25,6 @@ err net_open(network *n, const config *cfg, wake_pipe *wake)
   n->wake = wake;
   n->listen_fd = n->proxy_fd = -1;
   n->max = (size_t)cfg->v[CFG_NET_MAX_SESSIONS];
-  n->accepting = 1;
   limits_init(&n->lim);
   fds = net_raise_fd_limit(n->max + 64);
   if (fds && fds < n->max + 32) log_warn("only %lu files may be open; fewer sessions will fit", UL(fds));
@@ -187,7 +186,7 @@ static void accept_from(network *n, int listen_fd, uint64_t now)
       log_warn("cannot accept a connection");
       return;
     }
-    s = n->count < n->max && n->accepting && !short_of_memory(4, 3) ? new_session(n, fd, now) : NULL;
+    s = n->count < n->max && !short_of_memory(4, 3) ? new_session(n, fd, now) : NULL;
     if (!s) {
       static const char full[] = "The server is full. Please try again later.\r\n";
       (void)net_write(fd, full, sizeof full - 1);

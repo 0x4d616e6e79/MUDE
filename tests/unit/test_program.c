@@ -554,7 +554,7 @@ static void t_dice(void)
 }
 
 /* The database has the hashes of the passwords, and logs have addresses. */
-static unsigned look_at_modes(const char *dir)
+static unsigned look_at_modes(const char *dir, unsigned never)
 {
   DIR *d = opendir(dir);
   struct dirent *e;
@@ -566,9 +566,9 @@ static unsigned look_at_modes(const char *dir)
     if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
     (void)snprintf(path, sizeof path, "%s/%.255s", dir, e->d_name);
     if (lstat(path, &st) != 0) continue;                   /* gone by now */
-    if (st.st_mode & 027u) { fprintf(stderr, "  %s has mode %o\n", path, (unsigned)(st.st_mode & 07777u)); CHECK(0); }
+    if (st.st_mode & never) { fprintf(stderr, "  %s has mode %o\n", path, (unsigned)(st.st_mode & 07777u)); CHECK(0); }
     n++;
-    if (S_ISDIR(st.st_mode)) n += look_at_modes(path);
+    if (S_ISDIR(st.st_mode)) n += look_at_modes(path, never);
   }
   (void)closedir(d);
   return n;
@@ -586,14 +586,14 @@ static void t_modes(void)
   (void)umask((mode_t)masks[before]);
   launch(&r, "--make-admin boss", 0);
   ends(&r, 0);
-  (void)look_at_modes(test_path("var"));
+  (void)look_at_modes(test_path("var"), 027u | masks[before]);
   buf_free(&r.said);
   launch(&r, "", 0);
   visit(&a, listens(&r), "Anna", 1);
-  CHECK(look_at_modes(test_path("var")) >= 5);          /* the database, two files beside it, its lock, logs */
+  CHECK(look_at_modes(test_path("var"), 027u | masks[before]) >= 5);          /* the database, two files beside it, its lock, logs */
   CHECK(kill(r.pid, SIGTERM) == 0);
   ends(&r, 0);
-  (void)look_at_modes(test_path("var"));
+  (void)look_at_modes(test_path("var"), 027u | masks[before]);
   client_close(&a);
   buf_free(&r.said);
 }

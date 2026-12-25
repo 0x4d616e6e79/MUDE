@@ -10,6 +10,7 @@
 
 #include "game.h"
 #include "log.h"
+#include "platform_file.h"
 #include "platform_time.h"
 #include "utf8.h"
 #include "undo.h"
@@ -216,6 +217,13 @@ static const struct { int kind; const char *text, *why; } texts[] = {
   { K_OBJECT, "object { id = 'x', tags = { 'Two Words' } }", "'Two Words' is not a good tag" },
   { K_OBJECT, "object { id = 'x', tags = { a = true } }", "tags is a list and has no place for 'a'" },
   { K_OBJECT, "object { id = 'x', tags = { 'item', [3] = 'small' } }", "tags " },
+  { K_OBJECT, "object { id = 'x', tags = { [0] = 'item' } }", "tags is a list and has no place for '0'" },
+  { K_OBJECT, "object { id = 'x', tags = { [0] = 'item', 'small' } }", "tags is a list and has no place for '0'" },
+  { K_OBJECT, "object { id = 'x', tags = { 'item', [-1] = 'small' } }", "tags is a list and has no place for '-1'" },
+  { K_OBJECT, "object { id = 'x', tags = { 'item', [1.5] = 'small' } }", "tags is a list and has no place for '1.5'" },
+  { K_OBJECT, "object { id = 'x', holds = { [0] = 'thing' } }", "holds is a list and has no place for '0'" },
+  { K_COMMAND, "command { aliases = { [0] = 'xx' } } function cmd_x() end", "aliases is a list and has no place for '0'" },
+  { K_MAP, "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { [0] = '.', '.' } }", "rows is a list and has no place for '0'" },
   { K_OBJECT, "object { id = 'x', tags = { 'item', [{}] = 1 } }", "tags is a list and has no place for 'a table'" },
   { K_OBJECT, "object { id = 'x', holds = { thing = 3 } }", "holds is a list and has no place for 'thing'" },
   { K_OBJECT, "object { id = 'x', holds = { 'thing', thing = 3 } }", "holds is a list and has no place for 'thing'" },
@@ -564,6 +572,38 @@ static const char *const made_how[][2] = {
   { "s:leave_game() return { name = 'Eva', start = { x = 0, y = 0, z = 0 } }", "leave_game" }
 };
 
+/* A thing whose script is gone still lies in somebody's bag, but nobody new gets one. */
+static void t_made_ghost(void)
+{
+  game g;
+  client a, b;
+  buffer log;
+  bag_content(&g);
+  write_file(&g, "objects/ghost.lua", "object { id = 'ghost', name = 'ghost' }");
+  write_file(&g, "chargen.lua", "function chargen(s) return { name = s:ask('Your name? '), start = { x = 0, y = 0, z = 0 }, carries = { 'ghost' } } end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &a, "anna");
+  enter_new(&g, &a, "Anna");
+  client_close(&a);
+  game_close(&g);
+  CHECK_OK(file_remove(test_path("content/objects/ghost.lua")));
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &a, "anna");
+  expect(&g, &a, "1", "Here you are.");
+  sign_up(&g, &b, "bob");
+  expect(&g, &b, "1", "Your name? ");
+  expect(&g, &b, "Bob", "Choose 1-");
+  buf_init(&log, MEM_GENERAL, 0);
+  log_recent(LOG_SCRIPT, 3, "carries names an object that does not exist: 'ghost'", 52, &log);
+  CHECK(log.len > 0);
+  buf_free(&log);
+  settle(&g);
+  CHECK_U(count_rows(&g, "characters"), 1);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
 static void t_made_how(void)
 {
   const char *what = made_how[test_row()][0], *want = made_how[test_row()][1];
@@ -608,6 +648,7 @@ static void t_made_how(void)
 
 const test_case suite_files[] = {
   { "made_how", t_made_how, T_ROWS(ARRAY_LEN(made_how)) },
+  { "made_ghost", t_made_ghost, T_PLAIN },
   { "made_of", t_made_of, T_ROWS(ARRAY_LEN(made_of) * ARRAY_LEN(values)) },
   { "values", t_values, T_ROWS(ARRAY_LEN(holes) * ARRAY_LEN(values)) },
   { "texts", t_texts, T_ROWS(ARRAY_LEN(texts)) },

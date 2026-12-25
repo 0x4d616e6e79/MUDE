@@ -493,6 +493,71 @@ done:
 }
 
 /* The file cannot be opened again when it is time for a new one. Later it can. */
+/* Whatever could forge a line or move the cursor is shown as numbers, and everything else as it is. */
+static void t_log_escape(void)
+{
+  buffer in, out, want;
+  uint32_t cp;
+  unsigned i;
+  buf_init(&in, MEM_GENERAL, 0);
+  buf_init(&out, MEM_GENERAL, 0);
+  buf_init(&want, MEM_GENERAL, 0);
+  for (cp = 0; cp < 0x2100; cp++) {
+    const int bad = cp < 32 || (cp > 126 && cp < 160) || cp == 0x2028 || cp == 0x2029;
+    size_t from = in.len, k;
+    buf_add_c(&in, 'a');
+    if (cp < 0x80) buf_add_c(&in, (char)cp);
+    else if (cp < 0x800) { buf_add_c(&in, (char)(unsigned char)(0xc0 | cp >> 6)); buf_add_c(&in, (char)(unsigned char)(0x80 | (cp & 63))); }
+    else { buf_add_c(&in, (char)(unsigned char)(0xe0 | cp >> 12)); buf_add_c(&in, (char)(unsigned char)(0x80 | (cp >> 6 & 63))); buf_add_c(&in, (char)(unsigned char)(0x80 | (cp & 63))); }
+    if (!bad) buf_add(&want, in.data + from, in.len - from);
+    else { buf_add_c(&want, 'a'); for (k = from + 1; k < in.len; k++) buf_addf(&want, "\\x%02x", (unsigned)(unsigned char)in.data[k]); }
+  }
+  for (i = 128; i < 256; i++) { buf_add_c(&in, (char)(unsigned char)i); buf_add_c(&in, 'b'); buf_addf(&want, "\\x%02xb", i); }          /* no characters at all */
+  log_escape(&out, in.data, in.len);
+  for (i = 0; i < out.len && i < want.len && out.data[i] == want.data[i]; i++) continue;
+  test_note("the same bytes, of", i, UL(want.len));
+  CHECK(out.len == want.len && i == want.len);
+  buf_free(&in);
+  buf_free(&out);
+  buf_free(&want);
+}
+
+/* What a file has lost belongs to that file, not to the one that is opened after it. */
+static void t_log_again(void)
+{
+  char *data, path[1100];
+  size_t n;
+  CHECK_OK(log_open(test_path("first"), 5000, 2));
+  fault_arm(FAULT_FILE, 1);
+  fault_repeat(1);
+  log_info("nobody will read this");
+  fault_arm(0, 0);
+  log_close();
+  CHECK_OK(log_open(test_path("second"), 5000, 2));
+  log_info("a fresh file");
+  log_close();
+  (void)snprintf(path, sizeof path, "%s/server.log", test_path("second"));
+  CHECK_OK(file_read_all(path, 100000, &data, &n));
+  CHECK(strstr(data, "a fresh file") != NULL && strstr(data, "lines before") == NULL);
+  free(data);
+}
+
+/* What the file has from before a restart counts, too. */
+static void t_log_size(void)
+{
+  char path[1100];
+  int i, k;
+  for (i = 0; i < 20; i++) {
+    CHECK_OK(log_open(test_path("logs"), 5000, 100));
+    for (k = 0; k < 10; k++) log_info("start %d, line %d", i, k);
+    log_close();
+  }
+  for (i = 0; i < 3; i++) {
+    (void)snprintf(path, sizeof path, i ? "%s/server.log.%d" : "%s/server.log", test_path("logs"), i);
+    CHECK(file_size(path) > 100 && file_size(path) <= 5000);
+  }
+}
+
 static void t_log_breaks(void)
 {
   static const int kinds[] = { FAULT_FILE, FAULT_ALLOC, FAULT_FILE | FAULT_ALLOC };
@@ -533,6 +598,9 @@ static void t_log_breaks(void)
 
 const test_case suite_base[] = {
   { "log_breaks", t_log_breaks, T_ROWS(24) },
+  { "log_escape", t_log_escape, T_PLAIN },
+  { "log_again", t_log_again, T_PLAIN },
+  { "log_size", t_log_size, T_PLAIN },
   { "memory", t_memory, T_SWEEP },
   { "buffer", t_buffer, T_SWEEP },
   { "utf8", t_utf8, T_PLAIN },
