@@ -3,16 +3,26 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "audit.h"
+#include "auth.h"
 #include "character.h"
 #include "console.h"
 #include "log.h"
 #include "platform_file.h"
 #include "platform_time.h"
+#include "signin.h"
+#include "store.h"
 
 struct server {
   config cfg;
   world w;
   int has_world;
+  db *d;
+  store st;
+  characters cs;
+  audit log;
+  auth *hasher;
+  signin sn;
   script *scripts;
   network net;
   int has_net, has_wake;
@@ -22,11 +32,16 @@ struct server {
   uint64_t last_ms, tick_ms;
 };
 
+#define SAVE_ALL_MS 60000u
 #define CFG(v, key) ((uint64_t)(v)->cfg.v[key])
 
 /* Players ------------------------------------------------------------------ */
 
-static pc *pc_of(const session *s) { return s->state == SESS_PLAYING ? s->user : NULL; }
+static pc *pc_of(const session *s)
+{
+  const visitor *v = visitor_of(s);
+  return s->state == SESS_PLAYING && v && v->c ? &v->c->p : NULL;
+}
 
 static void run_line(server *v, session *s, const char *p, size_t n)
 {
@@ -37,43 +52,134 @@ static void run_line(server *v, session *s, const char *p, size_t n)
   if (known == 2) session_tell_z(s, "Which command do you mean? Please type more of it.");
 }
 
+static void look(server *v, const character *c)
+{
+  static const char line[] = "look";
+  int known;
+  (void)script_command(v->scripts, c->p.by_id.id, line, sizeof line - 1, &known);
+}
+
+/* A session and a character in the world find each other. */
+static void begin_play(session *s, character *c)
+{
+  visitor_of(s)->c = c;
+  c->p.user = s;
+  c->lost_ms = 0;
+  session_set_state(s, SESS_PLAYING, time_mono_ms());
+}
+
+/* The player of a session is gone or goes elsewhere; the character stays. */
+static void let_go(void *ctx, session *s)
+{
+  server *v = ctx;
+  visitor *who = visitor_of(s);
+  character *c = who ? who->c : NULL;
+  if (!c) return;
+  script_player_left(v->scripts, c->p.by_id.id);
+  c->p.user = NULL;
+  c->lost_ms = time_mono_ms();
+  who->c = NULL;
+}
+
+/* why is NULL when the player goes back to the account menu. */
+static void leave_world(server *v, character *c, const char *why)
+{
+  session *s = c->p.user;
+  log_info("%s leaves the world", c->p.name->data);
+  script_player_left(v->scripts, c->p.by_id.id);
+  if (s) { console_end(s); visitor_of(s)->c = NULL; }
+  character_leave(&v->cs, c);
+  if (!s) return;
+  if (why) session_close(s, why, time_mono_ms()); else signin_menu(&v->sn, s);
+}
+
+static void take_up(void *ctx, session *s, character *c)
+{
+  server *v = ctx;
+  c->p.level = visitor_of(s)->acc->level;
+  c->p.muted_until = visitor_of(s)->acc->muted_until;
+  begin_play(s, c);
+  log_info("%s is back from %s", c->p.name->data, s->addr_text);
+  look(v, c);
+}
+
+/* What an old character lacks is added as it comes in. */
+static err bring_up_to_date(server *v, character *c)
+{
+  uint32_t now = script_char_version(v->scripts);
+  err e;
+  if (c->p.body->version >= now) return ERR_OK;
+  e = script_migrate(v->scripts, c->p.by_id.id, c->p.body->version);
+  if (e != ERR_OK && e != ERR_NOT_FOUND) return e;
+  c->p.body->version = now;
+  container_dirty(&v->w, c->p.body);
+  return ERR_OK;
+}
+
+static void play(void *ctx, session *s, uint64_t char_id)
+{
+  server *v = ctx;
+  character *c;
+  err e = character_play(&v->cs, visitor_of(s)->acc, char_id, s, &c);
+  if (e != ERR_OK) {
+    log_error("character %lu cannot enter the world: %s", UL(char_id), err_text(e));
+    session_tell_z(s, e == ERR_CORRUPT ? "This character, or the place where it is, cannot be read at the moment. The staff has to repair it first." : "That does not work at the moment. Please try again later.");
+    signin_menu(&v->sn, s);
+    return;
+  }
+  begin_play(s, c);
+  log_info("%s enters the world from %s", c->p.name->data, s->addr_text);
+  e = bring_up_to_date(v, c);
+  if (e != ERR_OK) {
+    /* With the wrong version in play, scripts might spoil it for good. */
+    log_error("%s could not be brought up to date: %s", c->p.name->data, err_text(e));
+    session_tell_z(s, "This character cannot play until the staff has repaired something. Nothing is lost.");
+    leave_world(v, c, NULL);
+    return;
+  }
+  look(v, c);
+}
+
 static void chargen_over(void *ctx, uint64_t session_id, const chargen_result *made)
 {
-  static const char look[] = "look";
   server *v = ctx;
   session *s = net_session(&v->net, session_id);
   character_plan plan;
   character *c;
-  int known;
   err e;
   if (!s || s->state != SESS_CHARGEN) return;
-  if (!made) { session_close(s, "Please come back when the staff has repaired this.", time_mono_ms()); return; }
+  if (!made) { session_tell_z(s, "No character was made. Please try again when the staff has repaired this."); signin_menu(&v->sn, s); return; }
   memset(&plan, 0, sizeof plan);
   plan.name = made->name;
   plan.start = made->start;
   plan.version = made->version;
   plan.supplies = made->supplies;
   plan.supply_count = made->supply_count;
+  plan.owner = visitor_of(s)->acc;
   plan.user = s;
-  e = character_make(&v->w, &plan, &c);
+  e = character_make(&v->cs, &plan, &c);
   if (e != ERR_OK) {
     log_warn("cannot make the character %s: %s", made->name->data, err_text(e));
-    session_close(s, e == ERR_EXISTS ? "That name has just been taken. Please try again." : "Your character could not be made. Please try again later.", time_mono_ms());
+    session_tell_z(s, e == ERR_EXISTS ? "That name has just been taken. Please try again." : "Your character could not be made. Please try again later.");
+    signin_menu(&v->sn, s);
     return;
   }
-  s->user = c;
-  session_set_state(s, SESS_PLAYING, time_mono_ms());
-  log_info("%s enters the world from %s", c->p.name->data, s->addr_text);
-  (void)script_command(v->scripts, c->p.by_id.id, look, sizeof look - 1, &known);
+  store_hurry(&v->st);
+  begin_play(s, c);
+  log_info("%s enters the world for the first time from %s", c->p.name->data, s->addr_text);
+  look(v, c);
 }
 
-static void leave_world(server *v, character *c)
+static void begin_chargen(void *ctx, session *s)
 {
-  session *s = c->p.user;
-  log_info("%s leaves the world", c->p.name->data);
-  script_player_left(v->scripts, c->p.by_id.id);
-  if (s) { console_end(s); s->user = NULL; session_close(s, "Goodbye.", time_mono_ms()); }
-  character_leave(&v->w, c);
+  server *v = ctx;
+  err e;
+  session_set_state(s, SESS_CHARGEN, time_mono_ms());
+  e = script_chargen(v->scripts, s->id, chargen_over, v);
+  if (e == ERR_OK || s->state != SESS_CHARGEN) return;
+  log_error("no character can be made: %s", err_text(e));
+  session_tell_z(s, "No new characters can be made at the moment.");
+  signin_menu(&v->sn, s);
 }
 
 /* What scripts and time decided about players happens between commands. */
@@ -85,8 +191,8 @@ static void check_players(server *v)
     character *c = character_of(LINK_OWNER(pc, all, l));
     const session *s = c->p.user;
     l = l->next;
-    if (c->leaving || (c->lost_ms && now - c->lost_ms >= CFG(v, CFG_SESSION_LINKDEAD_SEC) * 1000u) ||
-        (s && now - s->input_ms >= CFG(v, CFG_SESSION_IDLE_SEC) * 1000u)) leave_world(v, c);
+    if (c->leaving || (c->lost_ms && time_since(now, c->lost_ms) >= CFG(v, CFG_SESSION_LINKDEAD_SEC) * 1000u)) leave_world(v, c, NULL);
+    else if (s && time_since(now, s->input_ms) >= CFG(v, CFG_SESSION_IDLE_SEC) * 1000u) leave_world(v, c, "You have been idle for too long.");
   }
 }
 
@@ -120,25 +226,22 @@ static void hook_charge(void *ctx, uint64_t char_id, uint64_t us)
   if (s) session_charge(s, &v->cfg, us, time_mono_ms());
 }
 
-static int hook_name_free(void *ctx, const char *p, size_t n) { server *v = ctx; return !world_find_pc(&v->w, p, n); }
+static int hook_name_free(void *ctx, const char *p, size_t n) { const server *v = ctx; return character_name_free(&v->cs, p, n); }
 
 /* What the network asks for ------------------------------------------------ */
 
-static void on_open(void *ctx, session *s)
-{
-  server *v = ctx;
-  session_set_state(s, SESS_CHARGEN, time_mono_ms());
-  session_tell_z(s, "{bold}Welcome.{/}");
-  if (script_chargen(v->scripts, s->id, chargen_over, v) != ERR_OK)
-    session_close(s, "No new characters can be made at the moment.", time_mono_ms());
-}
+static void on_open(void *ctx, session *s) { server *v = ctx; signin_open(&v->sn, s); }
 
 static void on_line(void *ctx, session *s, const char *p, size_t n)
 {
   server *v = ctx;
   size_t i = 0;
   while (i < n && p[i] == ' ') i++;
-  if (i < n && p[i] == '@') { session_tell_z(s, "Unknown command."); return; }
+  /* Never while typing is hidden: a password may begin with anything. */
+  if (i < n && p[i] == '@' && (s->state == SESS_PLAYING || s->state == SESS_ACCOUNT_MENU) && !(s->asking && s->asking->secret)) {
+    signin_refused(&v->sn, s, p + i, n - i);
+    return;
+  }
   if (console_line(s, p, n)) return;
   if (i == n || !pc_of(s)) return;
   run_line(v, s, p, n);
@@ -159,24 +262,19 @@ static void on_prompt(void *ctx, session *s)
 static void on_close(void *ctx, session *s)
 {
   server *v = ctx;
-  pc *p = pc_of(s);
+  const pc *p = pc_of(s);
   script_chargen_end(v->scripts, s->id);
-  if (p) {
-    character *c = character_of(p);
-    script_player_left(v->scripts, p->by_id.id);
-    p->user = NULL;
-    c->lost_ms = time_mono_ms();
-    log_info("%s lost the connection", p->name->data);
-  }
-  s->user = NULL;
+  if (p) log_info("%s lost the connection", p->name->data);
+  let_go(v, s);
   console_end(s);
+  signin_closed(&v->sn, s);
 }
 
 /* The loop ----------------------------------------------------------------- */
 
 static void advance(server *v)
 {
-  uint64_t now = time_mono_ms(), gone = now - v->last_ms;
+  uint64_t now = time_mono_ms(), gone = time_since(now, v->last_ms);
   v->last_ms = now;
   v->w.now_ms += gone < 1000u ? gone : 1000u;             /* after a long stop, not everything is due at once */
 }
@@ -188,6 +286,9 @@ static void tick(server *v, uint64_t now)
   if (script_run_timers(v->scripts, CFG(v, CFG_WORLD_TIMER_MS) * 1000u) > 0) v->busy = 1;
   for (i = 0; i < v->net.count; i++) console_tick(v->net.sessions[i], now);
   net_tick(&v->net, now);
+  signin_tick(&v->sn, now);
+  store_tick(&v->st, now);
+  characters_tidy(&v->cs);
 }
 
 void server_round(server *v, int wait_ms)
@@ -198,6 +299,8 @@ void server_round(server *v, int wait_ms)
   else if ((uint64_t)wait_ms > v->tick_ms - now) wait_ms = (int)(v->tick_ms - now);
   (void)net_wait(&v->net, wait_ms);
   advance(v);
+  (void)auth_results(v->hasher);
+  (void)db_results(v->d);
   v->busy = script_run_ready(v->scripts, CFG(v, CFG_WORLD_COMMAND_MS) * 500u) > 0;
   if (net_run_lines(&v->net, CFG(v, CFG_WORLD_COMMAND_MS) * 1000u) > 0) v->busy = 1;
   now = time_mono_ms();
@@ -206,6 +309,7 @@ void server_round(server *v, int wait_ms)
     tick(v, now);
   }
   check_players(v);
+  audit_send(&v->log, now);
   net_flush(&v->net, now);
 }
 
@@ -223,6 +327,7 @@ typedef struct importing { server *v; buffer *why; } importing;
 static err import_one(void *ctx, const char *file)
 {
   importing *im = ctx;
+  map_hooks h;
   char name[80];
   buffer report;
   err e;
@@ -231,7 +336,10 @@ static err import_one(void *ctx, const char *file)
   memcpy(name, file, n);
   name[n] = 0;
   buf_init(&report, MEM_GENERAL, 0);
-  e = script_map(im->v->scripts, name, 1, NULL, &report);
+  h.ctx = &im->v->st;
+  h.placed = store_was_placed;
+  h.place = store_place;
+  e = script_map(im->v->scripts, name, 1, &h, &report);
   if (e != ERR_OK) buf_add(im->why, report.data ? report.data : "", report.len);
   buf_free(&report);
   return e;
@@ -244,9 +352,43 @@ static err import_maps(server *v, buffer *why)
   err e;
   im.v = v;
   im.why = why;
-  (void)snprintf(dir, sizeof dir, "%s/%s/maps", v->cfg.base_dir, v->cfg.content_dir);
+  config_path(&v->cfg, v->cfg.content_dir, "maps", dir, sizeof dir);
   e = dir_each(dir, ".lua", import_one, &im);
-  return e == ERR_NOT_FOUND ? ERR_OK : e;
+  if (e != ERR_OK) return e == ERR_NOT_FOUND ? ERR_OK : e;
+  e = store_flush(&v->st, SAVE_ALL_MS);
+  if (e != ERR_OK) buf_addf(why, "the new world cannot be saved: %s\n", err_text(e));
+  return e;
+}
+
+static err open_storage(server *v, buffer *why)
+{
+  char dir[CONFIG_TEXT_MAX * 2 + 8];
+  err e;
+  config_path(&v->cfg, v->cfg.var_dir, NULL, dir, sizeof dir);
+  e = db_open(&v->d, dir, &v->wake, why);
+  if (e != ERR_OK) return e;
+  e = store_open(&v->st, &v->w, v->d, why);
+  if (e != ERR_OK) return e;
+  characters_init(&v->cs, &v->w, v->d, &v->st);
+  audit_init(&v->log, v->d);
+  return auth_open(&v->hasher, &v->wake);
+}
+
+static void open_signin(server *v)
+{
+  signin *sn = &v->sn;
+  signin_init(sn);
+  sn->cfg = &v->cfg;
+  sn->net = &v->net;
+  sn->d = v->d;
+  sn->hasher = v->hasher;
+  sn->log = &v->log;
+  sn->cs = &v->cs;
+  sn->ctx = v;
+  sn->chargen = begin_chargen;
+  sn->play = play;
+  sn->take_up = take_up;
+  sn->let_go = let_go;
 }
 
 err server_open(server **out, const config *cfg, buffer *why)
@@ -266,11 +408,12 @@ err server_open(server **out, const config *cfg, buffer *why)
   h.may_run = hook_may_run;
   h.charge = hook_charge;
   h.name_free = hook_name_free;
-  if (e == ERR_OK) e = script_open(&v->scripts, &v->w, &v->cfg, &h);
-  if (e == ERR_OK) e = script_load(v->scripts, NULL, 1, why);
-  if (e == ERR_OK) e = import_maps(v, why);
   if (e == ERR_OK) e = wake_open(&v->wake);
-  if (e == ERR_OK) { v->has_wake = 1; e = net_open(&v->net, &v->cfg, &v->wake); if (e != ERR_OK) buf_add_z(why, "cannot open the ports\n"); }
+  if (e == ERR_OK) { v->has_wake = 1; e = open_storage(v, why); }
+  if (e == ERR_OK) { open_signin(v); e = script_open(&v->scripts, &v->w, &v->cfg, &h); }
+  if (e == ERR_OK) e = script_load(v->scripts, NULL, 1, why);
+  if (e == ERR_OK && store_is_new(&v->st)) e = import_maps(v, why);
+  if (e == ERR_OK) { e = net_open(&v->net, &v->cfg, &v->wake); if (e != ERR_OK) buf_add_z(why, "cannot open the ports\n"); }
   if (e == ERR_OK) {
     v->has_net = 1;
     v->net.ctx = v;
@@ -287,17 +430,27 @@ err server_open(server **out, const config *cfg, buffer *why)
   return e;
 }
 
+/* Everybody leaves, everything is saved, then all of it closes in reverse order. */
 void server_close(server *v)
 {
+  err e;
   if (!v) return;
-  if (v->has_net) net_close_all(&v->net);
-  if (v->has_world) while (!link_empty(&v->w.all_pcs)) {
-    character *c = character_of(LINK_OWNER(pc, all, v->w.all_pcs.next));
-    script_player_left(v->scripts, c->p.by_id.id);
-    character_leave(&v->w, c);
+  if (v->has_net) {
+    net_close_all(&v->net);
+    while (!link_empty(&v->w.all_pcs)) leave_world(v, character_of(LINK_OWNER(pc, all, v->w.all_pcs.next)), NULL);
+    e = store_flush(&v->st, SAVE_ALL_MS);
+    if (e != ERR_OK) log_error("the last changes could not be saved: %s", err_text(e));
+    e = audit_flush(&v->log, SAVE_ALL_MS);
+    if (e != ERR_OK) log_error("the last entries of the audit log could not be saved: %s", err_text(e));
   }
-  if (v->has_wake) wake_close(&v->wake);
   if (v->scripts) script_close(v->scripts);
+  signin_free(&v->sn);
+  auth_close(v->hasher);
+  characters_free(&v->cs);
+  audit_free(&v->log);
+  store_close(&v->st);
+  db_close(v->d);
+  if (v->has_wake) wake_close(&v->wake);
   if (v->has_world) world_free(&v->w);
   mem_free(v);
 }
@@ -306,3 +459,5 @@ unsigned server_port(const server *v) { return v->net.port; }
 world *server_world(server *v) { return &v->w; }
 network *server_net(server *v) { return &v->net; }
 wake_pipe *server_wake(server *v) { return &v->wake; }
+db *server_db(server *v) { return v->d; }
+store *server_store(server *v) { return &v->st; }

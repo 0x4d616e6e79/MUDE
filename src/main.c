@@ -4,15 +4,19 @@
 #include "lua.h"
 #include "sqlite3.h"
 
+#include "account.h"
 #include "log.h"
 #include "platform_file.h"
 #include "platform_net.h"
 #include "server.h"
+#include "store.h"
 
 static const char usage[] =
   "mud [--config file]      run the server\n"
   "    --check-config       read the configuration and stop\n"
   "    --check-content      load every script and stop\n"
+  "    --check-db           read the whole database and stop\n"
+  "    --make-admin <name>  make an account an admin; the server must not run\n"
   "    --version\n";
 
 static int say(const char *what, buffer *b)
@@ -41,13 +45,34 @@ static int check_content(const config *cfg)
   return 0;
 }
 
+/* Both need the database for themselves, so they fail while a server runs. */
+static int with_database(const config *cfg, const char *admin)
+{
+  char dir[CONFIG_TEXT_MAX * 2 + 8], password[PASSWORD_MADE_MAX];
+  db *d;
+  buffer why;
+  err e;
+  buf_init(&why, MEM_GENERAL, 0);
+  config_path(cfg, cfg->var_dir, NULL, dir, sizeof dir);
+  e = db_open(&d, dir, NULL, &why);
+  if (e != ERR_OK) return say("the database cannot be opened:", &why);
+  e = admin ? account_make_admin(d, cfg, admin, password, &why) : store_check(db_main(d), &why);
+  db_close(d);
+  if (e != ERR_OK) return say(admin ? "that did not work:" : "the database has problems:", &why);
+  buf_free(&why);
+  if (!admin) { puts("the database is good"); return 0; }
+  if (password[0]) printf("The account is new. Its password, for one use: %s\n", password);
+  puts("It is an admin account now.");
+  sys_wipe(password, sizeof password);
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   config cfg;
-  const char *file = NULL;
-  int i, check_cfg = 0, check_scripts = 0;
+  const char *file = NULL, *admin = NULL;
+  int i, check_cfg = 0, check_scripts = 0, check_db = 0;
   char dir[CONFIG_TEXT_MAX * 2 + 8];
-
   server *v;
   buffer why;
   err e;
@@ -55,6 +80,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) file = argv[++i];
     else if (strcmp(argv[i], "--check-config") == 0) check_cfg = 1;
     else if (strcmp(argv[i], "--check-content") == 0) check_scripts = 1;
+    else if (strcmp(argv[i], "--check-db") == 0) check_db = 1;
+    else if (strcmp(argv[i], "--make-admin") == 0 && i + 1 < argc) admin = argv[++i];
     else if (strcmp(argv[i], "--version") == 0) {
       printf("mud, with %s and SQLite %s\n", LUA_RELEASE, sqlite3_libversion());
       return 0;
@@ -66,8 +93,9 @@ int main(int argc, char **argv)
   if (file && config_read_file(&cfg, file, &why) != ERR_OK) return say("the configuration has problems:", &why);
   if (check_cfg) { puts("the configuration is good"); return 0; }
   if (check_scripts) return check_content(&cfg);
+  if (check_db || admin) return with_database(&cfg, admin);
   log_echo(1);
-  (void)snprintf(dir, sizeof dir, "%s/%s/log", cfg.base_dir, cfg.var_dir);
+  config_path(&cfg, cfg.var_dir, "log", dir, sizeof dir);
   e = log_open(dir, (uint64_t)cfg.v[CFG_LOG_BYTES_MAX], (unsigned)cfg.v[CFG_LOG_KEEP]);
   if (e != ERR_OK) { fprintf(stderr, "cannot write logs in %s: %s\n", dir, err_text(e)); return 1; }
   (void)net_raise_fd_limit((size_t)cfg.v[CFG_NET_MAX_SESSIONS] + 64u);
@@ -76,7 +104,6 @@ int main(int argc, char **argv)
   buf_free(&why);
   e = signals_install(server_wake(v));
   if (e == ERR_OK) { log_info("listening on port %u", server_port(v)); server_run(v); }
-
   log_info("stopping");
   server_close(v);
   log_close();

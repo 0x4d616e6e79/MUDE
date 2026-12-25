@@ -5,6 +5,7 @@
 #include "config.h"
 #include "net.h"
 #include "script.h"
+#include "store.h"
 
 typedef struct server server;
 
@@ -22,5 +23,7 @@ unsigned server_port(const server *v);
 world *server_world(server *v);
 network *server_net(server *v);
 wake_pipe *server_wake(server *v);
+db *server_db(server *v);
+store *server_store(server *v);
 
 #endif

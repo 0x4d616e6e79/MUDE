@@ -11,6 +11,9 @@ typedef struct wall_date {
 
 uint64_t time_mono_us(void);
 uint64_t time_mono_ms(void);
+/* now - then, and 0 when "then" is the later one. That happens within one round of the
+ * server: what it noted a moment ago can be newer than the time the round began with. */
+uint64_t time_since(uint64_t now, uint64_t then);
 int64_t time_wall_sec(void);
 void time_utc(int64_t sec, wall_date *out);
 void time_local(int64_t sec, wall_date *out);

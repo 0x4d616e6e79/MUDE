@@ -180,7 +180,7 @@ static void add_line(network *n, session *s, uint64_t now)
 
 static void count_dropped(network *n, session *s, uint64_t now)
 {
-  if (now - s->dropped_ms >= 60000u) { s->dropped_ms = now; s->dropped = 0; }
+  if (time_since(now, s->dropped_ms) >= 60000u) { s->dropped_ms = now; s->dropped = 0; }
   if (++s->dropped <= (unsigned)cfg_of(n, CFG_INPUT_DROPPED_PER_MIN)) return;
   s->dropped = 0;
   if (s->dropped_warned) {
@@ -203,6 +203,7 @@ static void take_bytes(network *n, session *s, const char *p, size_t len, uint64
         line_reset(&s->line);
         break;
       case LINE_TOO_LONG:
+        sys_wipe(s->line.buf, s->line.max);
         line_reset(&s->line);
         s->at_prompt = 0;
         session_tell_z(s, "That line is too long, so it was ignored.");
@@ -253,10 +254,11 @@ static void read_from(network *n, session *s, uint64_t now)
   if (s->state == SESS_PROXY) {
     s->line.len = held + (size_t)got;
     take_proxy(n, s, now);
+    if (s->state != SESS_PROXY) sys_wipe(s->raw, s->raw_cap);
     return;
   }
   take_bytes(n, s, s->raw, (size_t)got, now);
-  if (s->tn.echo) sys_wipe(s->raw, (size_t)got);
+  sys_wipe(s->raw, (size_t)got);                          /* a password may be sent before it is asked for */
 }
 
 int net_wait(network *n, int timeout_ms)
@@ -345,13 +347,18 @@ unsigned net_run_lines(network *n, uint64_t slice_us)
 void net_tick(network *n, uint64_t now)
 {
   size_t i;
+  if (now >= n->tidy_ms) {
+    n->tidy_ms = now + 60000u;
+    limits_tidy(&n->lim, now);
+    ban_tidy(&n->lim, time_wall_sec());
+  }
   for (i = 0; i < n->count; i++) {
     session *s = n->sessions[i];
-    if (s->state == SESS_PROXY && now - s->connected_ms > PROXY_MS) {
+    if (s->state == SESS_PROXY && time_since(now, s->connected_ms) > PROXY_MS) {
       log_warn("no PROXY line came in time");
       s->dead = 1;
     }
-    if (s->state == SESS_NEGOTIATE && (telnet_settled(&s->tn) || now - s->state_ms >= NEGOTIATE_MS)) {
+    if (s->state == SESS_NEGOTIATE && (telnet_settled(&s->tn) || time_since(now, s->state_ms) >= NEGOTIATE_MS)) {
       session_refresh_caps(s);
       n->on_open(n->ctx, s);
     }
@@ -384,7 +391,7 @@ void net_flush(network *n, uint64_t now)
       n->on_prompt(n->ctx, s);                            /* may want it again, to be asked next time */
     }
     if (!s->dead && s->out.len > 0) send_to(s);
-    if (s->state == SESS_CLOSING && (s->out.len == 0 || now - s->state_ms > CLOSE_MS)) s->dead = 1;
+    if (s->state == SESS_CLOSING && (s->out.len == 0 || time_since(now, s->state_ms) > CLOSE_MS)) s->dead = 1;
     if (!s->dead) { i++; continue; }
     n->count--;                                           /* out of the list first: closing may look others up */
     memmove(n->sessions + i, n->sessions + i + 1, (n->count - i) * sizeof *n->sessions);

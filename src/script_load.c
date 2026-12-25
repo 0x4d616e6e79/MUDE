@@ -468,7 +468,7 @@ err load_file(script *s, const char *path, int kind, script_file **out)
   err e = set_reserve(&s->staged, s->staged.count + 16);
   *out = NULL;
   if (e != ERR_OK) return e;
-  (void)snprintf(full, sizeof full, "%s/%s/%s", s->cfg->base_dir, s->cfg->content_dir, path);
+  config_path(s->cfg, s->cfg->content_dir, path, full, sizeof full);
   e = file_read_all(full, SCRIPT_BYTES, &text, &n);
   if (e != ERR_OK) { add_problem(s, path, e == ERR_NOT_FOUND ? "there is no such file" : err_text(e)); return e; }
   f = new_file(path, kind);
@@ -549,14 +549,14 @@ static err load_everything(script *s)
   for (i = 0; i < ARRAY_LEN(folders); i++) {
     l.dir = folders[i].dir;
     l.kind = folders[i].kind;
-    (void)snprintf(full, sizeof full, "%s/%s/%s", s->cfg->base_dir, s->cfg->content_dir, l.dir);
+    config_path(s->cfg, s->cfg->content_dir, l.dir, full, sizeof full);
     e = dir_each(full, ".lua", take_name, &l);
     if (e == ERR_NOT_FOUND) continue;
     if (e != ERR_OK) { add_problem(s, l.dir, err_text(e)); return e; }
   }
   for (i = 0; i < 2; i++) {
     const char *name = i ? "prompt.lua" : "chargen.lua";
-    (void)snprintf(full, sizeof full, "%s/%s/%s", s->cfg->base_dir, s->cfg->content_dir, name);
+    config_path(s->cfg, s->cfg->content_dir, name, full, sizeof full);
     if (!file_exists(full)) continue;
     e = load_with_limits(s, name, i ? FILE_PROMPT : FILE_CHARGEN);
     if (e == ERR_NOMEM) return e;
@@ -750,7 +750,7 @@ err script_load(script *s, const char *which, int commit, buffer *problems)
   if (which) {
     char full[PATH_TEXT_MAX * 2 + 140];
     int kind = kind_of(which);
-    (void)snprintf(full, sizeof full, "%s/%s/%.120s", s->cfg->base_dir, s->cfg->content_dir, which);
+    config_path(s->cfg, s->cfg->content_dir, which, full, sizeof full);
     if (kind < 0) { add_problem(s, "?", "that is not the path of a script, such as objects/goblin.lua"); e = ERR_ARG; }
     else if (!file_exists(full) && find_file(&s->files, which)) e = ERR_OK;      /* it was removed */
     else e = load_with_limits(s, which, kind);

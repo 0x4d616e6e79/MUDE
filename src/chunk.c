@@ -491,6 +491,7 @@ err pc_enter(world *w, pc *p, const cellpos *at)
   if (world_pc(w, p->by_id.id)) return ERR_EXISTS;
   e = chunk_get(w, at, &c);
   if (e != ERR_OK) return e;
+  if (c->broken) return ERR_CORRUPT;
   u = undo_push(&w->log, &ops, sizeof *u);
   if (!u) return ERR_NOMEM;
   u->p = p;

@@ -171,6 +171,7 @@ struct pc {
   uint64_t account_id;
   uint8_t gone;
   uint8_t is_new;                      /* has no row yet */
+  uint8_t deleted;                     /* its row goes with the next batch */
   uint64_t left_ms;                    /* world time when it left; its timers rest since then */
   int64_t created_at;
   void *user;                          /* the session or character layer's */
@@ -316,6 +317,8 @@ err ref_create(world *w, container *in, object *o, vtable *mods, uint64_t n, ref
 err ref_spawn(world *w, ref *spawner, object *o, vtable *mods, ref **out);
 err ref_delete(world *w, ref *r);
 err ref_move(world *w, ref *r, container *to);
+/* The body of a character that is away, with everything in it. */
+err body_delete(world *w, container *body);
 err ref_split(world *w, ref *r, uint64_t n, ref **out);
 /* Changes one value of one copy. On a stack that copy is split off first, and
  * *r becomes it. */

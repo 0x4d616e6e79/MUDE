@@ -548,6 +548,12 @@ err ref_delete(world *w, ref *r)
   return fact_push(w, &ev);
 }
 
+err body_delete(world *w, container *body)
+{
+  ASSERT(body->kind == CONT_CHARACTER && !body->owner);
+  return any_broken(body) ? ERR_CORRUPT : remove_container(w, body);
+}
+
 /* Moving ------------------------------------------------------------------- */
 
 static int inside(const container *c, const ref *r)

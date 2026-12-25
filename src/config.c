@@ -50,6 +50,12 @@ void config_defaults(config *c)
   }
 }
 
+void config_path(const config *c, const char *dir, const char *rest, char *out, size_t cap)
+{
+  int absolute = dir[0] == '/';
+  (void)snprintf(out, cap, "%s%s%s%s%s", absolute ? "" : c->base_dir, absolute ? "" : "/", dir, rest ? "/" : "", rest ? rest : "");
+}
+
 config_id config_find(const char *name, size_t n)
 {
   int i;

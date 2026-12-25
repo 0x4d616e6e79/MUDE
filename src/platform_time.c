@@ -14,6 +14,7 @@ uint64_t time_mono_us(void)
 }
 
 uint64_t time_mono_ms(void) { return time_mono_us() / 1000u; }
+uint64_t time_since(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
 
 int64_t time_wall_sec(void) { return (int64_t)time(NULL); }
 

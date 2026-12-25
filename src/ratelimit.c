@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "memory.h"
+#include "platform_time.h"
 #include "random.h"
 
 double bucket_left(bucket *b, double rate, double burst, uint64_t now_ms)
@@ -49,12 +50,17 @@ static addr_entry **slot_of(limits *l, const net_addr *k)
   return &l->slots[hash_bytes(k, sizeof *k) % ARRAY_LEN(l->slots)];
 }
 
-static addr_entry *entry(limits *l, const net_addr *a, int make)
+static void drop_idle(limits *l, uint64_t now_ms, int hard);
+
+/* make: a new one if there is none; now_ms matters only then. */
+static addr_entry *entry(limits *l, const net_addr *a, int make, uint64_t now_ms)
 {
   net_addr k = counted_as(a);
   addr_entry **slot = slot_of(l, &k), *e;
   for (e = *slot; e; e = e->next) if (net_addr_equal(&e->addr, &k)) return e;
-  if (!make || l->entries >= LIMITS_ENTRIES_MAX) return NULL;
+  if (!make) return NULL;
+  if (l->entries >= LIMITS_ENTRIES_MAX) drop_idle(l, now_ms, 1);
+  if (l->entries >= LIMITS_ENTRIES_MAX) return NULL;
   e = mem_zalloc(MEM_SESSION, sizeof *e);
   if (!e) return NULL;
   e->addr = k;
@@ -66,9 +72,9 @@ static addr_entry *entry(limits *l, const net_addr *a, int make)
 
 err limits_connect(limits *l, const net_addr *a, unsigned per_min, unsigned at_once, uint64_t now_ms)
 {
-  addr_entry *e = entry(l, a, 1);
+  addr_entry *e = entry(l, a, 1, now_ms);
   if (!e) return ERR_NOMEM;
-  if (now_ms - e->window_ms >= 60000u || e->connects == 0) { e->window_ms = now_ms; e->connects = 0; }
+  if (time_since(now_ms, e->window_ms) >= 60000u || e->connects == 0) { e->window_ms = now_ms; e->connects = 0; }
   if (e->connects >= per_min || e->sessions >= at_once) return ERR_DENIED;
   e->connects++;
   e->sessions++;
@@ -77,37 +83,71 @@ err limits_connect(limits *l, const net_addr *a, unsigned per_min, unsigned at_o
 
 void limits_closed(limits *l, const net_addr *a)
 {
-  addr_entry *e = entry(l, a, 0);
+  addr_entry *e = entry(l, a, 0, 0);
   if (e && e->sessions > 0) e->sessions--;
 }
 
-#define FAILURES_FORGET_MS 3600000u
+/* Longer than the longest wait, or the count would begin again just then. */
+#define FAILURES_FORGET_MS 7200000u
+#define FAILURES_FREE 5u
+#define SIGNUPS_FORGET_MS 3600000u
+
+uint64_t failure_wait(unsigned failures, uint64_t last_ms, uint64_t now_ms)
+{
+  uint64_t wait;
+  if (failures < FAILURES_FREE) return 0;
+  wait = failures - FAILURES_FREE >= 6 ? 3600000u : (uint64_t)60000u << (failures - FAILURES_FREE);
+  return time_since(now_ms, last_ms) >= wait ? 0 : wait - time_since(now_ms, last_ms);
+}
 
 unsigned limits_failures(limits *l, const net_addr *a, uint64_t now_ms)
 {
-  addr_entry *e = entry(l, a, 0);
-  if (!e || now_ms - e->failures_ms >= FAILURES_FORGET_MS) return 0;
+  addr_entry *e = entry(l, a, 0, 0);
+  if (!e || time_since(now_ms, e->failures_ms) >= FAILURES_FORGET_MS) return 0;
   return e->failures;
+}
+
+uint64_t limits_wait(limits *l, const net_addr *a, uint64_t now_ms)
+{
+  const addr_entry *e = entry(l, a, 0, 0);
+  return e ? failure_wait(limits_failures(l, a, now_ms), e->failures_ms, now_ms) : 0;
 }
 
 void limits_failed(limits *l, const net_addr *a, uint64_t now_ms)
 {
-  addr_entry *e = entry(l, a, 1);
+  addr_entry *e = entry(l, a, 1, now_ms);
   if (!e) return;
-  if (now_ms - e->failures_ms >= FAILURES_FORGET_MS) e->failures = 0;
-  e->failures++;
+  if (time_since(now_ms, e->failures_ms) >= FAILURES_FORGET_MS) e->failures = 0;
+  if (e->failures < 1000000u) e->failures++;
   e->failures_ms = now_ms;
 }
 
-void limits_tidy(limits *l, uint64_t now_ms)
+unsigned limits_signups(limits *l, const net_addr *a, uint64_t now_ms)
+{
+  const addr_entry *e = entry(l, a, 0, 0);
+  return e && time_since(now_ms, e->signups_ms) < SIGNUPS_FORGET_MS ? e->signups : 0;
+}
+
+void limits_signed_up(limits *l, const net_addr *a, uint64_t now_ms)
+{
+  addr_entry *e = entry(l, a, 1, now_ms);
+  if (!e) return;
+  if (e->signups == 0 || time_since(now_ms, e->signups_ms) >= SIGNUPS_FORGET_MS) { e->signups = 0; e->signups_ms = now_ms; }
+  e->signups++;
+}
+
+/* With hard set, a few failures are forgotten too, to make room. */
+static void drop_idle(limits *l, uint64_t now_ms, int hard)
 {
   size_t i;
   for (i = 0; i < ARRAY_LEN(l->slots); i++) {
     addr_entry **at = &l->slots[i];
     while (*at) {
       addr_entry *e = *at;
-      if (e->sessions == 0 && now_ms - e->window_ms >= 60000u &&
-          (e->failures == 0 || now_ms - e->failures_ms >= FAILURES_FORGET_MS)) {
+      int failures = e->failures > 0 && time_since(now_ms, e->failures_ms) < FAILURES_FORGET_MS;
+      int signups = e->signups > 0 && time_since(now_ms, e->signups_ms) < SIGNUPS_FORGET_MS;
+      int connects = time_since(now_ms, e->window_ms) < 60000u;
+      if (e->sessions == 0 && (hard ? !(failures && e->failures >= FAILURES_FREE) : !failures && !signups && !connects)) {
         *at = e->next;
         mem_free(e);
         l->entries--;
@@ -115,6 +155,8 @@ void limits_tidy(limits *l, uint64_t now_ms)
     }
   }
 }
+
+void limits_tidy(limits *l, uint64_t now_ms) { drop_idle(l, now_ms, 0); }
 
 /* Bans --------------------------------------------------------------------- */
 

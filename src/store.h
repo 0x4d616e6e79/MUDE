@@ -21,6 +21,7 @@ typedef struct store {
   db *d;
   db_job *failed;                      /* waits to be tried again */
   int in_flight;                       /* a batch is with the writer */
+  int hurry;                           /* save without waiting for the interval */
   unsigned tries;
   uint64_t retry_ms, saved_ms, looked_ms;
   uint64_t start_ms;                   /* world time when the server started */
@@ -46,6 +47,10 @@ void store_took(store *s);
 int store_is_dirty(const store *s);
 /* Starts a batch now if there is something to save and none is on its way. */
 err store_save(store *s);
+/* Somebody waits for what was just changed: save at the next tick. */
+void store_hurry(store *s);
+/* 1 when the last change to a container and all in it is stored for good. */
+int store_has(const store *s, const container *c);
 /* Saves when it is time, tries again after a failure, unloads idle chunks. */
 void store_tick(store *s, uint64_t now_ms);
 /* Saves everything and waits, at most ms. ERR_TIMEOUT if that was too short. */

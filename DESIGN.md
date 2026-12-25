@@ -101,7 +101,7 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Storage | `db`, `db_sql.h` | SQLite: opening and checking the file, migrations, the writer and loader threads, backups. It knows rows and bytes, not the game. `db_sql.h` lists every statement |
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
 | World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
-| People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
+| People | `auth`, `common_passwords.h`, `audit`, `account`, `character`, `signin` | Who players are. `auth` checks and hashes passwords on its own thread; `character` brings characters into the world and out of it; `signin` is the dialogue from the first question to the account menu. Character generation itself is a script task |
 | Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration, main loop |
 
 A file must not be called `limits.h`: it would hide the system header that Lua needs.
@@ -764,7 +764,7 @@ Refuse every other option once, then ignore repeats so negotiation cannot loop.
 | `login` | Account name, or `new` | `password`, `signup` |
 | `password` | The password | `wait` |
 | `signup` | Name, then the password twice | `wait` |
-| `wait` | Ignored while a helper thread works | `account_menu`, `new_password`, `login` |
+| `wait` | Kept until a helper thread is done, then handled | `account_menu`, `new_password`, `login` |
 | `new_password` | The new password twice | `wait` |
 | `account_menu` | A menu choice; `@` commands for admins | `playing`, `chargen`, `new_password`, `login` |
 | `chargen` | Answers for the chargen script | `playing`, `account_menu` |
@@ -772,19 +772,26 @@ Refuse every other option once, then ignore repeats so negotiation cannot loop.
 | `hold` | Nothing runs | `playing` |
 | `closing` | Ignored; output is flushed | Closed |
 
-Any state can move to `closing`. Not signed in within 60 seconds: closed. Idle for 30 minutes in play: signed out.
+Any state can move to `closing`. Not signed in within 60 seconds: closed. Idle for 30 minutes: signed out and closed.
 
-Account menu: list characters, play one, create one, delete one, change password, sign out. Changing a password asks for the current one first, unless an admin reset it. Admins also see an Administration entry that lists the commands in section 12.
+Account menu: list characters, play one, create one, delete one, change password, sign out. Changing a password asks for the current one first, unless an admin reset it. Admins also see an Administration entry that lists the commands in section 12. A character is played by its number or its name, and deleted by typing its whole name and then `yes`. `quit` in play leads back to the menu, and signing out to the first question.
+
+While typing is hidden, a line that starts with `@` is a password and never a command, so it is neither run nor written to the audit log.
 
 ### 11.2 Account rules
 
 - Account and character names are 3–16 ASCII letters, unique regardless of case. `new`, `here`, `all` and `none` are reserved, because they mean something where a name is expected. The database's unique index makes the final decision when two people ask at once.
-- Passwords are 12–128 characters and must not be on a supplied list of common passwords.
+- Passwords are 12–128 characters, counted as characters and not as bytes. Refused are those on a supplied list of common passwords, also with digits and signs around them (`Password2024!`), one short piece repeated, runs of the alphabet, of digits or of the keyboard, fewer than 5 different characters, and the own name with something around it.
+- An address may make `rate.signups_per_ip_hour` accounts an hour, and an account has at most `account.characters_max` characters.
+- An account exists when its row is committed together with its audit entry, and only then is the player told so.
 - Hash with argon2id (64 MiB, 3 passes, 1 lane) on the auth thread. Store the settings with the hash, and rehash at the next sign-in when they change.
 - One message for every failed sign-in. Verify unknown accounts against a dummy hash, so timing gives nothing away.
-- After 5 failures an account waits 1 minute, doubling to at most 1 hour. Failures also count per address.
-- One session per account. A new sign-in takes over the old session's character.
-- A lost connection leaves the character in the world for 60 seconds.
+- After 5 failures an account waits 1 minute, doubling to at most 1 hour. Failures also count per address. Names that do not exist are counted in the same way, so that they look no different. At most 5 passwords for one name are checked at the same time, so many connections do not get more guesses than one. While it waits, a sign-in is refused without a check and the connection closes. Signing in forgets the failures of the name but not those of the address; all are forgotten after 2 hours without one.
+- A locked account is told so only after the right password.
+- One session per account. A new sign-in ends the old session and takes over its character, wherever the old one was.
+- A lost connection leaves the character in the world for 60 seconds. Signing in again finds it there.
+- A character that has left the world stays in memory until it is stored, and can come back from there. A deleted character is out of the world at once, and its player is told when that is stored.
+- A character that cannot be read, or whose place cannot be read, does not enter the world and is not overwritten. The player is told that the staff has to repair it.
 - Passwords are erased from memory after use and never logged.
 
 ### 11.3 Character generation
@@ -811,7 +818,7 @@ function chargen(session)
 end
 ```
 
-The core checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play.
+The core checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play. If it fails, nothing of it stays and the character is not let in: with an old version in play, scripts might spoil it for good.
 
 ## 12. Administration
 
@@ -826,7 +833,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 5. Admin commands require a secure connection while `admin.require_tls` is on.
 6. Lua can read a character's level but can never change it, run an `@` command, or define a command starting with `@`.
 7. An admin cannot demote, lock, ban or delete their own account, and the last unlocked admin account cannot be demoted, locked or deleted by anyone.
-8. The first admin is created on the host, with the server stopped: `mud --make-admin <account>` creates or promotes an account.
+8. The first admin is created on the host, with the server stopped: `mud --make-admin <account>` creates or promotes an account. A new one gets a one-time password, which it prints.
 
 ### 12.2 How commands behave
 
@@ -945,7 +952,9 @@ World changes made by these commands use the same operations as scripts: they em
 - Passwords are never included.
 - The entry and the change are saved in one transaction. If the entry cannot be written, the change does not happen.
 - No command edits or deletes audit entries, and the server never removes them by itself.
-- Sign-ins, failed sign-ins, level changes and refused `@` commands are recorded for every account.
+- New accounts, sign-ins, failed sign-ins, changed passwords, deleted characters, level changes and refused `@` commands are recorded for every account.
+- Of a refused `@` command only the first word is recorded, and of a sign-in under an unknown name only that it was unknown: what was typed might be a password.
+- Entries that accompany no change are saved in the order they happened. When that fails they are kept and tried again.
 
 ## 13. Runtime
 
@@ -969,7 +978,7 @@ They talk through fixed-size queues guarded by a mutex and a condition variable.
 5. On each tick (100 ms): fire due timers within their own time slice, refill rate limits, check idle sessions, end holds, start a save batch if due.
 6. Send waiting output.
 
-Use the monotonic clock everywhere except for recorded dates. World time advances by at most one second per round, so that after the machine was suspended not everything comes due at once.
+Use the monotonic clock everywhere except for recorded dates. Subtract with `time_since`: what was noted within a round can be newer than the time that round began with. World time advances by at most one second per round, so that after the machine was suspended not everything comes due at once.
 
 ### 13.3 Memory limits
 
@@ -997,8 +1006,9 @@ The live world is in memory. SQLite holds a copy that is always consistent and a
 2. Every `db.save_ms`, between commands, the main thread encodes everything dirty into one batch. No command is half-done then, so the batch is a consistent picture.
 3. The writer commits the batch as one transaction. Both sides of a trade are saved together or not at all.
 4. One batch at a time. If one is still being written, changes gather for the next. A failed batch is kept and retried with a growing delay, and admins online are told.
-5. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
-6. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
+5. A new or deleted character does not wait for the interval: its batch starts at once.
+6. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
+7. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
 
 Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged or belongs to another program.
 
@@ -1108,14 +1118,16 @@ Logs: the server log and the script log are separate files with time, level, sou
 1. Read and check configuration.
 2. Start logging.
 3. Open the database, take the lock, check it, migrate.
-4. Load every script; give new objects permanent IDs. Any script error stops startup.
+4. Load every script; give new objects permanent IDs. Any script error stops startup. A new database gets its world from the map files, and only then.
 5. Start helper threads, open ports, enter the loop.
 
 **Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
 
-**Shutdown** stops new commands, saves a final batch, waits for it to commit, then closes everything in reverse order.
+**Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order.
 
 **After a crash**, a supervisor (systemd or launchd) restarts the server and the world resumes from the last committed batch.
+
+`--make-admin` and `--check-db` take the same lock as the server, so they refuse while it runs.
 
 Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`, `--check-content`, `--check-db`, `--version`.
 
@@ -1125,7 +1137,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 
 | Key | Start with | Meaning |
 | --- | --- | --- |
-| `dir.content` R / `dir.var` R | content / var | Scripts and maps; database, logs and backups. Relative to the file |
+| `dir.content` R / `dir.var` R | content / var | Scripts and maps; database, logs and backups. Relative to the file, or absolute |
 | `net.port` R | 4000 | Plain telnet |
 | `net.proxy_port` R | 4001 | From the TLS proxy, loopback only |
 | `net.max_sessions` R | 500 | Connected sessions |
@@ -1140,6 +1152,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `rate.bytes_per_sec` | 1024 | Input rate |
 | `rate.conn_per_ip_min` | 10 | New connections per address per minute |
 | `rate.sessions_per_ip` | 5 | Concurrent sessions per address |
+| `rate.signups_per_ip_hour` | 5 | New accounts per address per hour |
 | `rate.admin_factor` | 5 | Admin limits are this many times higher |
 | `budget.window_ms` / `budget.cpu_ms` | 10000 / 250 | Server time allowed per window |
 | `hold.base_sec` / `hold.max_strikes` | 10 / 3 | First hold, and holds before a disconnect |
@@ -1166,6 +1179,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `session.login_sec` / `session.idle_sec` | 60 / 1800 | Time to sign in, and idle time in play |
 | `session.linkdead_sec` | 60 | Time a character stays after a lost connection |
 | `auth.memory_kb` / `auth.passes` | 65536 / 3 | Argon2id settings |
+| `account.characters_max` | 10 | Characters per account |
 
 ## 17. Build
 
@@ -1286,7 +1300,7 @@ What each area must survive:
 | --- | --- |
 | Input | Every byte value; lines at `line_max` −1, 0 and +1, split at every point; megabytes with no newline; IAC sequences split across reads; endless subnegotiation; negotiation loops; 1,000 commands in one packet; one byte per second; a client that never reads |
 | Output | Markup and escape codes inside player names and speech; unclosed braces; wide and combining characters; boxes and tables narrower than their borders; width 0 and 65535 |
-| Accounts | Two sign-ups for one name at once; 10,000 wrong guesses; a timing comparison of unknown accounts and wrong passwords; 50 sessions on one account; disconnect at every step |
+| Accounts | Two sign-ups for one name at once; 10,000 wrong guesses; a timing comparison of unknown accounts and wrong passwords; 50 sessions on one account; disconnect at every step; taking over a session at every step; damaged characters, hashes and places; `kill -9` while accounts and characters are made, compared with what players were told |
 | Administration | Every command as a player, before sign-in, during chargen and over an insecure connection; demotion while signed in; removing the last admin; skipping the password check; a failed audit write; `@` commands sent from Lua |
 | Containers | Random operations checked against a simple model; a bag into itself, directly and three deep; splitting a stack of 1; overflowing a count; deleting a reference inside its own handler; stale IDs |
 | Activity | Handlers that delete their neighbors, move the actor, or trigger themselves; a failing handler on a request; chain and queue limits |

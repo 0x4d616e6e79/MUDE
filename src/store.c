@@ -341,6 +341,11 @@ err store_collect(store *s, db_job *j)
   }
   EACH(l, w->dirty_pcs) {
     const pc *c = LINK_OWNER(const pc, dirty, l);
+    if (c->deleted) {                          /* before its body, which it refers to */
+      db_put(j, WRITE_CHARACTER_DELETE);
+      db_put_int(j, (int64_t)c->by_id.id);
+      continue;
+    }
     if (c->is_new) {
       db_put(j, WRITE_CHARACTER_PUT);
       db_put_int(j, (int64_t)c->by_id.id);
@@ -391,6 +396,7 @@ void store_took(store *s)
   }
   for (p = s->placed_first; p; p = p->next) p->sent = 1;
   w->meta_dirty = 0;
+  s->hurry = 0;
   s->saved_ms = time_mono_ms();
 }
 
@@ -513,15 +519,19 @@ unsigned store_unload(store *s, uint64_t idle_ms)
   return gone;
 }
 
+void store_hurry(store *s) { s->hurry = 1; }
+
+int store_has(const store *s, const container *c) { return !s->in_flight && !s->failed && inside_is_settled(c); }
+
 void store_tick(store *s, uint64_t now)
 {
   uint64_t every = (uint64_t)s->w->cfg->v[CFG_DB_SAVE_MS];
   if (s->failed && now >= s->retry_ms) try_again(s);
-  if (!s->in_flight && !s->failed && now - s->saved_ms >= (store_is_dirty(s) ? every : QUIET_SAVE_MS)) {
+  if (!s->in_flight && !s->failed && (s->hurry || time_since(now, s->saved_ms) >= (store_is_dirty(s) ? every : QUIET_SAVE_MS))) {
     err e = store_save(s);
-    if (e != ERR_OK) { log_error("cannot put a batch together: %s", err_text(e)); s->saved_ms = now; }
+    if (e != ERR_OK) { log_error("cannot put a batch together: %s", err_text(e)); s->saved_ms = now; s->hurry = 0; }
   }
-  if (now - s->looked_ms >= 1000u) {
+  if (time_since(now, s->looked_ms) >= 1000u) {
     uint64_t idle = (uint64_t)s->w->cfg->v[CFG_WORLD_UNLOAD_SEC] * 1000u, limit = mem_limit(MEM_WORLD);
     s->looked_ms = now;
     if (limit && mem_used(MEM_WORLD) > limit / 4 * 3 && idle > 10000u) idle = 10000u;

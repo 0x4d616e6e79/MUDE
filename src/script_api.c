@@ -253,6 +253,7 @@ err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char
       lua_rawget(L, item);
       e = to_mods(L, item + 2, &v[i].mods);
       if (e == ERR_ARG) *why = "has values that cannot be stored, or a name that is taken";
+      if (lua_rawlen(L, item) > 2) e = ERR_ARG;            /* most likely a count without its name */
       if (!lua_isnil(L, item + 3)) {
         lua_Integer c = lua_isinteger(L, item + 3) ? lua_tointeger(L, item + 3) : 0;
         if (c < 1 || c > 1000000) e = ERR_ARG; else v[i].count = (uint32_t)c;

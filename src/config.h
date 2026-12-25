@@ -33,6 +33,10 @@ err config_read_text(config *c, const char *src, size_t n, buffer *problems);
 /* One value from text, for @config set. */
 err config_set(config *c, config_id id, const char *text, size_t n, buffer *problems);
 
+/* A path below one of the configured directories, which are relative to the
+ * file unless they start with a slash. rest may be NULL. */
+void config_path(const config *c, const char *dir, const char *rest, char *out, size_t cap);
+
 config_id config_find(const char *name, size_t n);   /* CFG_COUNT if unknown */
 const char *config_name(config_id id);
 const char *config_meaning(config_id id);

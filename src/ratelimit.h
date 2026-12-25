@@ -15,8 +15,10 @@ typedef struct addr_entry {
   struct addr_entry *next;
   net_addr addr;                 /* IPv6 is counted by its /64 network */
   unsigned sessions;
-  unsigned connects, failures;   /* since the window began */
-  uint64_t window_ms, failures_ms;
+  unsigned connects;             /* since the window began */
+  uint64_t window_ms;
+  unsigned failures, signups;    /* failed sign-ins and new accounts */
+  uint64_t failures_ms, signups_ms;
 } addr_entry;
 
 typedef struct ban {
@@ -44,9 +46,16 @@ void limits_free(limits *l);
  * with limits_closed. */
 err limits_connect(limits *l, const net_addr *a, unsigned per_min, unsigned at_once, uint64_t now_ms);
 void limits_closed(limits *l, const net_addr *a);
-/* Failed sign-ins from one address, for a slower and slower answer. */
+/* After five failed sign-ins a minute must pass, then twice as long each time,
+ * up to an hour. How long is left when the last failure was at last_ms? */
+uint64_t failure_wait(unsigned failures, uint64_t last_ms, uint64_t now_ms);
+/* The same for all sign-ins from one address. */
 unsigned limits_failures(limits *l, const net_addr *a, uint64_t now_ms);
 void limits_failed(limits *l, const net_addr *a, uint64_t now_ms);
+uint64_t limits_wait(limits *l, const net_addr *a, uint64_t now_ms);
+/* New accounts from one address in the last hour. */
+unsigned limits_signups(limits *l, const net_addr *a, uint64_t now_ms);
+void limits_signed_up(limits *l, const net_addr *a, uint64_t now_ms);
 void limits_tidy(limits *l, uint64_t now_ms);
 
 err ban_set(limits *l, const ban *b);          /* replaces one with the same range */

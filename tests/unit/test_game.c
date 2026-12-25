@@ -1,82 +1,9 @@
 /* The whole server with the real content, played over real connections. */
-#include "client.h"
+#include "game.h"
 
 #include <stdlib.h>
 
-#include "log.h"
-#include "platform_file.h"
 #include "platform_time.h"
-#include "server.h"
-
-typedef struct game { config cfg; server *v; buffer why; } game;
-
-static void game_config(game *g)
-{
-  memset(g, 0, sizeof *g);
-  config_defaults(&g->cfg);
-  g->cfg.v[CFG_NET_PORT] = g->cfg.v[CFG_NET_PROXY_PORT] = 0;
-  g->cfg.v[CFG_RATE_CONN_PER_IP_MIN] = 100000;
-  g->cfg.v[CFG_RATE_SESSIONS_PER_IP] = 4000;
-  g->cfg.v[CFG_RATE_CMD_BURST] = g->cfg.v[CFG_RATE_CMD_PER_SEC] = 1000;
-  buf_init(&g->why, MEM_GENERAL, 0);
-}
-
-static err game_open(game *g)
-{
-  err e = signals_install(NULL);
-  if (e == ERR_OK) e = server_open(&g->v, &g->cfg, &g->why);
-  if (e != ERR_OK && !test_sweeping()) fprintf(stderr, "%.*s", (int)g->why.len, g->why.data);
-  return e;
-}
-
-static void game_close(game *g)
-{
-  char why[200];
-  if (g->v && !world_check(server_world(g->v), why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); CHECK(0); }
-  server_close(g->v);
-  buf_free(&g->why);
-  log_close();
-}
-
-static int wait_for(game *g, client *c, const char *z)
-{
-  int i;
-  for (i = 0; i < 600; i++) {
-    client_read(c);
-    if (client_saw(c, z)) return 1;
-    if (c->eof || (test_sweeping() && i == 60)) return 0;
-    server_round(g->v, 2);
-  }
-  return 0;
-}
-
-/* Types a line and waits for an answer that contains the text. */
-static void expect(game *g, client *c, const char *line, const char *z)
-{
-  buf_clear(&c->in);
-  client_send(c, line, strlen(line));
-  client_send(c, "\r\n", 2);
-  if (wait_for(g, c, z)) return;
-  fprintf(stderr, "  typed: %s\n  seen: %.*s\n  not seen: %s\n", line, (int)c->in.len, c->in.data ? c->in.data : "", z);
-  CHECK(0);
-}
-
-static void seconds(game *g, unsigned n)
-{
-  while (n--) { time_test_advance_ms(1000); server_round(g->v, 0); server_round(g->v, 0); }
-}
-
-static void join(game *g, client *c, const char *people, const char *name)
-{
-  CHECK_OK(client_open(c, server_port(g->v)));
-  c->plain = 1;
-  SETTLE(c);
-  CHECK(wait_for(g, c, "Choose 1-3: "));
-  expect(g, c, people, "What is your name? ");
-  expect(g, c, name, "20/20 > ");
-}
-
-static pc *player(game *g, const char *name) { return world_find_pc(server_world(g->v), name, strlen(name)); }
 
 /* The story of DESIGN.md section 19, step 6. */
 static void t_harbor(void)
@@ -174,15 +101,13 @@ static void t_two_players(void)
   game_config(&g);
   CHECK_OK(game_open(&g));
   join(&g, &a, "1", "alice");
-  CHECK_OK(client_open(&b, server_port(g.v)));
-  b.plain = 1;
-  SETTLE(&b);
-  CHECK(wait_for(&g, &b, "Choose 1-3: "));
+  sign_up(&g, &b, "bobby");
+  expect(&g, &b, "1", "Choose 1-3: ");
   expect(&g, &b, "9", "Choose 1-3: ");
   expect(&g, &b, "2", "What is your name? ");
   expect(&g, &b, "ALICE", "That name is taken.");
   expect(&g, &b, "x", "A name has 3 to 16 letters");
-  expect(&g, &b, "@shutdown", "Unknown command.");
+  expect(&g, &b, "@shutdown", "A name has 3 to 16 letters");
   expect(&g, &b, "bob", "You see Alice here.");
   buf_clear(&a.in);
   expect(&g, &b, "say {red}\\{bold} 100%n", "You say, \"{red}\\{bold} 100%n\"");
@@ -197,9 +122,7 @@ static void t_two_players(void)
   CHECK(!client_saw(&a, "20/20"));                        /* no prompt of the game in between */
   expect(&g, &a, "y", "> ");
   expect(&g, &a, "l", "Ways: ");
-  buf_clear(&a.in);
-  SEND(&a, "quit\r\n");
-  CHECK(!wait_for(&g, &a, "never") && a.eof && client_saw(&a, "Goodbye."));
+  expect(&g, &a, "quit", "1  Play Alice");
   CHECK(!player(&g, "Alice") && player(&g, "Bob"));
   client_close(&a);
   client_close(&b);
@@ -224,13 +147,11 @@ static void t_leaving(void)
     join(&g, &c[i], "2", name);
   }
   CHECK_U(server_world(g.v)->all_pcs.next != &server_world(g.v)->all_pcs, 1);
-  CHECK_OK(client_open(&c[3], server_port(g.v)));          /* gone while choosing */
-  SETTLE(&c[3]);
-  CHECK(wait_for(&g, &c[3], "Choose 1-3: "));
+  sign_up(&g, &c[3], "third");                             /* gone while choosing */
+  expect(&g, &c[3], "1", "Choose 1-3: ");
   client_close(&c[3]);
-  CHECK_OK(client_open(&c[4], server_port(g.v)));          /* gone while naming, with input waiting */
-  SETTLE(&c[4]);
-  CHECK(wait_for(&g, &c[4], "Choose 1-3: "));
+  sign_up(&g, &c[4], "fourth");                            /* gone while naming, with input waiting */
+  expect(&g, &c[4], "1", "Choose 1-3: ");
   SEND(&c[4], "1\r\nnobody\r\nlook\r\nlook\r\n");
   client_close(&c[4]);
   SEND(&c[0], "quit\r\nlook\r\nlook\r\n");
@@ -243,6 +164,8 @@ static void t_leaving(void)
   seconds(&g, 58);
   CHECK(player(&g, "Adamb") != NULL);                      /* it stays for a minute */
   seconds(&g, 5);
+  seconds(&g, 6);
+  rounds(&g, 100);                                         /* until all of it is stored */
   CHECK(!player(&g, "Adamb") && !player(&g, "Adamc") && !player(&g, "Nobody"));
   seconds(&g, 1);
   CHECK_U(server_world(g.v)->refs.count, refs);
@@ -253,8 +176,32 @@ static void t_leaving(void)
   buf_clear(&c[0].in);
   seconds(&g, (unsigned)g.cfg.v[CFG_SESSION_IDLE_SEC] + 3);
   CHECK(!player(&g, "Sleepy"));
+  client_read(&c[0]);
+  CHECK(client_saw(&c[0], "You have been idle for too long."));
   client_close(&c[0]);
   game_close(&g);
+}
+
+/* What a sensible person would type next, or NULL. */
+static const char *sensible(const client *k)
+{
+  static const char *const names[] = { "ann", "bob", "zoe", "eve", "new", "new" };
+  static const char *const digits[] = { "1", "1", "1", "2", "3", "4", "5", "6" };
+  static const struct { const char *seen; int what; } prompts[] = {
+    { "new: ", 0 }, { "names later): ", 1 }, { "assword: ", 2 }, { "again: ", 2 }, { "assword now: ", 2 }, { "your name? ", 1 }, { "keep them all: ", 1 }, { "go on: ", 3 }
+  };
+  size_t i;
+  for (i = 0; i < ARRAY_LEN(prompts); i++) {
+    size_t n = strlen(prompts[i].seen);
+    if (k->in.len < n || memcmp(k->in.data + k->in.len - n, prompts[i].seen, n) != 0) continue;
+    switch (prompts[i].what) {
+      case 0: return names[test_below(6)];
+      case 1: return names[test_below(4)];
+      case 2: return PASS;
+      default: return "yes";
+    }
+  }
+  return client_saw(k, "Choose 1-") ? digits[test_below(ARRAY_LEN(digits))] : NULL;
 }
 
 /* Players who type anything at all, leave at any time and come back. */
@@ -264,70 +211,51 @@ static void t_mob(void)
     "n", "s", "e", "w", "ne", "sw", "u", "d", "look", "l goblin", "l {", "search", "attack goblin", "kill goblin", "get all", "get", "drop sword",
     "drop dagger", "drop", "i", "wield sword", "wield", "close s", "close", "say hi", "say {clear}{bold", "say", "score", "who", "help", "help get",
     "map", "map off", "map on", "map 99999999999999999999", "screen", "1", "2", "3", "4", "5", "6", "y", "n", "quit", "", "   ", "@", "@save", "go", "go go go",
-    "\001\002\377", "\377\373\037", "\377\372\030\000x", "%s%s%n", "....................................................................", "2", "zoe", "eve", "ann"
+    "\001\002\377", "\377\373\037", "\377\372\030\000x", "%s%s%n", "....................................................................", "2",
+    "new", "not the password", PASS, "delete", "yes", "zoe", "eve", "ann"
   };
   enum { MOB = 12 };
   game g;
   client c[MOB];
-  unsigned step, i;
+  unsigned step, i, visits = 0, playing[MOB];
   memset(c, 0, sizeof c);
+  memset(playing, 0, sizeof playing);
   for (i = 0; i < MOB; i++) c[i].fd = -1;
   game_config(&g);
   g.cfg.v[CFG_INPUT_DROPPED_PER_MIN] = 100000;
   CHECK_OK(game_open(&g));
-  for (step = 0; step < 2500; step++) {
-    client *k = &c[test_below(MOB)];
-    char name[8];
-    if (k->fd < 0) { CHECK_OK(client_open(k, server_port(g.v))); if (test_below(4)) SETTLE(k); }
-    if (test_below(60) == 0) { client_close(k); memset(k, 0, sizeof *k); k->fd = -1; }
-    else if (test_below(12) == 0) {
-      for (i = 0; i < 5; i++) name[i] = (char)('a' + test_below(26));
-      name[5] = '\n';
-      client_send(k, name, 6);
-    } else {
-      const char *z = lines[test_below(ARRAY_LEN(lines))];
+  for (step = 0; step < 6000; step++) {
+    unsigned who = (unsigned)test_below(MOB);
+    client *k = &c[who];
+    const char *z;
+    if (k->fd < 0) { CHECK_OK(client_open(k, server_port(g.v))); k->plain = 1; if (test_below(4)) SETTLE(k); }
+    client_read(k);
+    if (client_saw(k, "20 > ") != (int)playing[who]) { playing[who] = !playing[who]; visits += playing[who]; }
+    z = test_below(100) < 85 ? sensible(k) : NULL;
+    if (test_below(80) == 0) { client_close(k); memset(k, 0, sizeof *k); k->fd = -1; playing[who] = 0; }
+    else {
+      if (!z) z = lines[test_below(ARRAY_LEN(lines))];
       client_send(k, z, strlen(z));
       if (test_below(20)) client_send(k, "\r\n", 2);
+      buf_clear(&k->in);
     }
     for (i = 0; i < MOB; i++) {
       if (c[i].fd < 0) continue;
       client_read(&c[i]);
-      buf_clear(&c[i].in);
-      if (c[i].eof) { client_close(&c[i]); memset(&c[i], 0, sizeof c[i]); c[i].fd = -1; }
+      if (c[i].in.len > 100000) buf_clear(&c[i].in);
+      if (c[i].eof) { client_close(&c[i]); memset(&c[i], 0, sizeof c[i]); c[i].fd = -1; playing[i] = 0; }
     }
     if (test_below(5) == 0) time_test_advance_ms(test_below(3000));
-    server_round(g.v, 0);
+    if (test_below(300) == 0) time_test_advance_ms(7200000);           /* or nobody could sign in any more */
+    server_round(g.v, (int)test_below(2));
     if (step % 250 == 0) {
       char why[200];
       if (!world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); CHECK(0); }
     }
   }
+  CHECK(visits > 50);                                      /* or this test tests nothing */
   for (i = 0; i < MOB; i++) if (c[i].fd >= 0) client_close(&c[i]);
   game_close(&g);
-}
-
-static void small_content(game *g)
-{
-  static const char *const files[][2] = {
-    { "objects/floor.lua", "object { id = 'floor', glyph = '.' }" },
-    { "maps/m.lua", "map { origin = { x = 0, y = 0 }, legend = { ['.'] = 'floor' }, rows = { '..' } }" },
-    { "commands/look.lua", "command {} function cmd_look(pc) pc:tell('Here you are.') end" },
-    { "commands/later.lua", "command {} function cmd_later(pc) wait(2) pc:tell('Hi ' .. pc:ask('Who? ') .. pc:ask('And? ')) end" },
-    { "chargen.lua", "function chargen(session) return { name = 'Eve', start = { x = 0, y = 0, z = 0 }, version = 1, carries = { 'floor' } } end" }
-  };
-  size_t i;
-  char full[600];
-  strcpy(g->cfg.base_dir, test_path("."));
-  for (i = 0; i < ARRAY_LEN(files); i++) {
-    char *slash;
-    (void)snprintf(full, sizeof full, "%s/content/%s", g->cfg.base_dir, files[i][0]);
-    slash = strrchr(full, '/');
-    *slash = 0;
-    (void)dir_make(full);
-    *slash = '/';
-    if (test_sweeping() && file_write_all(full, files[i][1], strlen(files[i][1])) == ERR_OK) continue;
-    CHECK_OK(file_write_all(full, files[i][1], strlen(files[i][1])));
-  }
 }
 
 /* A question is always visible, and no prompt of the game comes in between. */
@@ -339,10 +267,8 @@ static void t_prompts(void)
   game_config(&g);
   small_content(&g);
   CHECK_OK(game_open(&g));
-  CHECK_OK(client_open(&c, server_port(g.v)));
-  c.plain = 1;
-  SETTLE(&c);
-  CHECK(wait_for(&g, &c, "Here you are.\r\n> "));
+  sign_up(&g, &c, "evelyn");
+  expect(&g, &c, "1", "Here you are.\r\n> ");
   buf_clear(&c.in);
   SEND(&c, "later\r\n");
   for (i = 0; i < 10; i++) { server_round(g.v, 2); client_read(&c); }
@@ -371,6 +297,8 @@ static void t_sweep_open(void)
   TRY(game_open(&g), done);
   if (client_open(&c, server_port(g.v)) == ERR_OK) {
     SETTLE(&c);
+    (void)wait_for(&g, &c, "Account name");
+    SEND(&c, "new\r\nevelyn\r\n" PASS "\r\n" PASS "\r\n1\r\n");
     if (wait_for(&g, &c, "Here you are.")) CHECK(player(&g, "Eve") != NULL);
     else CHECK(test_sweeping());
   }

@@ -36,12 +36,27 @@ READ(ALL_BODIES, "SELECT container_id FROM characters")
 
 /* Accounts */
 WRITE(ACCOUNT_ADD, 1, "INSERT INTO accounts(name, pass_hash, created_at) VALUES(?1, ?2, ?3)")
+WRITE(ACCOUNT_MAKE, 1, "INSERT INTO accounts(name, pass_hash, must_change, level, created_at) VALUES(?1, ?2, 1, ?3, ?4)")
+WRITE(ACCOUNT_PASSWORD, 1, "UPDATE accounts SET pass_hash = ?2, must_change = ?3 WHERE account_id = ?1")
+WRITE(ACCOUNT_REHASH, 0, "UPDATE accounts SET pass_hash = ?3 WHERE account_id = ?1 AND pass_hash = ?2")
+WRITE(ACCOUNT_SEEN, 0, "UPDATE accounts SET last_seen_at = ?2 WHERE account_id = ?1")
+WRITE(ACCOUNT_LEVEL, 1, "UPDATE accounts SET level = ?2 WHERE account_id = ?1")
+WRITE(AUDIT, 1, "INSERT INTO audit(at, account, address, action, target, outcome) VALUES(?1, ?2, ?3, ?4, ?5, ?6)")
+
+#define ACCOUNT_COLUMNS "account_id, name, pass_hash, must_change, level, locked_until, lock_reason, muted_until, created_at, last_seen_at"
+READ(ACCOUNT_NAMED, "SELECT " ACCOUNT_COLUMNS " FROM accounts WHERE name = ?1")
+READ(ACCOUNT_BY_ID, "SELECT " ACCOUNT_COLUMNS " FROM accounts WHERE account_id = ?1")
+#undef ACCOUNT_COLUMNS
+READ(AUDIT_LAST, "SELECT at, account, address, action, target, outcome FROM audit ORDER BY audit_id DESC LIMIT ?1")
 
 /* Characters */
 WRITE(CHARACTER_PUT, 1, "INSERT INTO characters(char_id, account_id, name, container_id, x, y, z, created_at, last_played_at) "
                         "VALUES(?1, ?2, ?3, ?1, ?4, ?5, ?6, ?7, ?8)")
 WRITE(CHARACTER_AT, 1, "UPDATE characters SET x = ?2, y = ?3, z = ?4, last_played_at = ?5 WHERE char_id = ?1")
+WRITE(CHARACTER_DELETE, 0, "DELETE FROM characters WHERE char_id = ?1")
 
+READ(CHARACTER_BY_ID, "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name FROM characters WHERE char_id = ?1")
+READ(CHARACTERS_OF, "SELECT char_id, name, last_played_at FROM characters WHERE account_id = ?1 ORDER BY char_id")
 READ(CHARACTER_NAMED, "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name FROM characters WHERE name = ?1")
 
 #undef READ

@@ -284,9 +284,10 @@ static void t_limits(void)
   limits_failed(&l, &a, 160000);
   limits_failed(&l, &a, 160000);
   CHECK_U(limits_failures(&l, &a, 160001), 2);
-  CHECK_U(limits_failures(&l, &a, 160000 + 3600000), 0);
+  CHECK_U(limits_failures(&l, &a, 160000 + 7199999), 2);
+  CHECK_U(limits_failures(&l, &a, 160000 + 7200000), 0);
   limits_closed(&l, &b);
-  limits_tidy(&l, 160000 + 3600000);
+  limits_tidy(&l, 160000 + 7200000);
   CHECK_U(l.entries, 1);                               /* a is still connected */
 done:
   limits_free(&l);
@@ -302,11 +303,42 @@ static void t_limits_many(void)
     memset(&a, 0, sizeof a);
     a.family = 4;
     memcpy(a.bytes, &i, 4);
-    if (limits_connect(&l, &a, 10, 5, 0) == ERR_OK) limits_closed(&l, &a);
+    if (i == 7) { int k; for (k = 0; k < 5; k++) limits_failed(&l, &a, 0); }
+    /* The table makes room for new addresses, and nobody is turned away. */
+    CHECK_OK(limits_connect(&l, &a, 10, 5, 0));
+    limits_closed(&l, &a);
+    CHECK(l.entries <= LIMITS_ENTRIES_MAX);
+    if (i == 69999) { a.bytes[0] = 7; a.bytes[1] = a.bytes[2] = a.bytes[3] = 0; CHECK_U(limits_failures(&l, &a, 0), 5); }
   }
-  CHECK_U(l.entries, LIMITS_ENTRIES_MAX);
   limits_tidy(&l, 70000);
-  CHECK_U(l.entries, 0);
+  CHECK_U(l.entries, 1);                               /* the one with the failures */
+  limits_free(&l);
+}
+
+/* Five are free, then 1, 2, 4 ... 60 minutes. */
+static void t_failures(void)
+{
+  static const unsigned minutes[] = { 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 60, 60, 60 };
+  limits l;
+  net_addr a = addr("10.0.0.1"), b = addr("10.0.0.2");
+  uint64_t now = 1000000;
+  unsigned i;
+  for (i = 0; i < ARRAY_LEN(minutes); i++) CHECK_U(failure_wait(i, now, now), minutes[i] * 60000u);
+  CHECK_U(failure_wait(4000000000u, now, now), 3600000);
+  CHECK_U(failure_wait(5, now, now + 59999), 1);
+  CHECK_U(failure_wait(5, now, now + 60000), 0);
+  limits_init(&l);
+  for (i = 0; i < 40; i++) {                           /* somebody who tries again as soon as they may */
+    now += limits_wait(&l, &a, now);
+    limits_failed(&l, &a, now);
+  }
+  CHECK(now > (uint64_t)28 * 3600000u);                /* it never becomes cheap again */
+  CHECK(limits_wait(&l, &b, now) == 0 && l.entries == 1);
+  CHECK_U(limits_wait(&l, &a, now + 7200000), 0);
+  for (i = 0; i < 5; i++) limits_signed_up(&l, &b, now + i * 60000u);
+  CHECK_U(limits_signups(&l, &b, now + 3599999), 5);
+  CHECK_U(limits_signups(&l, &b, now + 3600000), 0);
+  CHECK_U(limits_signups(&l, &a, now), 0);
   limits_free(&l);
 }
 
@@ -788,6 +820,7 @@ const test_case suite_net[] = {
   { "proxy_line", t_proxy, 0 },
   { "bucket", t_bucket, 0 },
   { "limits", t_limits, T_SWEEP },
+  { "failures", t_failures, T_PLAIN },
   { "limits_many", t_limits_many, 0 },
   { "bans", t_bans, T_SWEEP },
   { "echo", t_echo, T_SWEEP },

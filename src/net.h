@@ -16,7 +16,7 @@ typedef struct network {
   net_poll_item *items;
   char *line;                      /* the line being run */
   limits lim;
-  uint64_t accept_pause_ms;
+  uint64_t accept_pause_ms, tidy_ms;
   int accepting;
 
   void *ctx;                       /* the layer above */

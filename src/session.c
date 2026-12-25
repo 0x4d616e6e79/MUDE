@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "log.h"
+#include "platform_file.h"
+#include "platform_time.h"
 
 const char *session_state_name(session_state st)
 {
@@ -22,6 +24,7 @@ int session_next_line(session *s, char *buf, size_t *n)
   memcpy(buf, s->pending + 2, len);
   s->pending_len -= len + 2;
   memmove(s->pending, s->pending + len + 2, s->pending_len);
+  sys_wipe(s->pending + s->pending_len, len + 2);          /* it may have been a password */
   s->pending_lines--;
   *n = len;
   return 1;
@@ -144,13 +147,13 @@ void session_charge(session *s, const config *cfg, uint64_t us, uint64_t now_ms)
 {
   uint64_t allowed = (uint64_t)cfg->v[CFG_BUDGET_CPU_MS] * 1000u * s->factor;
   s->total_us += us;
-  if (now_ms - s->window_ms >= (uint64_t)cfg->v[CFG_BUDGET_WINDOW_MS]) {
+  if (time_since(now_ms, s->window_ms) >= (uint64_t)cfg->v[CFG_BUDGET_WINDOW_MS]) {
     s->window_ms = now_ms;
     s->window_us = 0;
   }
   s->window_us += us;
   if (s->window_us <= allowed || s->state == SESS_CLOSING || session_held(s, now_ms)) return;
-  if (s->strikes && now_ms - s->last_hold_ms > 600000u) s->strikes = 0;
+  if (s->strikes && time_since(now_ms, s->last_hold_ms) > 600000u) s->strikes = 0;
   s->strikes++;
   s->window_ms = now_ms;
   s->window_us = 0;
