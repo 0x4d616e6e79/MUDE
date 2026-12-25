@@ -229,6 +229,7 @@ err process_init(void)
   do fd = open("/dev/null", O_RDWR); while (fd >= 0 && fd < 3);
   if (fd < 0) return ERR_IO;
   (void)close(fd);
+  (void)umask(umask(0) | 027);                             /* SQLite would let everybody read the database */
   memset(&sa, 0, sizeof sa);
   sigemptyset(&sa.sa_mask);
   sa.sa_handler = SIG_IGN;                                 /* the call that failed says so */

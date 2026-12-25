@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* The program itself: its command line, what it says and with which code it
  * ends, signals, and a second one that wants the same files. */
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -523,6 +524,51 @@ static void t_admin(void)
   buf_free(&r.said);
 }
 
+/* The database has the hashes of the passwords, and logs have addresses. */
+static unsigned look_at_modes(const char *dir)
+{
+  DIR *d = opendir(dir);
+  struct dirent *e;
+  unsigned n = 0;
+  CHECK(d != NULL);
+  while ((e = readdir(d)) != NULL) {
+    char path[1200];
+    struct stat st;
+    if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+    (void)snprintf(path, sizeof path, "%s/%.255s", dir, e->d_name);
+    if (lstat(path, &st) != 0) continue;                   /* gone by now */
+    if (st.st_mode & 027u) { fprintf(stderr, "  %s has mode %o\n", path, (unsigned)(st.st_mode & 07777u)); CHECK(0); }
+    n++;
+    if (S_ISDIR(st.st_mode)) n += look_at_modes(path);
+  }
+  (void)closedir(d);
+  return n;
+}
+
+static void t_modes(void)
+{
+  static const unsigned masks[] = { 0, 02, 022, 027, 077 };
+  run r;
+  client a;
+  unsigned before = (unsigned)test_row() / 2;
+  content();
+  (void)umask(0);
+  if (test_row() % 2) CHECK(mkdir(test_path("var"), 0777) == 0);           /* somebody made it for the server */
+  (void)umask(masks[before]);
+  launch(&r, "--make-admin boss", 0);
+  ends(&r, 0);
+  (void)look_at_modes(test_path("var"));
+  buf_free(&r.said);
+  launch(&r, "", 0);
+  visit(&a, listens(&r), "Anna", 1);
+  CHECK(look_at_modes(test_path("var")) >= 5);          /* the database, two files beside it, its lock, logs */
+  CHECK(kill(r.pid, SIGTERM) == 0);
+  ends(&r, 0);
+  (void)look_at_modes(test_path("var"));
+  client_close(&a);
+  buf_free(&r.said);
+}
+
 const test_case suite_program[] = {
   { "lines", t_lines, T_ROWS(ARRAY_LEN(lines)) },
   { "ends", t_ends, T_WAITS | T_ROWS(7) },
@@ -532,5 +578,6 @@ const test_case suite_program[] = {
   { "full", t_full, T_LONG | T_WAITS | T_ROWS(32) },
   { "few_files", t_few_files, T_WAITS | T_ROWS(36) },
   { "admin", t_admin, T_WAITS | T_ROWS(2) },
+  { "modes", t_modes, T_ROWS(10) },
   { NULL, NULL, 0 }
 };

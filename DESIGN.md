@@ -1146,6 +1146,7 @@ CREATE INDEX audit_account ON audit (account, at);
 - When a permission or password check cannot finish, the answer is no.
 - Check every argument that comes from a client, a script, the database or a file. Use assertions only for the core's own mistakes.
 - Players see a short generic message. Details go to the log once, where the error is handled.
+- Other users of the machine may read nothing the server writes, whatever the mode mask it is started with: the database has password hashes, and logs have addresses.
 - Ignore `SIGPIPE` and `SIGXFSZ`: the call that failed says so. `SIGTERM`, `SIGINT` and `SIGHUP` start a clean shutdown; `SIGHUP` not when it was ignored before, as under `nohup`.
 - When stdin, stdout or stderr is closed at the start, `/dev/null` takes its place. A log or a connection in the place of stderr would receive what is meant for the terminal.
 
