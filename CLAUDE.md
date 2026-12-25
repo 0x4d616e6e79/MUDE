@@ -15,6 +15,7 @@ and update it in the same commit when the behavior changes.
 | `make test ARGS=--sweep` | Fault sweep |
 | `make test SAN=thread` | ThreadSanitizer, in its own build directory |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
+| `make soak SOAKARGS="--players 100 --minutes 5"` | Load a release server and measure it |
 
 Needs clang with its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu).
 

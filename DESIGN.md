@@ -87,7 +87,7 @@ mud/
   DESIGN.md  CLAUDE.md  Makefile
   mud.conf.lua           configuration
   src/                   the core
-  tests/                 unit/  fuzz/  corpus/  scripts/  fixtures/
+  tests/                 unit/  fuzz/  corpus/  soak/
   third_party/           lua/  sqlite/  argon2/
   content/               objects/  commands/  lib/  maps/  chargen.lua  prompt.lua
   setup/                 stunnel, systemd and launchd files, and how to run a server
@@ -1216,6 +1216,8 @@ OBJ   := $(SRC:%.c=$(B)/%.o)
 TOBJ  := $(TSRC:%.c=$(B)/%.o)
 VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
 CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
+# A whole server, for the fuzz targets that need one.
+FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o unit/game.o unit/client.o)
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
@@ -1248,8 +1250,11 @@ $(B)/mud: $(OBJ) $(VOBJ)
 $(B)/mudtest: $(CORE) $(TOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE)
+$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
+
+$(B)/soak: $(B)/tests/soak/soak.o $(CORE)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(V)/%.o: third_party/%.c
 	@mkdir -p $(@D)
@@ -1262,18 +1267,21 @@ $(B)/%.o: %.c
 # The fuzzer needs coverage from the core too, so it gets its own build of it.
 FUZZSAN := address,undefined,fuzzer-no-link
 
-.PHONY: test fuzz clean
+.PHONY: test fuzz soak clean
 .PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
 fuzz:
 	@mkdir -p tests/corpus/$(T) build/corpus/$(T)
 	$(MAKE) MODE=debug SAN=$(FUZZSAN) build/debug-address-undefined-fuzzer-no-link/fuzz_$(T)
-	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) -artifact_prefix=build/corpus/$(T)- $(if $(filter play admin map,$(T)),-detect_leaks=0) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+soak:
+	$(MAKE) MODE=release build/release/mud build/release/soak
+	build/release/soak $(SOAKARGS)
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)
 ```
 
 | Command | Does |
@@ -1285,8 +1293,9 @@ clean:
 | `make test ARGS="--filter t --seed n --fault k"` | One run of a sweep again, with the fault at call *k*. Threads can move it by a few calls |
 | `make test SAN=thread` | ThreadSanitizer, in its own build directory |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
+| `make soak SOAKARGS="--players 100 --idle 400 --minutes 60"` | Play on a release server and measure it (section 18) |
 
-The fuzzer builds the core a second time with coverage. Without that it would see only the target's own few lines and search blindly. New inputs go to `build/corpus/`; keep the useful ones in `tests/corpus/`.
+The fuzzer builds the core a second time with coverage. Without that it would see only the target's own few lines and search blindly. New inputs go to `build/corpus/`; keep the useful ones in `tests/corpus/`. An input that crashes is written beside them.
 
 On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu). On macOS, Apple's clang has no libFuzzer; install LLVM and pass its `clang` as `CC` for `make fuzz`.
 
@@ -1298,7 +1307,19 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 
 **Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
 
-**Fuzz targets.** Telnet parser, line input, command splitting, admin command parsing, PROXY line, markup, config reader, blob decoder, map importer.
+**Fuzz targets.**
+
+| Target | Covers |
+| --- | --- |
+| `telnet` | Telnet parser and line input |
+| `play` | Everything a player can send: from bytes to lines, commands, arguments and the scripts behind them |
+| `admin` | Admin commands |
+| `map` | Map importer |
+| `proxy`, `markup`, `config`, `blob` | PROXY line, markup, configuration, stored containers and chunks |
+
+`play`, `admin` and `map` run a whole server, check the world after every input, and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
+
+**Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards.
 
 What each area must survive:
 

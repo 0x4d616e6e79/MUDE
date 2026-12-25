@@ -23,6 +23,8 @@ OBJ   := $(SRC:%.c=$(B)/%.o)
 TOBJ  := $(TSRC:%.c=$(B)/%.o)
 VOBJ  := $(VSRC:third_party/%.c=$(V)/%.o)
 CORE  := $(filter-out $(B)/src/main.o,$(OBJ)) $(VOBJ)
+# A whole server, for the fuzz targets that need one.
+FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o unit/game.o unit/client.o)
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
           -isystem third_party/argon2/include
@@ -55,8 +57,11 @@ $(B)/mud: $(OBJ) $(VOBJ)
 $(B)/mudtest: $(CORE) $(TOBJ)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE)
+$(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
+
+$(B)/soak: $(B)/tests/soak/soak.o $(CORE)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(V)/%.o: third_party/%.c
 	@mkdir -p $(@D)
@@ -69,15 +74,18 @@ $(B)/%.o: %.c
 # The fuzzer needs coverage from the core too, so it gets its own build of it.
 FUZZSAN := address,undefined,fuzzer-no-link
 
-.PHONY: test fuzz clean
+.PHONY: test fuzz soak clean
 .PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
 fuzz:
 	@mkdir -p tests/corpus/$(T) build/corpus/$(T)
 	$(MAKE) MODE=debug SAN=$(FUZZSAN) build/debug-address-undefined-fuzzer-no-link/fuzz_$(T)
-	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+	build/debug-address-undefined-fuzzer-no-link/fuzz_$(T) -artifact_prefix=build/corpus/$(T)- $(if $(filter play admin map,$(T)),-detect_leaks=0) $(FUZZARGS) build/corpus/$(T) tests/corpus/$(T)
+soak:
+	$(MAKE) MODE=release build/release/mud build/release/soak
+	build/release/soak $(SOAKARGS)
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d) $(TOBJ:.o=.d)
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(FUZZOBJ:.o=.d) $(wildcard $(B)/fuzz_*.d $(B)/tests/soak/*.d)

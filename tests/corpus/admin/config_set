@@ -1,0 +1,2 @@
+config set rate.cmd_per_sec 6
+yes
