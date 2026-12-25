@@ -1418,6 +1418,8 @@ static void sweep(const char *const (*lines)[2], size_t n)
   settle(&g);
   CHECK_U(ask_db(&g, "SELECT count(*) FROM settings WHERE key = 'maintenance'"), (uint64_t)server_admin(g.v)->sn->closed);
   server_admin(g.v)->sn->closed = 0;
+  /* Or a script from being enabled again. */
+  CHECK_OK(script_disable(server_admin(g.v)->scripts, "commands/more.lua", 0));
   sign_up(&g, &c, "bobby");
   enter_new(&g, &c, "bobby");
   expect(&g, &c, "more", "Now ");
