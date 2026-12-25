@@ -14,6 +14,9 @@
 #include "dump.h"
 #include "game.h"
 
+#include "auth.h"
+#include "fault.h"
+#include "log.h"
 #include "platform_file.h"
 #include "platform_time.h"
 #include "store.h"
@@ -232,13 +235,81 @@ static void edit_content(const game *g)
   write_file(g, files[f], texts[f][test_below(4)]);
 }
 
-static void t_crowd(void)
+static int seen_soon(game *g, client *c, const char *z)
 {
+  int i;
+  for (i = 0; i < 200 && !c->eof; i++) {
+    client_read(c);
+    if (client_saw(c, z)) return 1;
+    server_round(g->v, 1);
+  }
+  client_read(c);
+  return client_saw(c, z);
+}
+
+/* Signs in again, however often it takes: the crowd uses up the places and the
+ * patience of the server. */
+static void come_back(game *g, client *c, const char *name)
+{
+  static const char *talk[][2] = { { "or new: ", NULL }, { "assword: ", PASS }, { "Choose 1-", "1" } };
+  int tries;
+  talk[0][1] = name;
+  for (tries = 0; tries < 40; tries++) {
+    size_t i;
+    limits *l = &server_net(g->v)->lim;                    /* the crowd shares the address, and guesses passwords */
+    for (i = 0; i < ARRAY_LEN(l->slots); i++) if (l->slots[i]) l->slots[i]->failures = 0;
+    client_close(c);
+    if (client_open(c, server_port(g->v)) == ERR_OK) {
+      c->plain = 1;
+      SETTLE(c);
+      time_test_advance_ms(100);
+      for (i = 0; i < 3 && seen_soon(g, c, talk[i][0]); i++) {
+        time_test_advance_ms(1000);
+        buf_clear(&c->in);
+        client_send(c, talk[i][1], strlen(talk[i][1]));
+        SEND(c, "\r\n");
+      }
+      if (i == 3 && seen_soon(g, c, "> ")) return;
+      if (i > 0 && client_saw(c, "> ")) return;               /* still in the world */
+    }
+    seconds(g, 30);
+  }
+  fprintf(stderr, "  %s cannot come back, end %d, %lu connections: %.*s\n", name, c->eof, UL(server_net(g->v)->count), (int)c->in.len, c->in.data);
+  { buffer b; const session *s = newest(g); fprintf(stderr, "  state %d, hashing %lu\n", s ? (int)s->state : -1, UL(auth_waiting(server_admin(g->v)->hasher))); buf_init(&b, MEM_GENERAL, 0); log_recent(LOG_SERVER, 12, NULL, 0, &b); fprintf(stderr, "%.*s", (int)b.len, b.data); }
+  CHECK(0);
+}
+
+/* Bob is only looked after between failures. He may have been cut off, but what
+ * is his stays his. */
+static void look_after(game *g, client *calm)
+{
+  int tries;
+  for (tries = 0; tries < 4; tries++) {
+    unsigned i;
+    client_read(calm);
+    buf_clear(&calm->in);
+    SEND(calm, "\r\ncount\r\n");
+    for (i = 0; i < 300 && !calm->eof && !client_saw(calm, "coins "); i++) { server_round(g->v, 1); client_read(calm); }
+    if (client_saw(calm, "coins 3 purse 1 bag 7.")) return;
+    if (client_saw(calm, "coins ")) break;
+    come_back(g, calm, "Bob");
+  }
+  fprintf(stderr, "  %.*s\n", (int)calm->in.len, calm->in.data);
+  CHECK(0);
+}
+
+/* faults: every round, some of the calls that need memory, files, the database
+ * or the network fail. */
+static void storm(int faults, unsigned steps)
+{
+  static const int kinds[] = { FAULT_ALLOC, FAULT_DB, FAULT_FILE, FAULT_SOCKET, FAULT_ALLOC | FAULT_DB, FAULT_ALL };
+  static const unsigned long often[] = { 0, 1, 7, 50, 1000 };
   game g;
   client staff, calm;
   person *crowd = calloc(CROWD, sizeof *crowd);
   size_t i, before;
   unsigned step;
+  unsigned long failed = 0;
   char why[200];
   CHECK(crowd != NULL);
   bag_content(&g);
@@ -256,35 +327,46 @@ static void t_crowd(void)
   enter_new(&g, &calm, "Bob");
   before = mem_used(MEM_SESSION);
   for (i = 0; i < CROWD; i++) { strcpy(crowd[i].name, "Cxa"); crowd[i].name[1] = (char)('a' + i); }
-  for (step = 0; step < 1200; step++) {
+  for (step = 0; step < steps; step++) {
     act_up(&g, &crowd[test_below(CROWD)]);
     act_up(&g, &crowd[test_below(CROWD)]);
     if (test_below(6) == 0) staff_does(&g, &staff, crowd);
     if (test_below(20) == 0) edit_content(&g);
     if (test_below(3) == 0) time_test_advance_ms(test_below(400));
+    if (faults && test_below(3) != 0) {
+      fault_arm(kinds[(size_t)test_below(ARRAY_LEN(kinds))], 1 + test_below(test_below(2) ? 10 : 400));
+      fault_repeat(often[test_below(ARRAY_LEN(often))]);
+    }
     server_round(g.v, 0);
+    if (faults) { failed += fault_fired(); fault_arm(0, 0); }
     client_read(&staff);
     if (staff.in.len > 100000) buf_clear(&staff.in);
+    if (faults && staff.eof) come_back(&g, &staff, "Alice");
     if (step % 100 == 99) {
-      expect(&g, &calm, "count", "coins 3 purse 1 bag 7.");
+      look_after(&g, &calm);
       if (!world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  step %u: %s\n", step, why); CHECK(0); }
     }
   }
   test_note("played, accounts", UL(count_rows(&g, "characters")), UL(count_rows(&g, "accounts")));
+  test_note("calls that failed", failed, 0);
   for (i = 0; i < CROWD; i++) if (crowd[i].open) client_close(&crowd[i].c);
   free(crowd);
-  for (step = 0; server_net(g.v)->count > 2 && step < 1500; step++) { server_round(g.v, 1); time_test_advance_ms(200); if (step % 50 == 0) expect(&g, &calm, "count", "coins 3"); }
+  for (step = 0; server_net(g.v)->count > 2 && step < 1500; step++) { server_round(g.v, 1); time_test_advance_ms(200); if (step % 50 == 0) look_after(&g, &calm); }
   if (server_net(g.v)->count != 2) { fprintf(stderr, "  %lu connections are left\n", UL(server_net(g.v)->count)); CHECK(0); }
   client_read(&staff);
   if (mem_used(MEM_SESSION) > before + 300000) { fprintf(stderr, "  sessions had %lu bytes and have %lu\n", UL(before), UL(mem_used(MEM_SESSION))); CHECK(0); }
-  expect(&g, &calm, "count", "coins 3 purse 1 bag 7.");
+  look_after(&g, &calm);
   client_close(&staff);
   client_close(&calm);
   game_close(&g);
 }
 
+static void t_crowd(void) { storm(0, 1200); }
+static void t_starving(void) { storm(1, 600); }
+
 const test_case suite_storm[] = {
   { "trades", t_trades, T_ROWS(40) },
   { "crowd", t_crowd, T_ROWS(60) },
+  { "starving", t_starving, T_ROWS(40) },
   { NULL, NULL, 0 }
 };

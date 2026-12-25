@@ -414,7 +414,7 @@ static err prepare_object(op *o)
 
 static void show_object(op *o)
 {
-  static const char *const scopes[] = { "in reach", "itself", "here", "cells" };
+  static const char *const scopes[] = { "in reach", "itself", "here" };
   static const char *const actors[] = { "", ", from players", ", from others than players" };
   const world *w = o->a->w;
   const object *x = object_by_id(w, o->object);
@@ -437,8 +437,9 @@ static void show_object(op *o)
   for (i = 0; i < x->def.listener_count; i++) {
     const listener *l = &x->def.listeners[i];
     const str *a = activity_name(w, l->activity);
-    buf_addf(&b, "Listener\t%s, %s", a ? a->data : "?", scopes[l->scope & 3u]);
-    if (l->scope == SCOPE_CELLS) buf_addf(&b, " %u", l->cells);
+    buf_addf(&b, "Listener\t%s, ", a ? a->data : "?");
+    if (l->scope == SCOPE_CELLS) buf_addf(&b, l->cells == 1 ? "within %u cell" : "within %u cells", l->cells);
+    else buf_add_z(&b, scopes[l->scope < 3 ? l->scope : 0]);
     buf_addf(&b, "%s\n", actors[l->actor < 3 ? l->actor : 0]);
   }
   if (buf_err(&b) == ERR_OK) add_table(o, NULL, b.data, b.len); else o->out.failed = ERR_NOMEM;

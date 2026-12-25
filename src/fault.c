@@ -21,10 +21,10 @@ unsigned long fault_calls(void) { return calls; }
 
 int fault_hit(int kind)
 {
-  unsigned long n;
+  unsigned long n, at = armed_at, every = repeat_every;     /* another thread may change them */
   if (!(__sync_fetch_and_add(&armed_kinds, 0) & kind)) return 0;
   n = __sync_add_and_fetch(&calls, 1ul);
-  if (n == armed_at || (repeat_every && n > armed_at && (n - armed_at) % repeat_every == 0)) {
+  if (n == at || (every && n > at && (n - at) % every == 0)) {
     (void)__sync_add_and_fetch(&fired, 1ul);
     return 1;
   }

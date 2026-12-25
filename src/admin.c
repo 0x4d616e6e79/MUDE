@@ -703,9 +703,12 @@ err word_ref(op *o, size_t i, uint64_t *out)
   uint64_t v = 0;
   view found;
   char text[80];
-  int good = c->n - j > 0 && c->n - j < 20;
+  int good = c->n - j > 0;                                 /* terrain has 20 digits */
   err e = ERR_NOT_FOUND;
-  for (; good && j < c->n; j++) { if (c->p[j] < '0' || c->p[j] > '9') good = 0; else v = v * 10u + (uint64_t)(c->p[j] - '0'); }
+  for (; good && j < c->n; j++) {
+    if (c->p[j] < '0' || c->p[j] > '9' || v > (U64_MAX - (uint64_t)(c->p[j] - '0')) / 10u) good = 0;
+    else v = v * 10u + (uint64_t)(c->p[j] - '0');
+  }
   if (!good) return op_say(o, ERR_ARG, "%s is not the number of a reference. @look shows them.", quoted(o, i, text));
   if (v) e = world_view(o->a->w, v, &found);
   if (e != ERR_OK) return op_say(o, e, e == ERR_NOT_FOUND ? "There is no reference %s." : "The reference %s cannot be read.", quoted(o, i, text));

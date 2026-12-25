@@ -1348,6 +1348,107 @@ static void famous_world(game *g, client *me, client *alice, client *bob)
 }
 
 /* An example for each command, with a reference and a session that exist. */
+/* What an admin reads ------------------------------------------------------- */
+
+/* lines are typed one after the other, separated by |. The answer to the last
+ * holds every piece of want, separated by |; one that starts with ~ must not be
+ * there. $T is the terrain where Alice stands, $C her coins, $B her bag, $A
+ * herself, $R the region. */
+typedef struct answer { const char *lines, *want; } answer;
+
+static const answer answers[] = {
+  { "@ref show $T", "floor|terrain without values of its own|0 0 0|Values of the object" },
+  { "@ref set $T color red|@ref show $T", "terrain at|0 0 0|color|red" },
+  { "@ref show $R", "town|region without values of its own|0 0 0" },
+  { "@ref show $C", "coin|Copies|3|Alice|none" },
+  { "@ref show $B", "bag|It holds|coin|purse" },
+  { "@ref show #999999", "|~Copies" },
+  { "@ref show $A", "|~Copies" },
+  { "@ref set $B flag true|@ref show $B", "flag = true" },
+  { "@ref set $B flag false|@ref show $B", "flag = false" },
+  { "@ref set $B size 12|@ref show $B", "size = 12" },
+  { "@ref set $B size -12|@ref show $B", "size = -12" },
+  { "@ref set $B size 1.5|@ref show $B", "size = 1.5" },
+  { "@ref set $B size 999999999999999999|@ref show $B", "size = 999999999999999999" },
+  { "@ref set $B size 9999999999999999999|@ref show $B", "size = 1e+19" },
+  { "@ref set $B size 1e999|@ref show $B", "size = \"1e999\"" },
+  { "@ref set $B size \"12\"|@ref show $B", "size = \"12\"" },
+  { "@ref set $B size .5|@ref show $B", "size = 0.5" },
+  { "@ref set $B size -|@ref show $B", "size = \"-\"" },
+  { "@ref set $B other $C|@ref show $B", "other = #1001" },
+  { "@ref set $B other #abc", "|~other" },
+  { "@ref set $B size {red}x|@ref show $B", "size = \"{red}x\"" },
+  { "@ref set $B size 5|@ref unset $B size|@ref show $B", "none|~size" },
+  { "@ref unset $B size", "|~wrong" },
+  { "@ref set $R size 5", "A region has only the values of its object." },
+  { "@ref set $B count 5", "Scripts could not read this key" },
+  { "@ref set $C size 5|@ref show $B", "It holds" },
+  { "ring|@ref show $L", "bell|Timer|in 1 h 1 min|started by #1000" },
+  { "ring|@object show bell", "ring, in reach|poke, itself, from players|tick, here, from others than players|hum, within 3 cells|sing, within 1 cell|buzz, within 0 cells|~sing, within 1 cells" },
+  { "@ref show #18446744073709551616", "is not the number of a reference" },
+  { "@ref show #18446744073709551615", "There is no reference" },
+  { "@ref show #99999999999999999999999999999999999999999999", "is not the number of a reference" },
+  { "@ref show #0", "There is no reference #0" },
+  { "@ref show #", "is not the number of a reference" },
+  { "@ref show 1001", "coin|Copies" },
+  { "@ref show #-1001", "is not the number of a reference" },
+  { "@ref show #1001.5", "is not the number of a reference" },
+  { "@ref delete $T", "|~floor" },
+  { "@ref move $T Alice", "|~Alice" }
+};
+
+static void t_answers(void)
+{
+  const answer *r = &answers[test_row()];
+  game g;
+  client c;
+  char line[200], ids[5][24];
+  const char *p = r->lines;
+  const pc *a;
+  bag_content(&g);
+  write_file(&g, "objects/town.lua", "object { id = 'town', name = 'The {red}Town' }");
+  write_file(&g, "objects/bell.lua", "object { id = 'bell' }\nfunction on(self) end\nlisten { activity = 'ring', handler = 'on' }\nlisten { activity = 'poke', scope = 'self', actor = 'pc', handler = 'on' }\n"
+             "listen { activity = 'tick', scope = 'here', actor = 'npc', handler = 'on' }\nlisten { activity = 'hum', scope = 3, handler = 'on' }\n"
+             "listen { activity = 'sing', scope = 1, handler = 'on' }\nlisten { activity = 'buzz', scope = 0, handler = 'on' }\n");
+  write_file(&g, "commands/ring.lua", "command {} function cmd_ring(pc) pc:create('bell'):after(3700) pc:tell('Rung.') end");
+  CHECK_OK(game_open(&g));
+  boss(&g, &c, "alice");
+  expect(&g, &c, "1", "Your name? ");
+  expect(&g, &c, "Alice", "Here you are.");
+  a = player(&g, "Alice");
+  expect(&g, &c, "@region set town", "> ");
+  (void)sprintf(ids[0], "#%lu", UL(cell_id(ID_TERRAIN, &a->at)));
+  (void)sprintf(ids[1], "#%lu", UL(cell_id(ID_REGION, &a->at)));
+  (void)sprintf(ids[2], "#%lu", UL(a->body->first->by_id.id));
+  (void)sprintf(ids[3], "#%lu", UL(a->body->first->next->by_id.id));
+  (void)sprintf(ids[4], "#%lu", UL(a->by_id.id));
+  for (;;) {
+    size_t n = strcspn(p, "|"), i, used = 0;
+    static const char letters[] = "TRCBA";
+    for (i = 0; i < n; i++) {
+      const char *at = p[i] == '$' ? strchr(letters, p[i + 1]) : NULL;
+      if (p[i] == '$' && p[i + 1] == 'L') { char id[24]; (void)sprintf(id, "#%lu", UL(a->body->last->by_id.id)); strcpy(line + used, id); used += strlen(id); i++; }
+      else if (at) { strcpy(line + used, ids[at - letters]); used += strlen(ids[at - letters]); i++; }
+      else line[used++] = p[i];
+    }
+    line[used] = 0;
+    expect(&g, &c, line, "> ");
+    if (!p[n]) break;
+    p += n + 1;
+  }
+  fprintf(stderr, "%s\n%.*s\n", r->lines, (int)c.in.len, c.in.data);
+  for (p = r->want; ; ) {
+    char want[120];
+    size_t n = strcspn(p, "|");
+    (void)sprintf(want, "%.*s", (int)n, p);
+    if (want[0] == '~' ? client_saw(&c, want + 1) : !client_saw(&c, want)) { fprintf(stderr, "  want: %s\n", want); CHECK(0); }
+    if (!p[n]) break;
+    p += n + 1;
+  }
+  client_close(&c);
+  game_close(&g);
+}
+
 static const admin_command *example_line(game *g, size_t i, char out[300])
 {
   char text[300], *p;
@@ -1880,6 +1981,7 @@ static void t_typing_errors(void)
 }
 
 const test_case suite_admin[] = {
+  { "answers", t_answers, T_ROWS(ARRAY_LEN(answers)) },
   { "server", t_server, T_PLAIN },
   { "people", t_people, T_PLAIN },
   { "delete_full", t_delete_full, T_PLAIN },
