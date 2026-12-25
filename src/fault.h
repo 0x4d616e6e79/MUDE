@@ -19,6 +19,8 @@ enum {
 void fault_arm(int kinds, unsigned long nth);
 /* After the first failure, keep failing every nth call after it (0 = once). */
 void fault_repeat(unsigned long every);
+/* No more failures, but what has happened is still counted. */
+void fault_stop(void);
 unsigned long fault_fired(void);
 unsigned long fault_calls(void);
 int fault_hit(int kind);

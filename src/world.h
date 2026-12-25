@@ -150,7 +150,7 @@ struct chunk {
   int32_t cx, cy, cz;
   uint8_t broken;
   uint8_t stored;
-  uint8_t saving;                      /* its last change is still on its way */
+  uint8_t near_read;                   /* its neighbors were read ahead */
   uint64_t used_ms;
   uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
   container *at[CHUNK_CELLS];
@@ -170,6 +170,9 @@ struct pc {
   int64_t muted_until;
   uint64_t account_id;
   uint8_t gone;
+  uint8_t is_new;                      /* has no row yet */
+  uint64_t left_ms;                    /* world time when it left; its timers rest since then */
+  int64_t created_at;
   void *user;                          /* the session or character layer's */
   link all, dirty;
 };
@@ -339,6 +342,7 @@ void pc_dirty(world *w, pc *p);
 /* For loading: puts a stored reference in place, without undo or facts. */
 err ref_restore(world *w, container *in, const ref *what, ref **out);
 void container_discard(world *w, container *c);      /* unloading: forget it and all inside */
+void container_hold(world *w, container *c);         /* takes its timers out of the heap; pc_enter starts them */
 
 /* Timers (timer.c) --------------------------------------------------------- */
 
@@ -362,6 +366,7 @@ object *cell_terrain(world *w, const chunk *c, unsigned index);
 object *cell_region(world *w, const chunk *c, unsigned index);
 /* The location of a cell, made when it is first needed. */
 err cell_container(world *w, const cellpos *p, container **out);
+err cell_restore(world *w, chunk *c, unsigned index, container **out);   /* for loading: the bare record */
 err cell_set_terrain(world *w, const cellpos *p, object *o, vtable *mods);
 err cell_set_region(world *w, const cellpos *p, object *o);
 /* The terrain as a stored reference, so that it can hold values. */
@@ -371,7 +376,7 @@ err cell_blocks(world *w, const cellpos *p, unsigned *blocks);
 /* May a character step from a cell? *to is where it would be. */
 err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok);
 
-err pc_enter(world *w, pc *p, const cellpos *at);                  /* into the world */
+err pc_enter(world *w, pc *p, const cellpos *at);                  /* into the world; its timers go on */
 err pc_leave(world *w, pc *p);
 void pc_remove(world *w, pc *p);                                   /* between commands: cannot fail, tells nobody */
 err pc_move(world *w, pc *p, const cellpos *to);

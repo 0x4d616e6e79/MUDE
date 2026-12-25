@@ -13,6 +13,7 @@ void fault_arm(int kinds, unsigned long nth)
   repeat_every = 0;
 }
 
+void fault_stop(void) { armed_kinds = 0; }
 void fault_repeat(unsigned long every) { repeat_every = every; }
 unsigned long fault_fired(void) { return fired; }
 unsigned long fault_calls(void) { return calls; }

@@ -158,6 +158,22 @@ void chunk_discard(world *w, chunk *c)
 object *cell_terrain(world *w, const chunk *c, unsigned i) { return c->terrain[i] ? object_by_id(w, c->terrain[i]) : NULL; }
 object *cell_region(world *w, const chunk *c, unsigned i) { return c->region[i] ? object_by_id(w, c->region[i]) : NULL; }
 
+err cell_restore(world *w, chunk *ch, unsigned i, container **out)
+{
+  cellpos p = chunk_cell(ch, i);
+  container *c = mem_zalloc(MEM_WORLD, sizeof *c);
+  *out = c;
+  if (!c) return ERR_NOMEM;
+  c->by_id.id = cell_id(ID_CELL, &p);
+  c->kind = CONT_LOCATION;
+  c->home = ch;
+  c->cell = (uint16_t)i;
+  c->mask_epoch = w->mask_epoch;
+  idmap_add(&w->containers, &c->by_id);
+  ch->at[i] = c;
+  return ERR_OK;
+}
+
 err cell_container(world *w, const cellpos *p, container **out)
 {
   chunk *ch;
@@ -170,15 +186,8 @@ err cell_container(world *w, const cellpos *p, container **out)
   if (!ch->at[i]) {
     /* Not a change to the world, so there is nothing to undo: an empty record
      * goes away by itself when the command ends. */
-    c = mem_zalloc(MEM_WORLD, sizeof *c);
-    if (!c) return ERR_NOMEM;
-    c->by_id.id = cell_id(ID_CELL, p);
-    c->kind = CONT_LOCATION;
-    c->home = ch;
-    c->cell = (uint16_t)i;
-    c->mask_epoch = w->mask_epoch;
-    idmap_add(&w->containers, &c->by_id);
-    ch->at[i] = c;
+    e = cell_restore(w, ch, i, &c);
+    if (e != ERR_OK) return e;
     link_add(&w->touched, &c->touched);
   }
   *out = ch->at[i];
@@ -358,7 +367,7 @@ err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok)
 
 /* Players ------------------------------------------------------------------ */
 
-typedef struct undo_pc { pc *p; chunk *home; cellpos at; } undo_pc;
+typedef struct undo_pc { pc *p; chunk *home; cellpos at; uint64_t left_ms, shift; } undo_pc;
 
 static void pc_link(world *w, pc *p, chunk *c)
 {
@@ -389,10 +398,48 @@ static void pc_moved_back(void *ctx, void *payload)
   pc_link(ctx, u->p, u->home);
 }
 
+/* A character's timers rest while it is away. */
+void container_hold(world *w, container *c)
+{
+  ref *r;
+  for (r = c->first; r; r = r->next) {
+    if (r->in_heap) timer_remove(w, r);
+    if (r->owns) container_hold(w, r->owns);
+  }
+}
+
+static void release(world *w, container *c, uint64_t shift, int changed)
+{
+  ref *r;
+  for (r = c->first; r; r = r->next) {
+    if (r->due_ms && !r->in_heap) {
+      r->due_ms += shift;
+      timer_add(w, r);
+      if (changed && shift) container_dirty(w, c);
+    }
+    if (r->owns) release(w, r->owns, shift, changed);
+  }
+}
+
+static void unshift(container *c, uint64_t shift)
+{
+  ref *r;
+  for (r = c->first; r; r = r->next) {
+    if (r->due_ms) r->due_ms -= shift;
+    if (r->owns) unshift(r->owns, shift);
+  }
+}
+
 static void pc_entered_back(void *ctx, void *payload)
 {
   world *w = ctx;
-  pc *p = ((undo_pc *)payload)->p;
+  undo_pc *u = payload;
+  pc *p = u->p;
+  if (u->left_ms) {
+    container_hold(w, p->body);
+    unshift(p->body, u->shift);
+    p->left_ms = u->left_ms;
+  }
   pc_unlink(p);
   link_remove(&p->all);
   idmap_remove(&w->pcs, &p->by_id);
@@ -404,12 +451,22 @@ static void pc_left_back(void *ctx, void *payload)
   world *w = ctx;
   undo_pc *u = payload;
   u->p->gone = 0;
+  u->p->left_ms = 0;
+  release(w, u->p->body, 0, 0);
   idmap_add(&w->pcs, &u->p->by_id);
   link_add(&w->all_pcs, &u->p->all);
   pc_link(w, u->p, u->home);
 }
 
 void pc_dirty(world *w, pc *p) { link_add(&w->dirty_pcs, &p->dirty); }
+
+static void go_away(world *w, pc *p)
+{
+  p->left_ms = w->now_ms;
+  container_hold(w, p->body);
+  container_dirty(w, p->body);
+  pc_dirty(w, p);
+}
 
 static err pc_fact(world *w, uint32_t activity, const pc *p, const cellpos *at, uint32_t region)
 {
@@ -440,6 +497,13 @@ err pc_enter(world *w, pc *p, const cellpos *at)
   p->at = *at;
   p->gone = 0;
   p->body->player = p;
+  if (p->left_ms) {
+    u->left_ms = p->left_ms;
+    u->shift = w->now_ms > p->left_ms ? w->now_ms - p->left_ms : 0;
+    p->left_ms = 0;
+    release(w, p->body, u->shift, 1);
+    container_dirty(w, p->body);
+  }
   idmap_add(&w->pcs, &p->by_id);
   link_add(&w->all_pcs, &p->all);
   pc_link(w, p, c);
@@ -462,7 +526,7 @@ err pc_leave(world *w, pc *p)
   link_remove(&p->all);
   idmap_remove(&w->pcs, &p->by_id);
   p->gone = 1;
-  pc_dirty(w, p);
+  go_away(w, p);
   return pc_fact(w, ACT_LEAVE, p, &at, region);
 }
 
@@ -474,6 +538,7 @@ void pc_remove(world *w, pc *p)
   link_remove(&p->all);
   idmap_remove(&w->pcs, &p->by_id);
   p->gone = 1;
+  go_away(w, p);
 }
 
 err pc_move(world *w, pc *p, const cellpos *to)

@@ -98,9 +98,9 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Group | Files | Purpose |
 | --- | --- | --- |
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
-| Storage | `db` | SQLite, save batches, writer thread, backups |
+| Storage | `db`, `db_sql.h` | SQLite: opening and checking the file, migrations, the writer and loader threads, backups. It knows rows and bytes, not the game. `db_sql.h` lists every statement |
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
-| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview` | Tiles, references, activity, and the map as a character sees it |
+| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
 | People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
 | Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration, main loop |
 
@@ -659,9 +659,10 @@ typedef struct chunk {
 Loading:
 
 - A chunk loads when a character enters it or a script asks for a cell in it. If it is not in memory, the main thread reads it at once, so scripts never see a half-loaded world.
-- A loader thread fetches neighboring chunks early. This is only for speed; correctness must not depend on it.
-- A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved. Containers owned by its NPCs and chests go with it.
-- A location timer that came due while its chunk was unloaded fires once on load, with `event.late` in seconds. A character's timers pause while they are offline.
+- A loader thread reads the chunks around a player early and throws the result away, so that the disk's data is in the system's cache when the main thread needs it. Because nothing it reads is used, it can never hand over something old.
+- A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved, that of the containers in it included. Containers owned by its NPCs and chests go with it. When world memory is three quarters full, 10 seconds are enough.
+- A stored reference ID finds nothing while its chunk is not in memory. A script that keeps one must keep the place as well, and ask for something at that place first.
+- A location timer that came due while its chunk was unloaded fires once on load, with `event.late` in seconds. A character's timers pause while they are offline; if the server was killed, they pause from the last save on.
 
 Maps are text, imported by an admin with `@map import`:
 
@@ -996,10 +997,10 @@ The live world is in memory. SQLite holds a copy that is always consistent and a
 2. Every `db.save_ms`, between commands, the main thread encodes everything dirty into one batch. No command is half-done then, so the batch is a consistent picture.
 3. The writer commits the batch as one transaction. Both sides of a trade are saved together or not at all.
 4. One batch at a time. If one is still being written, changes gather for the next. A failed batch is kept and retried with a growing delay, and admins online are told.
-5. Nothing is unloaded until the batch with its last change has committed.
+5. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
 6. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
 
-Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main and writer threads each have their own connection.
+Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged or belongs to another program.
 
 ```sql
 CREATE TABLE meta (
@@ -1080,9 +1081,11 @@ CREATE INDEX audit_at ON audit (at);
 CREATE INDEX audit_account ON audit (account, at);
 ```
 
-**Encoding.** Every `data` blob has a format number, a checksum, the key names it uses, then its references and modifiers. Integers are little-endian with fixed widths. Objects are stored by `obj_id`.
+**Encoding.** Every `data` blob has a format number, a checksum, the key names it uses, then its references and modifiers. Integers are little-endian with fixed widths. Objects are stored by `obj_id`. A blob also names the container or chunk it belongs to, so that one put in another's place is noticed. A chunk holds runs of equal terrain and regions, then the locations that have something in them. What a chest or NPC contains is in the row of that container, and its `owner_ref` names the copy that owns it.
 
-**Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
+**Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. The same goes for one that is sound by itself but does not fit the rest: a copy that exists twice, an ID that was never given out, a container inside itself, a wrong owner. The owner of such a container can be moved, but not deleted or replaced, until it is repaired.
+
+**The whole check.** `store_check` reads everything that is stored and reports copies in two places, containers with no owner or two, IDs never given out, and totals that do not match. Tests run it after every kill, and `@db check` does for admins. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
@@ -1208,6 +1211,9 @@ ifeq ($(MODE),debug)
   CFLAGS  += -DBUILD_DEBUG -O1 -g3 -fno-omit-frame-pointer -fsanitize=$(SAN)
   LDFLAGS += -fsanitize=$(SAN)
   VFLAGS  += -DLUA_USE_APICHECK
+  # ThreadSanitizer does not follow _longjmp, which Lua would choose.
+  VFLAGS  += -D'LUAI_THROW(L,c)=longjmp((c)->b,1)' -D'luai_jmpbuf=jmp_buf' \
+             -D'LUAI_TRY(L,c,a)=if (setjmp((c)->b) == 0) { a }'
   ifneq ($(findstring undefined,$(SAN)),)
     CFLAGS += -fno-sanitize-recover=undefined
   endif
@@ -1238,7 +1244,7 @@ $(B)/%.o: %.c
 FUZZSAN := address,undefined,fuzzer-no-link
 
 .PHONY: test fuzz clean
-.SECONDARY:
+.PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
 fuzz:

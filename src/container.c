@@ -117,7 +117,7 @@ static unsigned level(const container *c)
 void container_dirty(world *w, container *c)
 {
   if (c->home) chunk_dirty(w, c->home);
-  else if (!c->gone) link_add(&w->dirty_containers, &c->dirty);
+  else if (!c->gone && !c->broken) link_add(&w->dirty_containers, &c->dirty);
 }
 
 static void touch(world *w, container *c) { link_add(&w->touched, &c->touched); }
@@ -379,7 +379,8 @@ static err give_container(world *w, ref *r, uint8_t kind)
 
 static err usable(const container *c)
 {
-  if (c->gone) return ERR_NOT_FOUND;
+  const container *top = container_root(c);
+  if (c->gone || (top->player && top->player->gone)) return ERR_NOT_FOUND;   /* nobody touches a character that has left */
   return c->broken || (c->home && c->home->broken) ? ERR_CORRUPT : ERR_OK;
 }
 
@@ -731,6 +732,7 @@ err ref_replace(world *w, ref *r, object *o, vtable *mods, ref **out)
     undo_owner *u;
     event ev;
     if (r->count != 1) return ERR_ARG;
+    if (r->owns->broken) return ERR_CORRUPT;           /* its row names its owner */
     e = mods_allowed(w, mods);
     if (e != ERR_OK) return e;
     if (o->def.max_copies && o->ref_total >= o->def.max_copies) return ERR_FULL;

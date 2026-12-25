@@ -64,7 +64,8 @@ err world_make_data(world *w)
   r.obj = o;
   r.count = 1;
   e = ref_restore(w, c, &r, &made);
-  if (e == ERR_OK) { o->ref_total++; container_dirty(w, c); object_dirty(w, o); }
+  /* One that could not be read is still counted, and stays as it is on disk. */
+  if (e == ERR_OK && !c->broken) { o->ref_total++; container_dirty(w, c); object_dirty(w, o); }
   return e;
 }
 
@@ -163,7 +164,7 @@ err world_view(world *w, uint64_t id, view *out)
 
 /* Checking ----------------------------------------------------------------- */
 
-typedef struct tally { const world *w; char *out; size_t cap; size_t refs, containers, timers; int ok; } tally;
+typedef struct tally { const world *w; char *out; size_t cap; size_t refs, containers, timers; int ok, away; } tally;
 
 static void wrong(tally *t, const char *what, uint64_t id)
 {
@@ -194,8 +195,8 @@ static void check_container(tally *t, const container *c, unsigned deep)
     if (world_ref(w, r->by_id.id) != r) wrong(t, "a copy is not in the table", r->by_id.id);
     if (r->count == 0) wrong(t, "an empty stack", r->by_id.id);
     if (r->count > 1 && (r->owns || r->due_ms || r->spawner_id)) wrong(t, "a stack has something of its own", r->by_id.id);
-    if ((r->due_ms != 0) != (r->in_heap != 0)) wrong(t, "a timer is not waiting", r->by_id.id);
-    if (r->due_ms) t->timers++;
+    if ((r->due_ms != 0 && !t->away) != (r->in_heap != 0)) wrong(t, "a timer is not waiting", r->by_id.id);
+    if (r->in_heap) t->timers++;
     if (object_by_id(w, (uint32_t)r->obj->by_id.id) != r->obj) wrong(t, "a copy of an unknown object", r->by_id.id);
     if (c->mask_epoch == w->mask_epoch) {
       if (r->obj->def.tags & ~c->tag_mask) wrong(t, "a tag mask misses something", c->by_id.id);
@@ -239,6 +240,7 @@ int world_check(const world *w, char *problem, size_t cap)
     const container *c = (const container *)(const void *)n;
     if (c->home && c->home->at[c->cell] != c) wrong(&t, "a location is not in its chunk", c->by_id.id);
     if (c->home && c->owner) wrong(&t, "a cell has an owner", c->by_id.id);
+    t.away = c->player && c->player->gone;
     if (!c->owner) check_container(&t, c, 0);
   }
   if (t.ok && t.containers != w->containers.count) wrong(&t, "a container cannot be reached", 0);
