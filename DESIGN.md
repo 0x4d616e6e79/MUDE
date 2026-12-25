@@ -677,7 +677,7 @@ typedef struct chunk {
 ```
 
 1. **Terrain is one object per cell.** Walls are terrain.
-2. **Locations are created on demand.** A bare cell has no container record. One is made when something is placed there and freed when it is empty again.
+2. **Locations are created on demand.** A bare cell has no container record. One is made when something is placed there and freed when it is empty again. A script that looks at a place far from everybody sees what lies there: its chunk is loaded first.
 3. **Terrain can listen.** Its handler gets a temporary reference for that cell. It becomes a real stored reference only if the script gives it a modifier or a timer. Replacing it changes the cell's terrain.
 4. **Regions are objects**, painted on cells. When a character crosses between regions, the old one receives `leave` and the new one `enter`.
 5. **Blocking.** A cell blocks movement if its terrain or anything in it has `blocks_move`, and blocks actions likewise with `blocks_actions`. Both are ordinary values, so an open door sets its own modifier to `false`. Iron bars block only movement; a curtain blocks only actions.
@@ -1359,6 +1359,8 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `wire` | Each of the 256 telnet options: every way to say up to five things about it, broken subnegotiations, clients that answer everything in the same way forever, and random streams compared with a second, simpler parser |
 | `damage` | Every column of the database with every kind of wrong value, rows and tables that are gone or changed, and files that are cut off or have wrong bytes. The server says why it does not start, or it runs and whoever is not touched by the damage plays on. Afterwards nothing is worse than before |
 | `replay` | Every input in `tests/corpus` through its fuzz target, and then with random damage that is different every time |
+| `random` | Programs that a grammar of the whole script API makes up, with handlers that answer every change by making more. One that fails, by itself, at its end or wherever its instructions run out, leaves the world exactly as it was; one that works leaves a world that is the same after a restart. And random texts, which every layout function must keep whole and inside its width |
+| `storm` | Six people who trade the same coins and bags while the server is killed again and again: nothing is ever lost or there twice. And a crowd that signs up, plays, floods, hangs up and never reads, while an admin reloads broken scripts, makes backups and throws people out: one person in the middle plays on as if nothing happened |
 | `freeze` | Every way that was found to hold up the server |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?

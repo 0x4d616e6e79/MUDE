@@ -418,7 +418,14 @@ static container *need_container(lua_State *L, int idx, cellpos *at)
   p = check_proxy(L, idx, K_CHAR | K_LOC);
   c = world_container(w, p->id);
   if (c) return c;
-  if (ID_KIND(p->id) == ID_CELL) { *at = cell_of_id(p->id); return NULL; }
+  if (ID_KIND(p->id) == ID_CELL) {                      /* bare, or far from everybody and not loaded yet */
+    chunk *home;
+    err e;
+    *at = cell_of_id(p->id);
+    e = chunk_get(w, at, &home);
+    if (e != ERR_OK) raise_err(L, e, "cannot look at this location");
+    return world_container(w, p->id);
+  }
   luaL_error(L, "this %s is no longer here", kind_names[p->kind]);
   return NULL;
 }
@@ -441,10 +448,9 @@ static int place_of(lua_State *L, int idx, cellpos *at)
     if (v.r && !v.r->terrain) return container_where(v.r->in, at);
     *at = v.at;
     return 1;
-  } else {
-    container *c = need_container(L, idx, at);
-    return c ? container_where(c, at) : 1;
   }
+  if (ID_KIND(p->id) == ID_CELL) { *at = cell_of_id(p->id); return 1; }        /* only where, so nothing is loaded */
+  return container_where(need_container(L, idx, at), at);
 }
 
 static void need_place(lua_State *L, int idx, cellpos *at)

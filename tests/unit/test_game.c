@@ -339,6 +339,45 @@ static void t_prompts(void)
   game_close(&g);
 }
 
+/* A place that nobody is near is not in memory, but what lies there is not gone.
+ * Each question is the first about its place since the start. */
+static void t_far_away(void)
+{
+  static const char *const ways[][2] = {
+    { "at:count{ object = 'coin' }", "7" }, { "#at:find{ object = 'coin' }", "1" }, { "at:find_one{ object = 'coin' }.count", "7" }, { "at:each{}().object", "coin" }, { "at.terrain.object", "floor" },
+    { "at.region and at.region.object", "nil" }, { "#at:characters()", "0" }, { "#at:exits()", "0" }, { "at:neighbor('up'):neighbor('down'):count{}", "7" },
+    { "tostring(at:set_terrain('floor') and at:count{ object = 'coin' })", "7" }, { "at:create('coin', nil, 2) and at:count{ object = 'coin' }", "9" }, { "pc:create('coin'):move_to(at) and at:count{ object = 'coin' }", "8" },
+    { "pc:move_to(at) and pc.location:count{ object = 'coin' }", "7" }, { "at:find_one{}:move_to(pc) and pc:count{ object = 'coin' }", "10" }, { "at:emit('ring') and at:count{}", "7" }
+  };
+  game g;
+  client c;
+  char code[600], line[40], want[60];
+  size_t i;
+  bag_content(&g);
+  write_file(&g, "commands/hide.lua", "command {} function cmd_hide(pc) for i = 1, 40 do local at = world.location(i * 1000, -i * 77, 0) at:set_terrain('floor') at:create('coin', nil, 7) end pc:tell('Hidden.') end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &c, "alice");
+  enter_new(&g, &c, "Alice");
+  expect(&g, &c, "hide", "Hidden.");
+  client_close(&c);
+  game_close(&g);
+  for (i = 0; i < ARRAY_LEN(ways); i++) {
+    (void)sprintf(line, "commands/ask%c.lua", (char)('a' + i));
+    (void)sprintf(code, "command {} function cmd_ask%c(pc) local at = world.location(%lu, -%lu, 0) pc:tell('It is ' .. tostring(%s) .. '.') end", (char)('a' + i), UL((i + 1) * 1000), UL((i + 1) * 77), ways[i][0]);
+    write_file(&g, line, code);
+  }
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &c, "alice");
+  expect(&g, &c, "1", "Here you are.");
+  for (i = 0; i < ARRAY_LEN(ways); i++) {
+    (void)sprintf(line, "ask%c", (char)('a' + i));
+    (void)sprintf(want, "It is %s.", ways[i][1]);
+    expect(&g, &c, line, want);
+  }
+  client_close(&c);
+  game_close(&g);
+}
+
 /* Opening with small content; one failing call anywhere leaves nothing behind. */
 static void t_sweep_open(void)
 {
@@ -367,6 +406,7 @@ const test_case suite_game[] = {
   { "leaving", t_leaving, T_PLAIN },
   { "prompts", t_prompts, T_PLAIN },
   { "mob", t_mob, T_LONG },
+  { "far_away", t_far_away, T_PLAIN },
   { "open_sweep", t_sweep_open, T_SWEEP },
   { NULL, NULL, 0 }
 };

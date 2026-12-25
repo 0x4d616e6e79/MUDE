@@ -202,9 +202,13 @@ static int spec_ok(cell spec)
 void text_styled(buffer *out, const char *p, size_t n, cell spec)
 {
   int ok = spec_ok(spec);
+  size_t braces = 0;
   if (ok) { buf_add_c(out, '{'); buf_add(out, spec.p, spec.n); buf_add_c(out, '}'); }
   buf_add(out, p, n);
-  if (ok) buf_add_z(out, "{/}");
+  if (!ok) return;
+  while (n > 0 && p[n - 1] == '{') { n--; braces++; }
+  if (braces % 2) buf_add_c(out, '{');        /* as in add_token */
+  buf_add_z(out, "{/}");
 }
 
 void text_gradient(buffer *out, const char *p, size_t n, int32_t from, int32_t to)

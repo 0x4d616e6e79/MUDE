@@ -372,6 +372,7 @@ static const result results[] = {
   { "=> text.width('abc'), text.width(''), text.width('{red}abc{/}'), text.width('日本'), text.width('e\\u{301}')", "3 0 3 4 1", NULL },
   { "=> text.strip('{red}a{/}b{{c'), text.escape('{red}'), text.width(text.escape('{red}'))", "ab{c {red} 5", NULL },
   { "=> text.style('x', 'bold red'), text.strip(text.style('x', 'bold red'))", "x x", NULL },
+  { "=> text.strip(text.style('x{', 'red')), text.strip(text.style('x{{', 'red')), text.strip(text.style('x{{{', 'red') .. 'y')", "x{ x{ x{y", NULL },
   { "text.style('x', 'nonsense')", "!'nonsense' is not a color or style", NULL },
   { "=> text.strip(text.gradient('abc', 'red', 'blue')), text.gradient('', 'red', 'blue') == ''", "abc true", NULL },
   { "text.gradient('abc', 'red')", "!", NULL },
