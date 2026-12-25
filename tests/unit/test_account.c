@@ -356,7 +356,12 @@ static void t_guesses(void)
       CHECK_OK(client_open(&c, server_port(g.v)));
       c.plain = 1;
       SETTLE(&c);
-      for (i = 0; i < 1000 && !client_saw(&c, "new: "); i++) { time_test_advance_ms(20); server_round(g.v, 0); client_read(&c); }
+      for (i = 0; i < 1500 && !client_saw(&c, "new: "); i++) {
+        if (server_net(g.v)->count > 0) time_test_advance_ms(20);
+        server_round(g.v, i > 50);
+        client_read(&c);
+      }
+      CHECK(i < 1500);
     }
     buf_clear(&c.in);
     SEND(&c, "victim\r\nopen sesame, please\r\n");
@@ -519,7 +524,7 @@ static void t_one_session(void)
     CHECK(in >= 5 && open == 1);
     CHECK_U(total_of(&g, "purse"), 2);                     /* hers and the one in her bag */
     for (i = 0; i < N; i++) client_close(&c[i]);
-    rounds(&g, 5);
+    for (i = 0; i < 1500 && server_net(g.v)->count > 0; i++) server_round(g.v, 2);
   }
   sign_in(&g, &c[0], "anna");
   expect(&g, &c[0], "count", "coins 8 purse 2 bag 7.");
@@ -598,8 +603,7 @@ static void t_disconnect(void)
       }
       expect(&g, &c, line, answers[i]);
     }
-    client_close(&c);
-    rounds(&g, 6);
+    hang_up(&g, &c);
     CHECK_U(server_net(g.v)->count, 0);
   }
   seconds(&g, 62);

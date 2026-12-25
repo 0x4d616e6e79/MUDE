@@ -43,8 +43,7 @@ static void make_admin(game *g, const char *name)
 static void boss(game *g, client *c, const char *name)
 {
   sign_up(g, c, name);
-  client_close(c);
-  rounds(g, 3);
+  hang_up(g, c);
   make_admin(g, name);
   sign_in(g, c, name);
   CHECK(wait_for(g, c, "Choose 1-5: "));
@@ -462,7 +461,7 @@ static void t_outsiders(void)
         if (step == 3) { client_close(&c); time_test_advance_ms(7200001); sign_in(&g, &c, "bob"); }
         if (step == 4) expect(&g, &c, "3", "keep them all: ");
         if (step == 5) { expect(&g, &c, "", "Choose 1-5: "); expect(&g, &c, "2", "Your name? "); }
-        if (step == 6) { client_close(&c); rounds(&g, 20); sign_in(&g, &c, "bob"); expect(&g, &c, "1", "Here you are."); }
+        if (step == 6) { hang_up(&g, &c); sign_in(&g, &c, "bob"); expect(&g, &c, "1", "Here you are."); }
         if (step == 7) { expect(&g, &c, "later", ">"); seconds(&g, 3); CHECK(wait_for(&g, &c, "Who? ")); }
       }
       if (step == 5) answer = "Your name? ";
@@ -575,6 +574,7 @@ static void t_last_admin(void)
   game g;
   client a, b;
   size_t i;
+  int n;
   bag_content(&g);
   CHECK_OK(game_open(&g));
   boss(&g, &a, "boss");
@@ -593,6 +593,7 @@ static void t_last_admin(void)
     SEND(&a, "yes\r\n");
     SEND(&b, "yes\r\n");
     CHECK(server_net(g.v)->count == 2);
+    both_here(server_net(g.v)->sessions[0], server_net(g.v)->sessions[1]);
     server_net(g.v)->turn = (size_t)(server_net(g.v)->sessions[0] == session_of_account(server_admin(g.v), 1) ? bob_first : !bob_first);
     rounds(&g, 40);
     finish(&g);
@@ -600,14 +601,15 @@ static void t_last_admin(void)
     client_read(&b);
     CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100 AND locked_until = 0"), 1);
     CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE level >= 100 AND locked_until = 0 AND name = 'Bob'"), bob_first);
-    CHECK(client_saw(bob_first ? &b : &a, "Done."));
+    CHECK(wait_for(&g, bob_first ? &b : &a, "Done."));
+    client_read(bob_first ? &a : &b);
     CHECK(!client_saw(bob_first ? &a : &b, "Done."));
     /* Everything as before. */
     (void)ask_db(&g, "UPDATE accounts SET level = 100, locked_until = 0");
     if (i == 4) break;
     client_close(&a);
     client_close(&b);
-    rounds(&g, 5);
+    for (n = 0; n < 1500 && server_net(g.v)->count > 0; n++) server_round(g.v, 2);
     sign_in(&g, &a, "boss");
     CHECK(wait_for(&g, &a, "Choose 1-5: "));
     sign_in(&g, &b, "bob");
@@ -671,8 +673,7 @@ static void t_password(void)
   time_test_advance_ms(290000);
   rounds(&g, 2);
   expect(&g, &a, "@account create fay", "sign-in:");
-  client_close(&a);
-  rounds(&g, 5);
+  hang_up(&g, &a);
   sign_in(&g, &a, "boss");
   expect(&g, &a, "@account create gus", "sign-in:");       /* signing in is giving it */
   time_test_advance_ms(300001);
@@ -861,20 +862,17 @@ static void t_watch(void)
   client_read(&c);
   CHECK(client_saw(&c, "< @account create dora") && !client_saw(&c, "good for one sign-in"));
   /* Either end may go at any time. */
-  client_close(&c);
-  rounds(&g, 10);
+  hang_up(&g, &c);
   CHECK(of(&g, "boss")->watcher == NULL);
   expect(&g, &a, "@session stop", "You are watching nobody.");
   expect(&g, &a, "@session watch bob", "You see what");
   expect(&g, &a, "@session stop", "Done.");
   expect(&g, &a, "@session watch bob", "You see what");
-  client_close(&b);
-  rounds(&g, 10);
+  hang_up(&g, &b);
   expect(&g, &a, "@session stop", "You are watching nobody.");
   sign_up(&g, &b, "eve");
   { char line[60]; (void)snprintf(line, sizeof line, "@session watch %lu", UL(newest(&g)->id)); expect(&g, &a, line, "You see what"); }
-  client_close(&a);
-  rounds(&g, 10);
+  hang_up(&g, &a);
   expect(&g, &b, "x", "Please type one of the numbers");
   client_close(&b);
   game_close(&g);
@@ -1180,6 +1178,14 @@ static void t_backup(void)
   buf_free(&why);
 }
 
+static int times_seen(const client *c, const char *z)
+{
+  size_t len = strlen(z), i;
+  int n = 0;
+  for (i = 0; i + len <= c->in.len; i++) n += memcmp(c->in.data + i, z, len) == 0;
+  return n;
+}
+
 /* It does not work, and nobody can miss that. */
 static void t_backup_fails(void)
 {
@@ -1197,7 +1203,13 @@ static void t_backup_fails(void)
   expect(&g, &a, "@backup now", "The backup failed: ");
   expect(&g, &a, "@status", "the last try failed: ");
   buf_clear(&a.in);
-  for (i = 0; i < 5; i++) { time_test_advance_ms(900000); expect(&g, &a, "@motd show", "message of the day"); }
+  for (i = 0; i < 5; i++) {                                /* nothing is thrown away: the message comes when it wants */
+    int n;
+    time_test_advance_ms(900000);
+    SEND(&a, "@motd show\r\n");
+    for (n = 0; n < 1500 && times_seen(&a, "message of the day") <= i; n++) { server_round(g.v, 2); client_read(&a); }
+    CHECK(n < 1500);
+  }
   CHECK(wait_for(&g, &a, "The daily backup failed: "));
   CHECK(audited(&g, "@backup now", "failed") == 1);
   CHECK_OK(file_remove(path));
@@ -1238,6 +1250,7 @@ static void t_garbage(void)
       fresh++;
       client_close(me);
       time_test_advance_ms(7200001);                       /* some passwords were wrong */
+      time_sleep_ms(2);                                    /* the other's last line may be on its way */
       rounds(&g, 3);
       server_admin(g.v)->sn->closed = 0;
       for (k = 0; k < CFG_COUNT; k++) if (!config_needs_restart((config_id)k)) server_admin(g.v)->cfg->v[k] = g.cfg.v[k];
@@ -1287,9 +1300,8 @@ static void t_gone(void)
   for (step = 0; step < 12; step++) {
     int64_t before;
     plays(&g, &b, "anna");
-    client_close(&b);
+    hang_up(&g, &b);
     before = count_rows(&g, "accounts");
-    rounds(&g, 5);
     sign_in(&g, &a, "boss");
     CHECK(wait_for(&g, &a, "Choose 1-5: "));
     forget(&g);
@@ -1300,8 +1312,7 @@ static void t_gone(void)
       if (i < 2 && i < step) CHECK(wait_for(&g, &a, i == 0 ? "Type yes" : "Your password: "));
     }
     if (step > 2) rounds(&g, step - 2);
-    client_close(&a);
-    rounds(&g, 10);
+    hang_up(&g, &a);
     time_test_advance_ms(200000);
     finish(&g);
     settle(&g);

@@ -21,6 +21,9 @@ void game_close(game *g);
 int wait_for(game *g, client *c, const char *z);
 /* Types a line and waits for an answer that contains the text. */
 void expect(game *g, client *c, const char *line, const char *z);
+/* Data and hang-ups take a moment to arrive, on macOS more than on Linux. */
+void hang_up(game *g, client *c);         /* closes, and waits until the server noticed */
+void both_here(const session *a, const session *b);      /* until lines of both can be read */
 void rounds(game *g, unsigned n);
 void seconds(game *g, unsigned n);        /* of the server's time */
 

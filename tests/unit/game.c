@@ -101,6 +101,30 @@ void expect(game *g, client *c, const char *line, const char *z)
   CHECK(0);
 }
 
+void hang_up(game *g, client *c)
+{
+  size_t before = server_net(g->v)->count;
+  int i;
+  client_close(c);
+  for (i = 0; server_net(g->v)->count >= before; i++) {
+    if (test_sweeping() && i == 150) return;
+    CHECK(i < 1500);
+    server_round(g->v, 2);
+  }
+}
+
+void both_here(const session *a, const session *b)
+{
+  net_poll_item it[2];
+  int i;
+  memset(it, 0, sizeof it);
+  it[0].fd = a->fd;
+  it[1].fd = b->fd;
+  it[0].want = it[1].want = NET_IN;
+  for (i = 0; i < 2000 && !(net_poll(it, 2, 0) == 2 && (it[0].got & it[1].got & NET_IN)); i++) time_sleep_ms(1);
+  CHECK(i < 2000);
+}
+
 void rounds(game *g, unsigned n) { while (n--) server_round(g->v, 1); }
 
 void seconds(game *g, unsigned n)

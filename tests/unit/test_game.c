@@ -149,18 +149,18 @@ static void t_leaving(void)
   CHECK_U(server_world(g.v)->all_pcs.next != &server_world(g.v)->all_pcs, 1);
   sign_up(&g, &c[3], "third");                             /* gone while choosing */
   expect(&g, &c[3], "1", "Choose 1-3: ");
-  client_close(&c[3]);
+  hang_up(&g, &c[3]);
   sign_up(&g, &c[4], "fourth");                            /* gone while naming, with input waiting */
   expect(&g, &c[4], "1", "Choose 1-3: ");
   SEND(&c[4], "1\r\nnobody\r\nlook\r\nlook\r\n");
-  client_close(&c[4]);
+  hang_up(&g, &c[4]);
   SEND(&c[0], "quit\r\nlook\r\nlook\r\n");
-  client_close(&c[1]);                                     /* the line breaks */
-  SEND(&c[2], "screen\r\n");                               /* in the middle of a question */
-  for (i = 0; i < 20; i++) server_round(g.v, 2);
+  hang_up(&g, &c[1]);                                      /* the line breaks */
+  expect(&g, &c[2], "screen", "Choose 1-6: ");             /* in the middle of a question */
+  for (i = 0; i < 1500 && player(&g, "Adama"); i++) server_round(g.v, 2);
   CHECK(!player(&g, "Adama") && player(&g, "Adamb") && player(&g, "Adamc"));
-  client_close(&c[2]);
-  client_close(&c[0]);
+  hang_up(&g, &c[2]);
+  hang_up(&g, &c[0]);
   seconds(&g, 58);
   CHECK(player(&g, "Adamb") != NULL);                      /* it stays for a minute */
   seconds(&g, 5);
@@ -176,8 +176,7 @@ static void t_leaving(void)
   buf_clear(&c[0].in);
   seconds(&g, (unsigned)g.cfg.v[CFG_SESSION_IDLE_SEC] + 3);
   CHECK(!player(&g, "Sleepy"));
-  client_read(&c[0]);
-  CHECK(client_saw(&c[0], "You have been idle for too long."));
+  CHECK(wait_for(&g, &c[0], "You have been idle for too long."));
   client_close(&c[0]);
   game_close(&g);
 }
