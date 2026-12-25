@@ -529,6 +529,7 @@ void server_close(server *v)
   store_close(&v->st);
   db_close(v->d);
   admin_free(&v->adm);
+  if (v->has_net) net_free(&v->net);
   if (v->has_wake) wake_close(&v->wake);
   if (v->has_world) world_free(&v->w);
   mem_free(v);

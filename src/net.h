@@ -28,7 +28,10 @@ typedef struct network {
 } network;
 
 err net_open(network *n, const config *cfg, wake_pipe *wake);
+/* Closes every connection and port. What the network remembers, such as bans,
+ * stays until net_free: answers of the database may still come. */
 void net_close_all(network *n);
+void net_free(network *n);
 /* Waits up to timeout_ms, then accepts and reads whatever is ready. Returns 1
  * if the wake-up pipe had something. */
 int net_wait(network *n, int timeout_ms);

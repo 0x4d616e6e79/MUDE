@@ -32,7 +32,7 @@ err net_open(network *n, const config *cfg, wake_pipe *wake)
   n->sessions = mem_zalloc(MEM_SESSION, n->max * sizeof *n->sessions);
   n->items = mem_zalloc(MEM_SESSION, (n->max + 3) * sizeof *n->items);
   n->line = mem_alloc(MEM_SESSION, (size_t)cfg->v[CFG_INPUT_LINE_MAX] + 1);
-  if (!n->sessions || !n->items || !n->line) { net_close_all(n); return ERR_NOMEM; }
+  if (!n->sessions || !n->items || !n->line) { net_close_all(n); net_free(n); return ERR_NOMEM; }
   n->port = (unsigned)cfg->v[CFG_NET_PORT];
   n->proxy_port = (unsigned)cfg->v[CFG_NET_PROXY_PORT];
   e = net_listen(&n->port, 0, &n->listen_fd);
@@ -40,6 +40,7 @@ err net_open(network *n, const config *cfg, wake_pipe *wake)
   if (e != ERR_OK) {
     log_error("cannot listen on port %u%s", n->listen_fd < 0 ? n->port : n->proxy_port, e == ERR_BUSY ? ": another program uses it" : "");
     net_close_all(n);
+    net_free(n);
   }
   return e;
 }
@@ -69,6 +70,10 @@ void net_close_all(network *n)
   net_close(n->listen_fd);
   net_close(n->proxy_fd);
   n->listen_fd = n->proxy_fd = -1;
+}
+
+void net_free(network *n)
+{
   limits_free(&n->lim);
   mem_free(n->sessions);
   mem_free(n->items);

@@ -458,6 +458,7 @@ static err echo_start(echo *e)
 static void echo_stop(echo *e)
 {
   net_close_all(&e->n);
+  net_free(&e->n);
   wake_close(&e->wake);
   log_close();
 }
@@ -859,7 +860,7 @@ static void t_port_taken(void)
   r = net_open(&b.n, &b.cfg, &b.wake);
   if (row < 3) CHECK(r == ERR_BUSY);
   /* A port on one address and the same port on all of them: macOS allows it. */
-  if (r == ERR_OK) net_close_all(&b.n);
+  if (r == ERR_OK) { net_close_all(&b.n); net_free(&b.n); }
   wake_close(&b.wake);
   CHECK_U(mem_used(MEM_SESSION), used);
   CHECK_OK(client_open(&c, a.n.port));

@@ -1462,6 +1462,56 @@ static const admin_command *example_line(game *g, size_t i, char out[300])
   return c;
 }
 
+/* The server ends right after an order, with the answer of the database, of a
+ * helper thread or of the admin still on its way. */
+static void t_closing(void)
+{
+  const size_t row = test_row() / 8;
+  unsigned late = (unsigned)(test_row() % 8);
+  game g;
+  client a, alice, bob;
+  char line[300];
+  famous_world(&g, &a, &alice, &bob);
+  if (example_line(&g, row, line)) {
+    buf_clear(&a.in);
+    client_send(&a, line, strlen(line));
+    SEND(&a, "\r\n");
+    if (wait_either(&g, &a, "Type yes to do it: ", "> ") && client_saw(&a, "Type yes")) SEND(&a, "yes\r\n");
+    for (; late > 0; late--) { time_sleep_ms(1); server_round(g.v, 0); }      /* each step of an order takes a round */
+  }
+  server_close(g.v);                                       /* game_close would wait for what is on its way */
+  buf_free(&g.why);
+  client_close(&a);
+  client_close(&alice);
+  client_close(&bob);
+  CHECK_OK(game_open(&g));                                 /* and it starts again */
+  game_close(&g);
+}
+
+/* The ban is stored, and the server ends before it reads that. */
+static void t_late_ban(void)
+{
+  game g;
+  client a;
+  int i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  buf_clear(&a.in);
+  SEND(&a, "@ban add 192.0.2.0/24 7d Flooding.\r\n");
+  CHECK(wait_either(&g, &a, "Type yes to do it: ", "Type yes to do it: "));
+  SEND(&a, "yes\r\n");
+  for (i = 0; i < 3000 && count_rows(&g, "bans") == 0; i++) { server_round(g.v, 0); time_sleep_ms(2); }
+  CHECK(count_rows(&g, "bans") == 1);
+  test_note("bans, known", 1, UL(server_net(g.v)->lim.ban_count));
+  server_close(g.v);
+  buf_free(&g.why);
+  client_close(&a);
+  CHECK_OK(game_open(&g));
+  CHECK(server_net(g.v)->lim.ban_count == 1);              /* it counts after the next start */
+  game_close(&g);
+}
+
 /* What @help shows as an example works just like that. */
 static void t_examples(void)
 {
@@ -2189,6 +2239,8 @@ const test_case suite_admin[] = {
   { "backup_fails", t_backup_fails, T_PLAIN },
   { "garbage", t_garbage, T_LONG },
   { "examples", t_examples, T_ROWS(ORDERS) },
+  { "closing", t_closing, T_ROWS(8 * ORDERS) },
+  { "late_ban", t_late_ban, T_ROWS(10) },
   { "orders", t_orders, T_ROWS(ORDERS * ARRAY_LEN(hostile_words)) },
   { "gone", t_gone, T_PLAIN },
   { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },

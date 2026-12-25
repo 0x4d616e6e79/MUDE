@@ -1161,7 +1161,7 @@ Logs: the server log and the script log are separate files with time, level, sou
 
 **Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
 
-**Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order. When the save fails it is tried again every second, for 40 seconds at most: the supervisors in `setup/` wait for 60. Then the server stops without it, and the log says so.
+**Shutdown** stops new commands, takes everybody out of the world, saves a final batch, waits for it to commit, then closes everything in reverse order. What the network remembers, such as bans, goes only after the database is closed: the answer to a last `@ban add` may still be on its way. When the save fails it is tried again every second, for 40 seconds at most: the supervisors in `setup/` wait for 60. Then the server stops without it, and the log says so.
 
 **After a crash** or `@restart`, a supervisor (`setup/mud.service` for systemd, `setup/mud.plist` for launchd) restarts the server and the world resumes from the last committed batch.
 
