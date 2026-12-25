@@ -293,6 +293,59 @@ static void t_bucket(void)
   CHECK(!bucket_take(&b, 4, 10, 1, 5));
 }
 
+/* The same limits, written down as simply as possible, beside the real ones.
+ * Time likes to stop just before, at and after each moment that matters. */
+static void t_limits_model(void)
+{
+  static const unsigned steps[] = { 0, 0, 0, 1, 2, 59998, 59999, 60000, 60001, 120000, 119999, 1800000, 3599999, 3600000, 3600001, 7199999, 7200000, 7200001 };
+  static const unsigned waits[] = { 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 60 };                   /* minutes after so many failures */
+  struct { net_addr a; unsigned here, connects, failures, signups; uint64_t minute, failed, signed_up; } m[5];
+  limits l;
+  uint64_t now = 100000000u;
+  unsigned i, step;
+  limits_init(&l);
+  memset(m, 0, sizeof m);
+  m[0].a = addr("10.0.0.1"); m[1].a = addr("10.0.0.2"); m[2].a = addr("2001:db8::1"); m[3].a = addr("2001:db8:0:1::1"); m[4].a = addr("127.0.0.1");
+  for (step = 0; step < 4000; step++) {
+    const unsigned per_min = 1 + (unsigned)test_below(4), at_once = 1 + (unsigned)test_below(3);
+    unsigned live = 0;
+    i = (unsigned)test_below(ARRAY_LEN(m));
+    if (m[i].connects && now - m[i].minute >= 60000) m[i].connects = 0;
+    if (m[i].failures && now - m[i].failed >= 7200000) m[i].failures = 0;
+    if (m[i].signups && now - m[i].signed_up >= 3600000) m[i].signups = 0;
+    switch (test_below(7)) {
+    case 0: case 1: {
+      const int may = m[i].connects < per_min && m[i].here < at_once;
+      CHECK((limits_connect(&l, &m[i].a, per_min, at_once, now) == ERR_OK) == may);
+      if (m[i].connects == 0) m[i].minute = now;
+      if (may) { m[i].connects++; m[i].here++; }
+      break;
+    }
+    case 2: limits_closed(&l, &m[i].a); if (m[i].here) m[i].here--; break;
+    case 3: case 4: limits_failed(&l, &m[i].a, now); m[i].failures++; m[i].failed = now; break;
+    case 5: limits_signed_up(&l, &m[i].a, now); if (m[i].signups++ == 0) m[i].signed_up = now; break;
+    default: limits_tidy(&l, now); break;
+    }
+    if (test_below(3) == 0) now += steps[test_below(ARRAY_LEN(steps))];
+    for (i = 0; i < ARRAY_LEN(m); i++) {
+      const unsigned f = m[i].failures && now - m[i].failed < 7200000 ? m[i].failures : 0;
+      const unsigned s = m[i].signups && now - m[i].signed_up < 3600000 ? m[i].signups : 0;
+      const uint64_t whole = 60000u * (uint64_t)waits[f < ARRAY_LEN(waits) ? f : ARRAY_LEN(waits) - 1], gone = now - m[i].failed;
+      CHECK_U(limits_failures(&l, &m[i].a, now), f);
+      CHECK_U(limits_signups(&l, &m[i].a, now), s);
+      CHECK_U(limits_wait(&l, &m[i].a, now), f && whole > gone ? whole - gone : 0);
+      /* An address that was refused is remembered for a minute, too. */
+      live += f || s || m[i].here || now - m[i].minute < 60000;
+    }
+    CHECK(l.entries >= live);
+    if (test_below(20) == 0) { limits_tidy(&l, now); test_note("addresses in use, kept", live, UL(l.entries)); CHECK_U(l.entries, live); }
+  }
+  for (i = 0; i < ARRAY_LEN(m); i++) while (m[i].here) { limits_closed(&l, &m[i].a); m[i].here--; }
+  limits_tidy(&l, now + 7200000);
+  CHECK_U(l.entries, 0);
+  limits_free(&l);
+}
+
 static void t_limits(void)
 {
   limits l;
@@ -940,6 +993,7 @@ const test_case suite_net[] = {
   { "proxy_line", t_proxy, 0 },
   { "bucket", t_bucket, 0 },
   { "limits", t_limits, T_SWEEP },
+  { "limits_model", t_limits_model, T_ROWS(20) },
   { "failures", t_failures, T_PLAIN },
   { "limits_many", t_limits_many, 0 },
   { "bans", t_bans, T_SWEEP },

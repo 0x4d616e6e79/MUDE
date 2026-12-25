@@ -33,36 +33,6 @@ static const admin_command *command_line(size_t i, char out[300])
   return NULL;
 }
 
-static void make_admin(game *g, const char *name)
-{
-  char sql[120];
-  (void)snprintf(sql, sizeof sql, "UPDATE accounts SET level = 100 WHERE name = '%s' COLLATE NOCASE", name);
-  (void)ask_db(g, sql);
-}
-
-/* An admin at the account menu. */
-static void boss(game *g, client *c, const char *name)
-{
-  sign_up(g, c, name);
-  hang_up(g, c);
-  make_admin(g, name);
-  sign_in(g, c, name);
-  CHECK(wait_for(g, c, "Choose 1-5: "));
-}
-
-/* The same in the world, with the character of the same name. */
-static void boss_plays(game *g, client *c, const char *name)
-{
-  boss(g, c, name);
-  enter_new(g, c, name);
-}
-
-static void plays(game *g, client *c, const char *name)
-{
-  sign_up(g, c, name);
-  enter_new(g, c, name);
-}
-
 /* A line that asks nothing: everything is over when the answer is there. */
 static void say_yes(game *g, client *c, const char *line, const char *effect, const char *then)
 {
@@ -1488,6 +1458,50 @@ static void t_closing(void)
   game_close(&g);
 }
 
+/* Which command a word means: a whole name or alias first, then the only one
+ * that begins so. Nobody hears of a command that is not for them. */
+static const struct { const char *line, *player, *admin; } words[] = {
+#define SAME(line, answer) { line, answer, answer }
+#define WHICH "Which command do you mean? Please type more of it."
+#define NONE "Unknown command."
+  SAME("stone", "stone!"), SAME("STONE", "stone!"), SAME("StOnE", "stone!"), SAME("ston", "stone!"), SAME("STON", "stone!"), SAME("   stone", "stone!"), SAME("stone x y", "stone!"),
+  SAME("sto", WHICH), SAME("sto ne", WHICH), SAME("STO", WHICH), SAME("st", WHICH), SAME("s", WHICH), SAME("stop", "stop!"), SAME("hal", "stop!"), SAME("rock", "stone!"), SAME("roc", "stone!"),
+  SAME("sta", "sta!"), SAME("star", "stare!"), SAME("stac", "stack!"), SAME("stare", "stare!"), SAME("stares", NONE), SAME("stone.", NONE), SAME("'stone", NONE), SAME("sto*", NONE), SAME("sto%", NONE),
+  SAME("pil", "pile!"), SAME("pi", "pile!"), SAME("pillow", "pile!"), SAME("xy", "xy!"), SAME("x", "xx!"), SAME("xyz", "xyz!"),
+  { "sec", "second!", WHICH }, { "secr", NONE, "secret!" }, { "secret", NONE, "secret!" }, { "sesame", NONE, "secret!" }, { "sesa", NONE, "secret!" }, { "se", "second!", WHICH },
+  { "@stone", NONE, "There is no such command." }, { "@sto", NONE, "There is no such command." }, SAME("sto@", NONE), SAME("chargen", NONE), SAME("prompt", NONE), SAME("cmd_stone", NONE), SAME("commands/stone", NONE), SAME("stone.lua", NONE),
+  SAME("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NONE), SAME("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NONE), SAME("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NONE)
+#undef SAME
+#undef WHICH
+#undef NONE
+};
+
+static void t_words(void)
+{
+  static const char *const files[][2] = {
+    { "stone", "aliases = { 'rock' }" }, { "stop", "aliases = { 'halt' }" }, { "sta", "" }, { "stare", "" }, { "stack", "" }, { "second", "" },
+    { "secret", "level = 100, aliases = { 'sesame' }" }, { "pile", "aliases = { 'pillow', 'pill' }" }, { "xx", "aliases = { 'x' }" }, { "xy", "" }, { "xyz", "" }
+  };
+  game g;
+  client a, b;
+  size_t i;
+  bag_content(&g);
+  for (i = 0; i < ARRAY_LEN(files); i++) {
+    char name[60], text[200];
+    (void)sprintf(name, "commands/%s.lua", files[i][0]);
+    (void)sprintf(text, "command { %s } function cmd_%s(pc) pc:tell('%s!') end", files[i][1], files[i][0], files[i][0]);
+    write_file(&g, name, text);
+  }
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  plays(&g, &b, "anna");
+  expect(&g, &a, words[test_row()].line, words[test_row()].admin);
+  expect(&g, &b, words[test_row()].line, words[test_row()].player);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
 /* A server that runs for days. */
 static void t_uptime(void)
 {
@@ -2294,6 +2308,7 @@ const test_case suite_admin[] = {
   { "closing", t_closing, T_ROWS(8 * ORDERS) },
   { "late_ban", t_late_ban, T_ROWS(10) },
   { "uptime", t_uptime, T_ROWS(7) },
+  { "words", t_words, T_ROWS(ARRAY_LEN(words)) },
   { "just_ended", t_just_ended, T_ROWS(32) },
   { "orders", t_orders, T_ROWS(ORDERS * ARRAY_LEN(hostile_words)) },
   { "gone", t_gone, T_PLAIN },

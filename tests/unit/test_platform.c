@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "test.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#define link link_in_unistd
+#include <unistd.h>
+#undef link
 
 #include "fault.h"
 #include "platform_file.h"
@@ -184,12 +190,53 @@ static void t_time(void)
   CHECK(time_mono_us() - b >= 1000000);
 }
 
+/* What is no file with a name of its own in the folder is passed over, wherever
+ * it stands among the others, and the names come in order. */
+static err collect(void *ctx, const char *name)
+{
+  strcat(ctx, name);
+  strcat(ctx, " ");
+  return ERR_OK;
+}
+
+static void t_odd_folder(void)
+{
+  static const char *const odd[] = { "dir.lua/", "gone.lua@", "loop.lua@", "pipe.lua|", ".hidden.lua", ".lua", "lua", "x.lua~", "x.lua.bak", "x.LUA", "#x.lua#", "sub/", "out.lua@" };
+  char path[1200], names[2000], want[2000], order[64];
+  const char *dir = test_path("odd");
+  size_t i, n = 0;
+  want[0] = names[0] = 0;
+  CHECK_OK(dir_make(dir));
+  /* Good and odd ones are made in turn, in an order that chance decides: that is mostly how the system lists them. */
+  for (i = 0; i < sizeof order; i++) order[i] = (char)i;
+  for (i = sizeof order - 1; i > 0; i--) { size_t k = (size_t)test_below(i + 1); char x = order[i]; order[i] = order[k]; order[k] = x; }
+  for (i = 0; i < sizeof order; i++) {
+    const unsigned at = (unsigned)order[i];
+    if (at < ARRAY_LEN(odd)) {
+      size_t len = strlen(odd[at]);
+      char kind = odd[at][len - 1];
+      (void)snprintf(path, sizeof path, "%s/%.*s", dir, (int)(strchr("/@|", kind) ? len - 1 : len), odd[at]);
+      if (kind == '/') CHECK(mkdir(path, 0700) == 0);
+      else if (kind == '@') CHECK(symlink(odd[at][0] == 'g' ? "nowhere" : odd[at][0] == 'l' ? "loop.lua" : "/", path) == 0);
+      else if (kind == '|') CHECK(mkfifo(path, 0600) == 0);
+      else CHECK_OK(file_write_all(path, "x", 1));
+    } else {
+      (void)snprintf(path, sizeof path, "%s/good%02u.lua", dir, at);
+      CHECK_OK(file_write_all(path, "x", 1));
+    }
+  }
+  CHECK_OK(dir_each(dir, ".lua", collect, names));
+  for (i = 0; i < sizeof order; i++) if (i >= ARRAY_LEN(odd)) n += (size_t)sprintf(want + n, "good%02u.lua ", (unsigned)i);
+  if (strcmp(names, want) != 0) { fprintf(stderr, "  %s\n", names); CHECK(0); }
+}
+
 const test_case suite_platform[] = {
   { "addresses", t_addresses, T_PLAIN },
   { "sockets", t_sockets, T_SWEEP },
   { "same_port_twice", t_same_port_twice, T_PLAIN },
   { "threads", t_threads, T_SWEEP },
   { "files", t_files, T_SWEEP },
+  { "odd_folder", t_odd_folder, T_ROWS(20) },
   { "random", t_random, T_SWEEP },
   { "time", t_time, T_PLAIN },
   { NULL, NULL, 0 }

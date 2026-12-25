@@ -674,7 +674,29 @@ static void t_checker(void)
   stage_close(&g);
 }
 
+/* The last cell on each side is a part of the world, and the next one is not. */
+static void t_edges(void)
+{
+  static const int32_t limits[3] = { WORLD_XY_LIMIT, WORLD_XY_LIMIT, WORLD_Z_LIMIT };
+  size_t row = test_row(), axis = row / 8, i;
+  int32_t v[3], at[8];
+  cellpos p, to;
+  at[0] = -limits[axis]; at[1] = at[0] + 1; at[2] = limits[axis] - 1; at[3] = at[2] - 1;      /* inside */
+  at[4] = at[0] - 1; at[5] = at[2] + 1; at[6] = -2147483647 - 1; at[7] = 2147483647;          /* outside */
+  for (i = 0; i < 3; i++) v[i] = i == axis ? at[row % 8] : 0;
+  p.x = v[0]; p.y = v[1]; p.z = v[2];
+  CHECK(cell_valid(&p) == (row % 8 < 4));
+  if (row % 8 < 4) {
+    int dir, over = 0;
+    to = cell_of_id(cell_id(ID_TERRAIN, &p));
+    CHECK(cell_same(&p, &to));
+    for (dir = 0; dir < DIR_COUNT; dir++) if (!cell_step(&p, dir, &to)) over++;
+    CHECK_U(over, (row % 8) % 2 ? 0 : axis < 2 ? 3 : 1);
+  }
+}
+
 const test_case suite_world[] = {
+  { "edges", t_edges, T_ROWS(24) },
   { "checker", t_checker, T_ROWS(ARRAY_LEN(lies)) },
   { "ids", t_ids, 0 },
   { "stacks", t_stacks, T_SWEEP },

@@ -47,7 +47,7 @@ static void launch(run *r, const char *words, int how)
     for (fd = 3; fd < 1024; fd++) (void)close(fd);         /* those of the tests that run beside this one, too */
     if (most_files) { l.rlim_cur = l.rlim_max = most_files; (void)setrlimit(RLIMIT_NOFILE, &l); }
     if (most_bytes) { l.rlim_cur = l.rlim_max = most_bytes; (void)setrlimit(RLIMIT_FSIZE, &l); }
-    if (how & NO_HANGUP) (void)signal(SIGHUP, SIG_IGN);
+    (void)signal(SIGHUP, how & NO_HANGUP ? SIG_IGN : SIG_DFL);      /* the tests may run under nohup themselves */
     (void)execv(argv[0], argv);
     _exit(121);
   }

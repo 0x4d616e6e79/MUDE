@@ -274,11 +274,12 @@ static int l_listen(lua_State *L)
 
 /* command { } -------------------------------------------------------------- */
 
-static int command_name_valid(const char *p, size_t n)
+static int command_name_valid(const char *z, size_t n)
 {
+  const unsigned char *p = (const unsigned char *)z;
   size_t i;
   if (n == 0 || n > 32) return 0;
-  for (i = 0; i < n; i++) if (p[i] <= ' ' || p[i] == '@' || p[i] == '{' || p[i] == 127 || (p[i] >= 'A' && p[i] <= 'Z')) return 0;
+  for (i = 0; i < n; i++) if (p[i] <= ' ' || p[i] >= 127 || p[i] == '@' || p[i] == '{' || (p[i] >= 'A' && p[i] <= 'Z')) return 0;
   return 1;
 }
 

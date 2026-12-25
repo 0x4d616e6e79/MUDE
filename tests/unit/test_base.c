@@ -558,6 +558,31 @@ static void t_log_size(void)
   }
 }
 
+/* A line that just fits still goes into the old file. */
+static void t_log_full(void)
+{
+  char path[2][1100];
+  int64_t one;
+  unsigned i;
+  const unsigned lines = 1 + (unsigned)test_row() / 3;
+  const int more = (int)(test_row() % 3) - 1;              /* the limit is a byte short, right, or a byte too much */
+  (void)snprintf(path[0], sizeof path[0], "%s/server.log", test_path("logs"));
+  (void)snprintf(path[1], sizeof path[1], "%s/server.log.1", test_path("logs"));
+  CHECK_OK(log_open(test_path("logs"), 100000, 3));
+  log_info("line %u", 0u);
+  one = file_size(path[0]);
+  CHECK(one > 20);
+  log_set_limits((uint64_t)(one * (int64_t)lines + more), 3);
+  for (i = 1; i < lines; i++) log_info("line %u", i);
+  CHECK(file_exists(path[1]) == (more < 0 && lines > 1));
+  if (more >= 0) {
+    CHECK(file_size(path[0]) == one * (int64_t)lines);
+    log_info("line %u", 9u);
+    CHECK(file_exists(path[1]) && file_size(path[1]) == one * (int64_t)lines && file_size(path[0]) == one);
+  }
+  log_close();
+}
+
 static void t_log_breaks(void)
 {
   static const int kinds[] = { FAULT_FILE, FAULT_ALLOC, FAULT_FILE | FAULT_ALLOC };
@@ -601,6 +626,7 @@ const test_case suite_base[] = {
   { "log_escape", t_log_escape, T_PLAIN },
   { "log_again", t_log_again, T_PLAIN },
   { "log_size", t_log_size, T_PLAIN },
+  { "log_full", t_log_full, T_ROWS(15) },
   { "memory", t_memory, T_SWEEP },
   { "buffer", t_buffer, T_SWEEP },
   { "utf8", t_utf8, T_PLAIN },

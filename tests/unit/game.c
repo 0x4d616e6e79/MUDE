@@ -263,6 +263,36 @@ int wait_either(game *g, client *c, const char *a, const char *b)
   return 0;
 }
 
+void make_admin(game *g, const char *name)
+{
+  char sql[120];
+  (void)snprintf(sql, sizeof sql, "UPDATE accounts SET level = 100 WHERE name = '%s' COLLATE NOCASE", name);
+  (void)ask_db(g, sql);
+}
+
+/* An admin at the account menu. */
+void boss(game *g, client *c, const char *name)
+{
+  sign_up(g, c, name);
+  hang_up(g, c);
+  make_admin(g, name);
+  sign_in(g, c, name);
+  CHECK(wait_for(g, c, "Choose 1-5: "));
+}
+
+/* The same in the world, with the character of the same name. */
+void boss_plays(game *g, client *c, const char *name)
+{
+  boss(g, c, name);
+  enter_new(g, c, name);
+}
+
+void plays(game *g, client *c, const char *name)
+{
+  sign_up(g, c, name);
+  enter_new(g, c, name);
+}
+
 /* Until what was changed is stored and nobody rests in memory any more. */
 void settle(game *g)
 {

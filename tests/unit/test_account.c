@@ -323,6 +323,72 @@ done:
   brake_free(&b);
 }
 
+/* The brake beside a simple description of it, with times just before, at and
+ * after those that matter. */
+static void t_brake_model(void)
+{
+  static const unsigned steps[] = { 0, 0, 0, 0, 1, 59999, 60000, 60001, 119999, 120000, 3599999, 3600000, 7199999, 7200000, 7200001 };
+  static const unsigned waits[] = { 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 60 };
+  static const err ends[] = { ERR_OK, ERR_DENIED, ERR_DENIED, ERR_DENIED, ERR_DENIED, ERR_DENIED, ERR_TIMEOUT, ERR_NOMEM };
+  static const char *const names[] = { "Ann", "Anna", "Bob", "Zoe" };
+  struct { unsigned running, failures; uint64_t last; } m[4];
+  brake b;
+  uint64_t now = 50000000u, wait;
+  unsigned step, i, there;
+  memset(&b, 0, sizeof b);
+  memset(m, 0, sizeof m);
+  for (step = 0; step < 5000; step++) {
+    i = (unsigned)test_below(4);
+    if (test_below(2)) {
+      uint64_t whole, gone;
+      err e;
+      if (!m[i].running && !m[i].failures) m[i].last = now;
+      if (!m[i].running && now - m[i].last >= 7200000) m[i].failures = 0;
+      whole = 60000u * (uint64_t)waits[m[i].failures < ARRAY_LEN(waits) ? m[i].failures : ARRAY_LEN(waits) - 1];
+      gone = now - m[i].last;
+      e = brake_begin(&b, names[i], (int)test_below(2), now, &wait);
+      if (whole > gone) CHECK(e == ERR_DENIED && wait == whole - gone);
+      else if (m[i].running == BRAKE_AT_ONCE) CHECK(e == ERR_BUSY && wait == 0);
+      else { CHECK(e == ERR_OK && wait == 0); m[i].running++; }
+    } else if (m[i].running) {
+      const err e = ends[test_below(ARRAY_LEN(ends))];
+      m[i].running--;
+      if (e == ERR_OK) m[i].failures = 0;
+      if (e == ERR_DENIED) { m[i].failures++; m[i].last = now; }
+      CHECK_U(brake_end(&b, names[i], e, now), m[i].failures);
+    } else if (!m[i].failures) CHECK_U(brake_end(&b, names[i], ERR_DENIED, now), 0);              /* nobody began */
+    now += steps[test_below(ARRAY_LEN(steps))];
+    for (i = there = 0; i < 4; i++) there += m[i].running || m[i].failures;
+    CHECK_U(b.count, there);
+  }
+  brake_free(&b);
+  CHECK_U(b.count, 0);
+}
+
+/* So many names at once that none can be forgotten. */
+static void t_brake_full(void)
+{
+  brake b;
+  uint64_t wait = 9;
+  unsigned i, k;
+  char name[8] = "Aaaaa", first[8] = "";
+  memset(&b, 0, sizeof b);
+  for (i = 0; i < BRAKE_NAMES_MAX; i++) {
+    unsigned v = i;
+    for (k = 0; k < 5; k++) { name[k] = (char)((k ? 'a' : 'A') + v % 26); v /= 26; }
+    if (i == 0) strcpy(first, name);
+    CHECK_OK(brake_begin(&b, name, 0, 1000 + i, &wait));
+  }
+  CHECK(brake_begin(&b, "Newbie", 0, 9000, &wait) == ERR_BUSY && wait == 0);
+  CHECK(brake_begin(&b, "Victim", 1, 9000, &wait) == ERR_BUSY && b.count == BRAKE_NAMES_MAX);
+  CHECK(brake_begin(&b, "Newbie", 0, 90000000u, &wait) == ERR_BUSY);       /* however long they run */
+  CHECK_OK(brake_begin(&b, name, 0, 9000, &wait));         /* who is there already may go on */
+  (void)brake_end(&b, first, ERR_OK, 9000);
+  CHECK_OK(brake_begin(&b, "Newbie", 0, 9000, &wait));     /* room for exactly one */
+  CHECK(brake_begin(&b, "Victim", 1, 9000, &wait) == ERR_BUSY);
+  brake_free(&b);
+}
+
 static void t_brake_sweep(void)
 {
   static const char *const names[] = { "Ann", "Bob", "Zoe" };
@@ -1421,6 +1487,8 @@ const test_case suite_account[] = {
   { "timing", t_timing, T_PLAIN },
   { "secrets", t_secrets, T_PLAIN },
   { "brake", t_brake, T_PLAIN },
+  { "brake_model", t_brake_model, T_ROWS(20) },
+  { "brake_full", t_brake_full, T_PLAIN },
   { "brake_sweep", t_brake_sweep, T_SWEEP },
   { "guesses", t_guesses, T_LONG },
   { "unknown", t_unknown, T_PLAIN },

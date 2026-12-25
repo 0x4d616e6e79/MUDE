@@ -41,6 +41,10 @@ pc *player(game *g, const char *name);
 void bag_content(game *g);
 void write_file(const game *g, const char *name, const char *text);     /* below content */
 void enter_new(game *g, client *c, const char *name);                    /* from the menu */
+void make_admin(game *g, const char *name);
+void boss(game *g, client *c, const char *name);         /* an admin at the account menu */
+void boss_plays(game *g, client *c, const char *name);   /* and in the world */
+void plays(game *g, client *c, const char *name);
 uint64_t total_of(const game *g, const char *object);
 int wait_either(game *g, client *c, const char *a, const char *b);
 /* Until what was changed is stored and nobody rests in memory any more. */

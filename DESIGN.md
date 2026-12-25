@@ -283,7 +283,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 | Path under `content/` | Holds |
 | --- | --- |
 | `objects/*.lua` | One object each: `object { }`, its `listen { }` entries, its handlers |
-| `commands/*.lua` | One command each: `cmd_<name>(pc, args)` and an optional `command { aliases, level, help }` with up to 32 aliases |
+| `commands/*.lua` | One command each: `cmd_<name>(pc, args)` and an optional `command { aliases, level, help }` with up to 32 aliases, which have 1 to 32 visible ASCII characters but no capitals, `@` or `{` |
 | `lib/*.lua` | Shared functions, loaded with `use("lib/combat")` |
 | `maps/*.lua` | Maps for import |
 | `chargen.lua` | Character generation, `migrate(char, from_version)`, and `version`, a number (1 if left out) |
@@ -1358,6 +1358,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | --- | --- |
 | `door` | Each question the server ever asks, from the account name to a menu of a script: some 80 hostile lines, raw telnet, one byte at a time, and a connection that ends in mid-line. Nobody else may notice, nothing secret may reach a log, and nobody becomes an admin |
 | `admin.examples`, `admin.orders` | Every example of `@help` in the real game, where it must work, and every admin command with 16 hostile words in every place |
+| `talk` | Some 670 short talks with the exact answers: what an admin reads after each command and what a visitor reads after each question, mostly after mistakes, and while something else happens. Somebody loses their connection, another admin is faster, time runs out, a script goes away, the configuration file is wrong |
 | `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
 | `bounds` | Every setting just under, at and over its limits and as some other kind of value, in the file and after `@config set`; and a whole server with each setting as low and as high as it goes, where people can play and nothing stored is lost |
 | `wire` | Each of the 256 telnet options: every way to say up to five things about it, broken subnegotiations, clients that answer everything in the same way forever, and random streams compared with a second, simpler parser |

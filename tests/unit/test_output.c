@@ -503,7 +503,40 @@ static void t_colors(void)
   CHECK(!style_parse("", 0, &s) && !style_parse("  ", 2, &s) && !style_parse("on_", 3, &s) && !style_parse("red on_bold", 11, &s));
 }
 
+/* Against a second, simpler way to do it: down first, then to the right, and nothing behind the last. */
+static void t_columns(void)
+{
+  int turn;
+  for (turn = 0; turn < 200; turn++) {
+    char text[40][24], want[4000];
+    cell items[40];
+    size_t count = test_below(41), width = 1 + test_below(100), widest = 1, cols, high, r, c, k = 0, i;
+    buffer b;
+    for (i = 0; i < count; i++) {
+      size_t n = 1 + test_below(width < 20 ? (uint32_t)width : 20u);
+      memset(text[i], 'a' + (int)(i % 26), n);
+      text[i][n] = 0;
+      items[i] = cl(text[i]);
+      if (n > widest) widest = n;
+    }
+    for (cols = 1; (cols + 1) * widest + cols * 2 <= width; cols++) { }
+    for (high = 1; high * cols < count; high++) { }
+    want[0] = 0;
+    for (r = 0; r < high; r++) {
+      if (r) want[k++] = '\n';
+      for (c = 0; c < cols && c * high + r < count; c++) k += (size_t)sprintf(want + k, "%-*s", (int)widest + 2, text[c * high + r]);
+      while (k > 0 && want[k - 1] == ' ') k--;
+      want[k] = 0;
+    }
+    buf_init(&b, MEM_GENERAL, 0);
+    text_columns(&b, items, count, width);
+    if (count == 0) { CHECK_U(b.len, 0); } else expect("columns", &b, want);
+    buf_free(&b);
+  }
+}
+
 const test_case suite_output[] = {
+  { "columns", t_columns, T_ROWS(20) },
   { "plain", t_plain, T_ROWS(ARRAY_LEN(plain)) },
   { "render", t_render, T_PLAIN },
   { "deep_styles", t_deep_styles, T_PLAIN },

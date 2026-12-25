@@ -174,6 +174,45 @@ static void t_supplies(void)
   stage_close(&g);
 }
 
+/* Each byte in an alias: what cannot be typed as the first word is refused. */
+static void t_alias(void)
+{
+  unsigned c;
+  stage g;
+  stage_basic(&g);
+  for (c = (unsigned)test_row() * 16; c < (unsigned)test_row() * 16 + 16; c++) {
+    int good = c > ' ' && c < 127 && c != '@' && c != '{' && !(c >= 'A' && c <= 'Z');
+    char text[120];
+    (void)sprintf(text, "command { aliases = { 'x\\%03uy' } } function cmd_odd() end", c);
+    if (good) { now_loads(&g, "commands/odd.lua", text); continue; }
+    stage_file(&g, "commands/odd.lua", text);
+    not_now(&g, "commands/odd.lua", "cannot be an alias");
+  }
+  stage_close(&g);
+}
+
+/* A library that somebody needs cannot go, wherever it stands among the others. */
+static void t_needed(void)
+{
+  size_t row = test_row(), uses = row / 3 + 1, gone = row % 3, i, n;
+  stage g;
+  char text[400], path[40], why[60];
+  stage_basic(&g);
+  for (i = 0; i < 3; i++) {
+    (void)sprintf(path, "lib/l%lu.lua", UL(i));
+    now_loads(&g, path, "return { n = 1 }");
+  }
+  for (i = n = 0; i < uses; i++) n += (size_t)sprintf(text + n, "local l%lu = use('lib/l%lu') ", UL(i), UL(i));
+  (void)sprintf(text + n, "function cmd_need(pc) pc:tell('need ' .. l0.n) end");
+  now_loads(&g, "commands/need.lua", text);
+  (void)sprintf(path, "lib/l%lu.lua", UL(gone));
+  remove_it(path);
+  (void)sprintf(why, "commands/need.lua: it needs lib/l%lu.lua", UL(gone));
+  if (gone < uses) not_now(&g, path, why); else has_loaded(&g, path);
+  CHECK_TEXT(type(&g, "need"), "need 1");
+  stage_close(&g);
+}
+
 /* Tags --------------------------------------------------------------------- */
 
 static void tagged(stage *g, const char *id, const char *prefix, int count)
@@ -314,6 +353,8 @@ static void t_write_wraps(void)
 }
 
 const test_case suite_loading[] = {
+  { "alias", t_alias, T_ROWS(16) },
+  { "needed", t_needed, T_ROWS(9) },
   { "words", t_words, 0 },
   { "still_needed", t_still_needed, 0 },
   { "library_needed", t_library_needed, 0 },
