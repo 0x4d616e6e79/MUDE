@@ -1,0 +1,764 @@
+#include "test.h"
+
+#include "fault.h"
+#include "world.h"
+
+/* A world to break --------------------------------------------------------- */
+
+enum { COIN, SWORD, BAG, GOBLIN, CLOCK, WALL, FLOOR, OBJECTS };
+static const char *const object_names[OBJECTS] = { "coin", "sword", "bag", "goblin", "clock", "wall", "floor" };
+
+typedef struct place { config cfg; world w; object *o[OBJECTS]; pc player[2]; int open; } place;
+
+static vtable *table1(const char *key, value v)
+{
+  vtable *t = vtable_new(1);
+  if (!t) { val_release(v); return NULL; }
+  t->e[0].key = val_str(str_new(key, strlen(key)));
+  t->e[0].val = v;
+  if (!t->e[0].key.as.s) { vtable_unref(t); return NULL; }
+  return vtable_seal(t) == ERR_OK ? t : NULL;
+}
+
+static err add_listener(place *p, object_def *d, const char *activity, int scope)
+{
+  uint32_t a;
+  listener *grown;
+  err e = activity_add(&p->w, activity, strlen(activity), &a);
+  if (e != ERR_OK) return e;
+  grown = mem_resize(MEM_WORLD, d->listeners, (d->listener_count + 1) * sizeof *grown);
+  if (!grown) return ERR_NOMEM;
+  d->listeners = grown;
+  memset(&grown[d->listener_count], 0, sizeof *grown);
+  grown[d->listener_count].activity = a;
+  grown[d->listener_count].scope = (uint8_t)scope;
+  grown[d->listener_count].fn = (int)d->listener_count;
+  d->listener_count++;
+  return ERR_OK;
+}
+
+static err add_supply(object_def *d, const char *name, uint32_t count)
+{
+  supply *grown = mem_resize(MEM_WORLD, d->supplies, (d->supply_count + 1) * sizeof *grown);
+  if (!grown) return ERR_NOMEM;
+  d->supplies = grown;
+  grown[d->supply_count].object = str_new(name, strlen(name));
+  grown[d->supply_count].mods = NULL;
+  grown[d->supply_count].count = count;
+  if (!grown[d->supply_count].object) return ERR_NOMEM;
+  d->supply_count++;
+  return ERR_OK;
+}
+
+static err define_objects(place *p)
+{
+  int i;
+  err e = ERR_OK;
+  for (i = 0; i < OBJECTS && e == ERR_OK; i++) {
+    object_def d;
+    memset(&d, 0, sizeof d);
+    e = object_add(&p->w, (uint32_t)i + 10, object_names[i], strlen(object_names[i]), &p->o[i]);
+    if (e != ERR_OK) return e;
+    d.tags = tag_bit(&p->w, object_names[i], strlen(object_names[i]), 1, &e);
+    if (e == ERR_OK && i == WALL) { d.base = table1("blocks_move", val_bool(1)); if (!d.base) e = ERR_NOMEM; }
+    if (e == ERR_OK && i == SWORD) { d.max_copies = 9; d.base = table1("a", val_int(3)); if (!d.base) e = ERR_NOMEM; }
+    if (i == BAG) d.owns = CONT_LOCATION;
+    if (i == GOBLIN) {
+      d.owns = CONT_CHARACTER;
+      if (e == ERR_OK) e = add_supply(&d, "coin", 2);
+      if (e == ERR_OK) e = add_supply(&d, "clock", 2);
+    }
+    if (i == CLOCK && e == ERR_OK) e = add_listener(p, &d, "timer", SCOPE_SELF);
+    if (e == ERR_OK) object_define(&p->w, p->o[i], &d);
+    object_def_free(&d);
+  }
+  return e;
+}
+
+static err add_player(place *p, int i, int32_t x, int32_t y)
+{
+  pc *q = &p->player[i];
+  cellpos at;
+  err e;
+  at.x = x;
+  at.y = y;
+  at.z = 0;
+  q->by_id.id = 500u + (unsigned)i;
+  q->name = str_new(i ? "Bob" : "Alice", i ? 3 : 5);
+  if (!q->name) return ERR_NOMEM;
+  e = container_new(&p->w, CONT_CHARACTER, &q->body);
+  return e == ERR_OK ? pc_enter(&p->w, q, &at) : e;
+}
+
+static err paint(void *ctx)
+{
+  place *p = ctx;
+  cellpos at;
+  err e = ERR_OK;
+  at.z = 0;
+  for (at.y = -6; at.y <= 6 && e == ERR_OK; at.y++)
+    for (at.x = -6; at.x <= 6 && e == ERR_OK; at.x++) e = cell_set_terrain(&p->w, &at, p->o[FLOOR], NULL);
+  if (e == ERR_OK) e = add_player(p, 0, 0, 0);
+  if (e == ERR_OK) e = add_player(p, 1, -1, -1);
+  return e;
+}
+
+static void place_close(place *p)
+{
+  int i;
+  char why[200];
+  if (!p->open) return;
+  if (!world_check(&p->w, why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); CHECK(0); }
+  /* Players first: the world does not own them. */
+  for (i = 0; i < 2; i++) {
+    pc *q = &p->player[i];
+    if (q->home) {
+      if (q->prev) q->prev->next = q->next; else q->home->pcs = q->next;
+      if (q->next) q->next->prev = q->prev;
+      idmap_remove(&p->w.pcs, &q->by_id);
+    }
+    str_unref(q->name);
+  }
+  world_free(&p->w);
+}
+
+static err place_open(place *p)
+{
+  err e;
+  memset(p, 0, sizeof *p);
+  config_defaults(&p->cfg);
+  e = world_init(&p->w, &p->cfg);
+  if (e != ERR_OK) return e;
+  p->open = 1;
+  e = define_objects(p);
+  return e == ERR_OK ? world_command(&p->w, 0, 0, paint, p) : e;
+}
+
+static container *cell(place *p, int32_t x, int32_t y)
+{
+  cellpos at;
+  container *c;
+  at.x = x;
+  at.y = y;
+  at.z = 0;
+  return cell_container(&p->w, &at, &c) == ERR_OK ? c : NULL;
+}
+
+static err set_int(world *w, ref **r, const char *key, int64_t n)
+{
+  str *k = str_new(key, strlen(key));
+  value v = val_int(n);
+  err e = k ? ref_set(w, r, k, &v) : ERR_NOMEM;
+  str_unref(k);
+  return e;
+}
+
+static err unset(world *w, ref **r, const char *key)
+{
+  str *k = str_new(key, strlen(key));
+  value v = val_nil();
+  err e = k ? ref_set(w, r, k, &v) : ERR_NOMEM;
+  str_unref(k);
+  return e;
+}
+
+static int64_t get_int(const ref *r, const char *key)
+{
+  const value *v = ref_get(r, key, strlen(key));
+  return v && v->kind == VAL_INT ? v->as.i : -1;
+}
+
+/* One at a time ------------------------------------------------------------ */
+
+static void t_ids(void)
+{
+  int i;
+  static const cellpos edge[] = {
+    { 0, 0, 0 }, { -1, -1, -1 }, { WORLD_XY_LIMIT - 1, WORLD_XY_LIMIT - 1, WORLD_Z_LIMIT - 1 },
+    { -WORLD_XY_LIMIT, -WORLD_XY_LIMIT, -WORLD_Z_LIMIT }, { 31, 32, 5 }, { -32, -33, 5 }
+  };
+  for (i = 0; i < (int)ARRAY_LEN(edge); i++) {
+    unsigned k;
+    for (k = 1; k < 4; k++) {
+      uint64_t id = cell_id(k, &edge[i]);
+      cellpos back = cell_of_id(id);
+      CHECK(ID_KIND(id) == k && cell_same(&back, &edge[i]));
+    }
+  }
+  CHECK(dir_parse("NorthEast", 9) == DIR_NE && dir_parse("u", 1) == DIR_UP && dir_parse("nn", 2) == DIR_NONE);
+  CHECK(dir_parse("", 0) == DIR_NONE && dir_parse("northnorthnorth", 15) == DIR_NONE && dir_parse("n\0", 2) == DIR_NONE);
+  for (i = 0; i < 10; i++) {
+    cellpos to, back;
+    CHECK(cell_step(&edge[0], i, &to) && cell_step(&to, dir_opposite(i), &back) && cell_same(&back, &edge[0]));
+    CHECK_U(cell_direction(&edge[0], &to), i);
+    CHECK(i >= 8 || cell_distance(&edge[0], &to) == 1);
+    CHECK(!cell_step(&edge[2], DIR_E, &to) && !cell_step(&edge[3], DIR_W, &to) && !cell_step(&edge[2], DIR_UP, &to));
+  }
+}
+
+static void t_stacks(void)
+{
+  place p;
+  world *w = &p.w;
+  container *c;
+  ref *a, *b, *one;
+  undo_mark m;
+  uint64_t id;
+  TRY(place_open(&p), done);
+  c = cell(&p, 1, 1);
+  if (!c) { CHECK(test_sweeping()); goto done; }
+  m = world_begin(w);
+  if (ref_create(w, c, p.o[COIN], NULL, 5, &a) != ERR_OK || ref_create(w, c, p.o[COIN], NULL, 7, &b) != ERR_OK) {
+    CHECK(test_sweeping());
+    world_rollback(w, m);
+    goto done;
+  }
+  CHECK(a->count == 5 && b->count == 7 && c->refs == 2);      /* not while the command runs */
+  id = a->by_id.id;
+  world_commit(w, m);
+  a = world_ref(w, id);
+  CHECK(c->refs == 1 && c->first->count == 12);
+  a = c->first;
+  m = world_begin(w);
+  /* A change to a stack takes one copy off it. */
+  one = a;
+  if (set_int(w, &one, "a", 1) != ERR_OK) { CHECK(test_sweeping()); world_rollback(w, m); goto done; }
+  CHECK(one != a && one->count == 1 && a->count == 11 && get_int(one, "a") == 1 && get_int(a, "a") == -1);
+  CHECK(ref_split(w, one, 1, &b) == ERR_ARG && ref_split(w, a, 0, &b) == ERR_ARG && ref_split(w, a, 11, &b) == ERR_ARG);
+  if (unset(w, &one, "a") != ERR_OK) { CHECK(test_sweeping()); world_rollback(w, m); goto done; }
+  CHECK(one->mods == NULL);
+  world_commit(w, m);
+  CHECK(c->refs == 1 && c->first->count == 12);
+  CHECK_U(p.o[COIN]->ref_total, 12);
+done:
+  place_close(&p);
+}
+
+static void t_overflow(void)
+{
+  place p;
+  world *w = &p.w;
+  container *c;
+  ref *a, *b;
+  undo_mark m;
+  CHECK_OK(place_open(&p));
+  m = world_begin(w);
+  c = cell(&p, 1, 1);
+  CHECK_OK(ref_create(w, c, p.o[COIN], NULL, UINT32_MAX, &a));
+  CHECK_OK(ref_create(w, c, p.o[COIN], NULL, 2, &b));
+  CHECK(ref_create(w, c, p.o[COIN], NULL, (uint64_t)UINT32_MAX + 1, &b) == ERR_ARG);
+  CHECK(ref_create(w, c, p.o[COIN], NULL, 0, &b) == ERR_ARG);
+  CHECK(ref_create(w, c, p.o[SWORD], NULL, 10, &b) == ERR_FULL);
+  CHECK_OK(ref_create(w, c, p.o[SWORD], NULL, 9, &b));
+  CHECK(ref_create(w, c, p.o[SWORD], NULL, 1, &b) == ERR_FULL);
+  world_commit(w, m);
+  CHECK(c->refs == 3 && p.o[COIN]->ref_total == (uint64_t)UINT32_MAX + 2);
+  place_close(&p);
+}
+
+static void t_nesting(void)
+{
+  place p;
+  world *w = &p.w;
+  ref *bag[9], *extra;
+  undo_mark m;
+  int i;
+  CHECK_OK(place_open(&p));
+  m = world_begin(w);
+  CHECK_OK(ref_create(w, cell(&p, 0, 0), p.o[BAG], NULL, 1, &bag[0]));
+  for (i = 1; i < 8; i++) CHECK_OK(ref_create(w, bag[i - 1]->owns, p.o[BAG], NULL, 1, &bag[i]));
+  CHECK(ref_create(w, bag[7]->owns, p.o[BAG], NULL, 1, &extra) == ERR_DEPTH);
+  CHECK_OK(ref_create(w, bag[7]->owns, p.o[COIN], NULL, 1, &extra));
+  CHECK(ref_move(w, bag[0], bag[0]->owns) == ERR_DEPTH);
+  CHECK(ref_move(w, bag[0], bag[3]->owns) == ERR_DEPTH);
+  CHECK(ref_move(w, bag[2], bag[7]->owns) == ERR_DEPTH);
+  CHECK_OK(ref_create(w, cell(&p, 1, 0), p.o[BAG], NULL, 1, &extra));
+  CHECK(ref_move(w, bag[0], extra->owns) == ERR_DEPTH);           /* nine deep */
+  CHECK_OK(ref_move(w, bag[1], extra->owns));
+  CHECK_OK(ref_delete(w, extra));
+  world_commit(w, m);
+  CHECK_U(p.o[BAG]->ref_total, 1);
+  CHECK_U(p.o[COIN]->ref_total, 0);
+  place_close(&p);
+}
+
+static void t_undo_all(void)
+{
+  place p;
+  world *w = &p.w;
+  container *c;
+  ref *g, *r;
+  undo_mark m, inner;
+  cellpos here;
+  chunk *ch;
+  CHECK_OK(place_open(&p));
+  here.x = 2;
+  here.y = 2;
+  here.z = 0;
+  m = world_begin(w);
+  c = cell(&p, 2, 2);
+  CHECK_OK(ref_create(w, c, p.o[GOBLIN], NULL, 1, &g));
+  world_commit(w, m);
+  /* Two coins in one stack, and two clocks that merged when the command ended. */
+  CHECK(g->owns && g->owns->refs == 2 && g->owns->owner == g);
+  m = world_begin(w);
+  CHECK_OK(ref_timer(w, &g, 99));
+  inner = world_begin(w);
+  CHECK_OK(ref_delete(w, g));
+  CHECK(world_ref(w, g->by_id.id) == NULL && timer_first(w) == NULL);
+  world_rollback(w, inner);
+  CHECK(world_ref(w, g->by_id.id) == g && timer_first(w) == g && g->owns->refs == 2);
+  CHECK_OK(ref_move(w, g, cell(&p, 3, 3)));
+  CHECK_OK(ref_replace(w, g, p.o[BAG], NULL, &r));
+  CHECK_OK(cell_set_terrain(w, &here, p.o[WALL], NULL));
+  CHECK_OK(cell_terrain_ref(w, &here, &r));
+  CHECK_OK(set_int(w, &r, "a", 5));
+  CHECK_OK(ref_timer(w, &r, 5));
+  CHECK_OK(cell_set_terrain(w, &here, p.o[FLOOR], NULL));
+  CHECK_OK(cell_set_region(w, &here, p.o[COIN]));
+  CHECK_OK(pc_move(w, &p.player[0], &here));
+  facts_clear(w);
+  world_rollback(w, m);
+  c = cell(&p, 2, 2);
+  g = c->first;
+  CHECK(g && g->obj == p.o[GOBLIN] && g->due_ms == 0 && g->owns->refs == 2 && c->refs == 1);
+  CHECK_OK(chunk_get(w, &here, &ch));
+  CHECK(cell_terrain(w, ch, chunk_index(&here)) == p.o[FLOOR] && !cell_region(w, ch, chunk_index(&here)));
+  CHECK(p.player[0].at.x == 0 && p.o[WALL]->ref_total == 0 && p.o[COIN]->ref_total == 2);
+  CHECK_U(p.o[FLOOR]->ref_total, 13 * 13);
+  place_close(&p);
+}
+
+static void t_spawner(void)
+{
+  place p;
+  world *w = &p.w;
+  ref *s, *g, *c1, *c2;
+  undo_mark m;
+  CHECK_OK(place_open(&p));
+  m = world_begin(w);
+  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[CLOCK], NULL, 1, &s));
+  CHECK_OK(ref_spawn(w, s, p.o[GOBLIN], NULL, &g));
+  CHECK_OK(ref_spawn(w, s, p.o[COIN], NULL, &c1));
+  CHECK_OK(ref_spawn(w, s, p.o[COIN], NULL, &c2));
+  world_commit(w, m);
+  CHECK(s->spawned == 3 && c1->count == 1 && c2->count == 1);       /* spawned copies do not stack */
+  m = world_begin(w);
+  CHECK_OK(ref_move(w, c1, g->owns));
+  CHECK_U(s->spawned, 3);
+  CHECK_OK(ref_move(w, c2, p.player[0].body));
+  CHECK_U(s->spawned, 2);
+  CHECK_OK(ref_delete(w, g));                                       /* with the coin inside */
+  CHECK_U(s->spawned, 0);
+  world_rollback(w, m);
+  CHECK_U(s->spawned, 3);
+  m = world_begin(w);
+  CHECK_OK(ref_delete(w, s));
+  CHECK_OK(ref_delete(w, g));
+  world_commit(w, m);
+  place_close(&p);
+}
+
+static void t_objects(void)
+{
+  place p;
+  object *o;
+  uint64_t bits = 0;
+  int i;
+  char name[8];
+  err e;
+  object_def old;
+  CHECK_OK(place_open(&p));
+  CHECK(object_add(&p.w, 10, "other", 5, &o) == ERR_EXISTS && object_add(&p.w, 90, "coin", 4, &o) == ERR_EXISTS);
+  CHECK(object_add(&p.w, 90, "Bad", 3, &o) == ERR_ARG && object_add(&p.w, 90, "", 0, &o) == ERR_ARG);
+  CHECK(object_add(&p.w, 90, "a-b", 3, &o) == ERR_ARG && object_add(&p.w, 0, "zero", 4, &o) == ERR_ARG);
+  for (i = 0; i < 80; i++) {
+    uint64_t b;
+    sprintf(name, "t%d", i);
+    b = tag_bit(&p.w, name, strlen(name), 1, &e);
+    CHECK((b == 0) == (i + OBJECTS >= 64) && (b & bits) == 0);
+    if (!b) CHECK(e == ERR_FULL);
+    bits |= b;
+  }
+  CHECK(object_delete(&p.w, p.o[COIN]) == ERR_BUSY);
+  object_undefine(&p.w, p.o[COIN], &old);
+  object_def_free(&old);
+  CHECK_OK(object_delete(&p.w, p.o[COIN]));
+  CHECK(object_find(&p.w, "coin", 4) == NULL);
+  object_undefine(&p.w, p.o[FLOOR], &old);
+  object_def_free(&old);
+  CHECK(object_delete(&p.w, p.o[FLOOR]) == ERR_BUSY);              /* cells are made of it */
+  place_close(&p);
+}
+
+/* The model ---------------------------------------------------------------- */
+
+/* A second, much simpler world: flat arrays, copied whole to undo. */
+enum { REFS = 200, CONTS = 210, KEYS = 3, NONE = -99 };
+
+typedef struct mref {
+  uint64_t id, in, owns, due, by;
+  uint32_t count, spawned;
+  int obj, v[KEYS];
+} mref;
+typedef struct mcont { uint64_t id, owner; int refs, fixed; } mcont;
+typedef struct model { mref r[REFS]; mcont c[CONTS]; int refs, conts; } model;
+
+static const char *const keys[KEYS] = { "a", "b", "c" };
+
+static mref *m_ref(model *m, uint64_t id) { int i; for (i = 0; i < m->refs; i++) if (m->r[i].id == id) return &m->r[i]; return NULL; }
+static mcont *m_cont(model *m, uint64_t id) { int i; for (i = 0; i < m->conts; i++) if (m->c[i].id == id) return &m->c[i]; return NULL; }
+
+static int m_level(model *m, uint64_t id)
+{
+  int n = 0;
+  mcont *c = m_cont(m, id);
+  while (c->owner) { c = m_cont(m, m_ref(m, c->owner)->in); n++; }
+  return n;
+}
+
+static int m_height(model *m, uint64_t id)
+{
+  int i, most = 0;
+  for (i = 0; i < m->refs; i++) if (m->r[i].in == id && m->r[i].owns) { int h = m_height(m, m->r[i].owns); if (h > most) most = h; }
+  return most + 1;
+}
+
+static int m_inside(model *m, uint64_t id, uint64_t ref_id)
+{
+  mcont *c = m_cont(m, id);
+  for (; c->owner; c = m_cont(m, m_ref(m, c->owner)->in)) if (c->owner == ref_id) return 1;
+  return 0;
+}
+
+static uint64_t m_total(const model *m, int obj)
+{
+  uint64_t n = 0;
+  int i;
+  for (i = 0; i < m->refs; i++) if (m->r[i].obj == obj) n += m->r[i].count;
+  return n;
+}
+
+/* Learns about a copy the world made, and everything that came with it. */
+static void m_learn(model *m, place *p, const ref *r, int obj, uint32_t count)
+{
+  mref *x;
+  const ref *in;
+  int k;
+  CHECK(m->refs < REFS && r->count == count && r->obj == p->o[obj] && !m_ref(m, r->by_id.id));
+  x = &m->r[m->refs++];
+  memset(x, 0, sizeof *x);
+  x->id = r->by_id.id;
+  x->in = r->in->by_id.id;
+  x->obj = obj;
+  x->count = count;
+  for (k = 0; k < KEYS; k++) x->v[k] = NONE;
+  m_cont(m, x->in)->refs++;
+  if (obj != BAG && obj != GOBLIN) { CHECK(!r->owns); return; }
+  CHECK(r->owns && m->conts < CONTS);
+  x->owns = r->owns->by_id.id;
+  m->c[m->conts].id = x->owns;
+  m->c[m->conts].owner = x->id;
+  m->c[m->conts].refs = m->c[m->conts].fixed = 0;
+  m->conts++;
+  CHECK_U(r->owns->refs, obj == GOBLIN ? 3 : 0);
+  for (in = r->owns->first; in; in = in->next) m_learn(m, p, in, in == r->owns->first ? COIN : CLOCK, in == r->owns->first ? 2 : 1);
+}
+
+static void m_forget(model *m, uint64_t id)
+{
+  mref *x = m_ref(m, id), copy = *x, *s;
+  int i;
+  if (copy.owns) {
+    for (i = 0; i < m->refs;) if (m->r[i].in == copy.owns) { m_forget(m, m->r[i].id); i = 0; } else i++;
+    for (i = 0; m->c[i].id != copy.owns; i++) { }
+    m->c[i] = m->c[--m->conts];
+  }
+  m_cont(m, copy.in)->refs--;
+  if (copy.by && (s = m_ref(m, copy.by)) != NULL && s->spawned) s->spawned--;
+  x = m_ref(m, id);
+  *x = m->r[--m->refs];
+}
+
+static int m_plain(const mref *x) { return !x->owns && !x->due && !x->by && !x->spawned; }
+
+/* After a commit, equal stacks must have merged, and nothing else changed. */
+static void m_merge(model *m, world *w)
+{
+  int i, k, j;
+  for (i = 0; i < m->refs; i++) {
+    mref *x = &m->r[i], *to = NULL;
+    if (world_ref(w, x->id)) continue;
+    CHECK(m_plain(x));
+    for (k = 0; k < m->refs; k++) {
+      mref *y = &m->r[k];
+      if (y == x || y->in != x->in || y->obj != x->obj || !m_plain(y) || !world_ref(w, y->id)) continue;
+      for (j = 0; j < KEYS && x->v[j] == y->v[j]; j++) { }
+      if (j == KEYS) to = y;
+    }
+    CHECK(to != NULL);
+    to->count += x->count;
+    m_cont(m, x->in)->refs--;
+    *x = m->r[--m->refs];
+    i = -1;
+  }
+}
+
+static void compare(model *m, place *p)
+{
+  world *w = &p->w;
+  int i, k;
+  char why[200];
+  if (!world_check(w, why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); CHECK(0); }
+  for (i = 0; i < m->conts; i++) {
+    container *c = world_container(w, m->c[i].id);
+    CHECK_U(c ? c->refs : 0, m->c[i].refs);
+    if (!m->c[i].fixed) CHECK(c && c->owner && c->owner->by_id.id == m->c[i].owner);
+  }
+  for (i = 0; i < m->refs; i++) {
+    const mref *x = &m->r[i];
+    const ref *r = world_ref(w, x->id);
+    CHECK(r != NULL);
+    CHECK(r->in->by_id.id == x->in && (r->owns ? r->owns->by_id.id : 0) == x->owns);
+    CHECK(r->count == x->count && r->due_ms == x->due && r->spawned == x->spawned && r->spawner_id == x->by);
+    CHECK(r->obj == p->o[x->obj]);
+    for (k = 0; k < KEYS; k++) {
+      const value *v = vtable_get(r->mods, keys[k], 1);
+      CHECK((v ? (int)v->as.i : NONE) == x->v[k]);
+    }
+  }
+  for (i = 0; i < FLOOR; i++) CHECK_U(p->o[i]->ref_total, m_total(m, i));
+  CHECK_U(w->refs.count, m->refs);
+}
+
+static mref *any_ref(model *m) { return m->refs ? &m->r[test_below((uint64_t)m->refs)] : NULL; }
+
+static unsigned long operations;
+
+/* One random operation on both. The model says what the answer must be. */
+static void random_op(model *m, place *p)
+{
+  world *w = &p->w;
+  undo_mark mark = world_begin(w);
+  mref *x = any_ref(m);
+  mcont *c = &m->c[test_below((uint64_t)m->conts)];
+  uint64_t cid = c->id;
+  container *in = world_container(w, cid);
+  ref *r = x ? world_ref(w, x->id) : NULL, *made = NULL;
+  int refs_max = (int)w->cfg->v[CFG_OBJ_REFS_MAX], nest_max = (int)w->cfg->v[CFG_OBJ_NEST_MAX];
+  int what = (int)test_below(12), obj = (int)test_below(CLOCK + 1);
+  err want = ERR_OK, got = ERR_OK;
+  if (!in) {
+    cellpos at = cell_of_id(cid);
+    err e = cell_container(w, &at, &in);
+    if (e != ERR_OK) { CHECK(e == ERR_NOMEM); world_rollback(w, mark); w->doom = e; return; }
+  }
+  if (what > 2 && !r) what = 0;
+  if (m->refs > REFS - 40 && what <= 2) what = 3;
+  switch (what) {
+    case 0: case 1: case 2: {                                      /* create */
+      uint32_t n = (uint32_t)test_below(4);
+      int alone = obj == BAG || obj == GOBLIN || obj == CLOCK, room = refs_max - c->refs, lev = m_level(m, cid);
+      const ref *next;
+      uint32_t i;
+      if (n == 0) want = ERR_ARG;
+      else if (obj == SWORD && m_total(m, SWORD) + n > 9) want = ERR_FULL;
+      else if ((obj == BAG || obj == GOBLIN) && lev + 1 > nest_max) want = ERR_DEPTH;
+      else if ((alone ? (int)n : 1) > room) want = ERR_FULL;
+      got = ref_create(w, in, p->o[obj], NULL, n, &made);
+      if (got == ERR_OK) for (i = 0, next = made; i < (alone ? n : 1); i++, next = next->next) m_learn(m, p, next, obj, alone ? 1 : n);
+      break;
+    }
+    case 3: got = ref_delete(w, r); m_forget(m, x->id); break;
+    case 4: case 5: case 6:                                         /* move */
+      if (x->in == cid) { got = ref_move(w, r, in); break; }
+      if (x->owns && m_inside(m, cid, x->id)) want = ERR_DEPTH;
+      else if (x->owns && m_level(m, cid) + m_height(m, x->owns) > nest_max) want = ERR_DEPTH;
+      else if (c->refs >= refs_max) want = ERR_FULL;
+      got = ref_move(w, r, in);
+      if (got == ERR_OK) {
+        uint64_t root = cid;
+        m_cont(m, x->in)->refs--;
+        c->refs++;
+        x->in = cid;
+        while (m_cont(m, root)->owner) root = m_ref(m, m_cont(m, root)->owner)->in;
+        if (m_cont(m, root)->fixed == 2 && x->by) {                 /* a player took it */
+          mref *s = m_ref(m, x->by);
+          if (s && s->spawned) s->spawned--;
+          x->by = 0;
+        }
+      }
+      break;
+    case 7: {                                                       /* split */
+      uint32_t n = (uint32_t)test_below(4);
+      if (n == 0 || n >= x->count) want = ERR_ARG;
+      else if (m_cont(m, x->in)->refs >= refs_max) want = ERR_FULL;
+      got = ref_split(w, r, n, &made);
+      if (got == ERR_OK) {
+        int k;
+        x->count -= n;
+        m_learn(m, p, made, x->obj, n);
+        for (k = 0; k < KEYS; k++) m->r[m->refs - 1].v[k] = x->v[k];
+      }
+      break;
+    }
+    case 8: case 9: {                                               /* set and unset */
+      int k = (int)test_below(KEYS), v = test_below(3) ? (int)test_below(4) : NONE, k2, used = 0;
+      int base = x->obj == SWORD && k == 0 ? 3 : NONE, store = v == base ? NONE : v, now = x->v[k] == NONE ? base : x->v[k];
+      int same = v == now || (v == NONE && x->v[k] == NONE);
+      str *key = str_new(keys[k], 1);
+      value val = v == NONE ? val_nil() : val_int(v);
+      for (k2 = 0; k2 < KEYS; k2++) used += x->v[k2] != NONE;
+      if (!same && store != NONE && x->v[k] == NONE && used >= 2) want = ERR_LIMIT;
+      else if (!same && x->count > 1 && m_cont(m, x->in)->refs >= refs_max) want = ERR_FULL;
+      made = r;
+      got = key ? ref_set(w, &made, key, &val) : ERR_NOMEM;
+      str_unref(key);
+      if (got == ERR_OK && !same) {
+        mref *y = x;
+        CHECK((made != r) == (x->count > 1));
+        if (made != r) {
+          int j;
+          x->count--;
+          m_learn(m, p, made, x->obj, 1);
+          y = &m->r[m->refs - 1];
+          for (j = 0; j < KEYS; j++) y->v[j] = x->v[j];
+        }
+        y->v[k] = store;
+      }
+      break;
+    }
+    case 10: {                                                      /* timers */
+      uint64_t due = test_below(4) ? 1 + test_below(1000) : 0;
+      int same = due == 0 && x->due == 0;
+      if (!same && x->count > 1 && m_cont(m, x->in)->refs >= refs_max) want = ERR_FULL;
+      made = r;
+      got = ref_timer(w, &made, due);
+      if (got == ERR_OK && !same) {
+        if (made != r) {
+          int j;
+          x->count--;
+          m_learn(m, p, made, x->obj, 1);
+          for (j = 0; j < KEYS; j++) m->r[m->refs - 1].v[j] = x->v[j];
+          x = &m->r[m->refs - 1];
+        }
+        x->due = due;
+      }
+      break;
+    }
+    default:                                                        /* spawn a coin */
+      if (x->count > 1 || m_cont(m, x->in)->refs >= refs_max) { want = x->count > 1 ? ERR_OK : ERR_FULL; if (x->count > 1) break; }
+      got = ref_spawn(w, r, p->o[COIN], NULL, &made);
+      if (got == ERR_OK) {
+        uint64_t id = x->id;
+        x->spawned++;
+        m_learn(m, p, made, COIN, 1);
+        m->r[m->refs - 1].by = id;
+      }
+      break;
+  }
+  operations++;
+  if (got == ERR_NOMEM) { world_rollback(w, mark); w->doom = ERR_NOMEM; return; }
+  if (got != want) fprintf(stderr, "  operation %d: got %s, expected %s\n", what, err_text(got), err_text(want));
+  CHECK(got == want);
+  if (got == ERR_OK) world_commit(w, mark); else world_rollback(w, mark);
+}
+
+static void run_model(unsigned long wanted, int faults)
+{
+  static model m, saved, inner_saved;
+  static const int spots[][2] = { { 0, 0 }, { 1, 1 }, { -1, -1 }, { -5, 4 } };
+  place p;
+  int i, round;
+  unsigned undone = 0;
+  CHECK_OK(place_open(&p));
+  p.cfg.v[CFG_OBJ_REFS_MAX] = 12;
+  p.cfg.v[CFG_OBJ_NEST_MAX] = 4;
+  p.cfg.v[CFG_OBJ_MODS_MAX] = 2;
+  memset(&m, 0, sizeof m);
+  for (i = 0; i < 4; i++) {
+    cellpos at;
+    at.x = spots[i][0];
+    at.y = spots[i][1];
+    at.z = 0;
+    m.c[m.conts].id = cell_id(ID_CELL, &at);
+    m.c[m.conts++].fixed = 1;
+  }
+  for (i = 0; i < 2; i++) { m.c[m.conts].id = p.player[i].body->by_id.id; m.c[m.conts++].fixed = 2; }
+  for (round = 0; operations < wanted; round++) {
+    undo_mark outer = world_begin(&p.w);
+    int n = 1 + (int)test_below(12), k;
+    saved = m;
+    p.w.doom = ERR_OK;
+    if (faults) fault_arm(FAULT_ALLOC, 1 + test_below(60));
+    for (i = 0; i < n && p.w.doom == ERR_OK; i++) {
+      if (test_below(4)) { random_op(&m, &p); continue; }
+      {
+        undo_mark inner = world_begin(&p.w);
+        int keep = (int)test_below(2);
+        inner_saved = m;
+        for (k = 0; k < 4 && p.w.doom == ERR_OK; k++) random_op(&m, &p);
+        if (keep && p.w.doom == ERR_OK) world_commit(&p.w, inner);
+        else { world_rollback(&p.w, inner); m = inner_saved; }
+      }
+    }
+    if (faults) fault_arm(FAULT_ALLOC, 0);
+    facts_clear(&p.w);
+    if (p.w.doom == ERR_OK && test_below(5)) { world_commit(&p.w, outer); m_merge(&m, &p.w); }
+    else { world_rollback(&p.w, outer); m = saved; undone++; }
+    if (round % 16 == 0 || faults) compare(&m, &p);
+  }
+  CHECK(undone > 0);
+  compare(&m, &p);
+  place_close(&p);
+}
+
+/* --repeat 40 makes the ten million of step 4, each run with its own seed. */
+static void t_random_ops(void) { run_model(250000, 0); }
+static void t_random_faults(void) { run_model(50000, 1); }
+
+/* Timers ------------------------------------------------------------------- */
+
+static void t_timers(void)
+{
+  place p;
+  world *w = &p.w;
+  int i, live = 0;
+  ref *r;
+  uint64_t last = 0;
+  undo_mark m;
+  CHECK_OK(place_open(&p));
+  m = world_begin(w);
+  for (i = 0; i < 900; i++) CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[CLOCK], NULL, 1, &r));
+  for (i = 0; i < 20000; i++) {
+    ref *any = cell(&p, 1, 1)->first;
+    int skip = (int)test_below(20);
+    uint64_t due = test_below(3) ? 1 + test_below(50) : 0;
+    while (skip-- && any->next) any = any->next;
+    live += (due != 0) - (any->due_ms != 0);
+    CHECK_OK(ref_timer(w, &any, due));
+  }
+  while ((r = timer_first(w)) != NULL) {
+    CHECK(r->due_ms >= last);
+    last = r->due_ms;
+    CHECK_OK(ref_timer(w, &r, 0));
+    live--;
+  }
+  CHECK_U(live, 0);
+  world_commit(w, m);
+  place_close(&p);
+}
+
+const test_case suite_world[] = {
+  { "ids", t_ids, 0 },
+  { "stacks", t_stacks, T_SWEEP },
+  { "overflow", t_overflow, 0 },
+  { "nesting", t_nesting, 0 },
+  { "undo_all", t_undo_all, 0 },
+  { "spawner", t_spawner, 0 },
+  { "objects", t_objects, 0 },
+  { "timers", t_timers, 0 },
+  { "random_ops", t_random_ops, 0 },
+  { "random_faults", t_random_faults, 0 },
+  { NULL, NULL, 0 }
+};

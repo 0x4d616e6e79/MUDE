@@ -18,6 +18,7 @@
 #include "fault.h"
 #include "memory.h"
 #include "platform_time.h"
+#include "random.h"
 
 #define SUITE(name) extern const test_case suite_##name[];
 #include "suites.h"
@@ -107,6 +108,7 @@ typedef struct job {
   const char *suite;
   const test_case *t;
   unsigned long fault_at;
+  unsigned long seed;                /* each repeat has its own */
   uint64_t deadline;
   int timed_out;
   int err_fd;
@@ -119,7 +121,8 @@ static void child(const job *j)
   uint64_t before;
   size_t i;
   /* The same test gets the same numbers whichever others are run. */
-  rng = seed;
+  seed = j->seed;
+  rng = hash_u64(seed);
   for (i = 0; j->t->name[i]; i++) rng = rng * 31u + (unsigned char)j->t->name[i];
   before = mem_blocks();
   sweeping = j->fault_at != 0;
@@ -226,7 +229,8 @@ int main(int argc, char **argv)
   uint64_t t0 = time_mono_ms();
 
   runner_pid = getpid();
-  seed = (unsigned long)time_wall_sec();
+  /* Room for repeats to count up from it, and different in runs side by side. */
+  seed = ((unsigned long)time_wall_sec() % 1000000u * 100000u + (unsigned long)getpid() % 100000u) * 1000u;
   for (i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc && nfilters < 16) filters[nfilters++] = argv[++i];
     else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = strtoul(argv[++i], NULL, 10);
@@ -271,6 +275,7 @@ int main(int argc, char **argv)
       running[nrunning].suite = suites[si].name;
       running[nrunning].t = t;
       running[nrunning].fault_at = sweep ? next_fault++ : 0;
+      running[nrunning].seed = seed + rep;
       if (!start(&running[nrunning], (t->flags & T_HANGS) ? 1000u : (t->flags & T_LONG) ? 600000u : 60000u))
         return 2;
       nrunning++;
@@ -311,6 +316,7 @@ int main(int argc, char **argv)
       } else {
         failed++;
         printf("FAIL  %s.%s: %s\n", running[k].suite, running[k].t->name, r.why);
+        printf("  replay with --seed %lu\n", running[k].seed);
         if (running[k].fault_at) printf("  (sweep, fault at call %lu)\n", running[k].fault_at);
         show_output(running[k].err_fd);
       }

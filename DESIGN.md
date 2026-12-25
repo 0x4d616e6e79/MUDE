@@ -100,7 +100,7 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db` | SQLite, save batches, writer thread, backups |
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `ratelimit` | Bytes in, safe text out |
-| World | `object`, `container`, `chunk`, `world`, `action`, `timer` | Tiles, references, activity |
+| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight` | Tiles, references, activity |
 | People | `account`, `auth`, `audit`, `character`, `chargen` | Who players are |
 | Top | `script_vm`, `script_api`, `admin`, `server`, `main` | Lua, administration, main loop |
 
@@ -124,8 +124,8 @@ Rules:
 
 1. Reads fall through: `sword.damage` is the copy's modifier if it has one, otherwise the object's value.
 2. Plain writes go to the copy. `sword.durability = 9` changes one sword. `sword.base.damage = 12` changes every sword until the object's script is next loaded.
-3. Copies stack. A reference has a `count`. Writing a modifier to a stack first splits off one copy with a new ID. References with the same object and identical modifiers merge when they meet in a container, unless they own a container, have a timer or came from a spawner. Merging happens when the outermost command commits, never while a script is running, so a script never sees a copy it holds disappear into a stack.
-4. Reference and container IDs are 64-bit and never reused. A stale ID is simply not found. IDs with the top bit set are not allocated: they name a map cell directly (its location, or its terrain), so a bare cell needs no record.
+3. Copies stack. A reference has a `count`. Writing a modifier to a stack first splits off one copy with a new ID. References with the same object and identical modifiers merge when they meet in a container, unless they own a container, have a timer, came from a spawner or have spawned something. Merging happens when the outermost command commits, never while a script is running, so a script never sees a copy it holds disappear into a stack.
+4. Reference and container IDs are 64-bit and never reused. A stale ID is simply not found. IDs with either of the top two bits set are not allocated: they name a map cell directly (its location, its terrain or its region), so a bare cell needs no record.
 5. Deleting a reference deletes the container it owns and everything in it.
 6. An object can be deleted only when no reference to it exists anywhere, loaded or not (`ref_total` is zero). A cell whose terrain or region is the object counts as a copy.
 7. An object can set `max_copies`. Creating one more fails.
@@ -1248,7 +1248,7 @@ On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubu
 
 Tests exist to break the code. For every test that confirms normal behavior, write at least three that attack it.
 
-**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them.
+**Runner.** A small C program in `tests/`. Each test runs in its own forked process with a timeout, so a segfault or hang is a reported failure. After every test it checks for leaks, open undo marks and broken containers. Random tests print a seed that replays them; `--repeat n` runs each test n times, every time with the next seed.
 
 **Fault sweep.** `fault` lets a test make the Nth allocation, database call, socket call or thread start fail. The sweep runs a test again and again, failing the first such call, then the second, and so on. Every run must end in a clean error with nothing half-changed.
 

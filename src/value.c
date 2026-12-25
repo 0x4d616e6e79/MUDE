@@ -122,7 +122,7 @@ vtable *vtable_new(size_t count)
   return t;
 }
 
-vtable *vtable_ref(vtable *t) { t->refs++; return t; }
+vtable *vtable_ref(vtable *t) { if (t) t->refs++; return t; }
 
 void vtable_unref(vtable *t)
 {

@@ -65,7 +65,7 @@ void val_measure(const value *v, size_t *bytes, unsigned *depth);
  * entries must stay nil. Sealing sorts; ERR_EXISTS if a key appears twice. */
 vtable *vtable_new(size_t count);
 err vtable_seal(vtable *t);
-vtable *vtable_ref(vtable *t);
+vtable *vtable_ref(vtable *t);                 /* NULL is fine */
 void vtable_unref(vtable *t);                 /* NULL is fine */
 const value *vtable_get(const vtable *t, const char *key, size_t n);   /* t may be NULL */
 const value *vtable_geti(const vtable *t, int64_t key);
