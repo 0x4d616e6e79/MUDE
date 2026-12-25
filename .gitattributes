@@ -1,0 +1,2 @@
+# Inputs for the fuzzer: bytes, not text.
+tests/corpus/** -text -diff

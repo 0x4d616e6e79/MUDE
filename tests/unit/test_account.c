@@ -162,7 +162,7 @@ static void t_hashing(void)
 
 static void t_hash_queue(void)
 {
-  outcome o[80];
+  static outcome o[530];
   auth *a;
   unsigned i, sent = 0, back = 0;
   int round;
@@ -170,7 +170,7 @@ static void t_hash_queue(void)
     CHECK_OK(auth_open(&a, NULL));
     memset(o, 0, sizeof o);
     sent = 0;
-    for (i = 0; i < 80; i++) {
+    for (i = 0; i < 530; i++) {
       auth_job *j = auth_job_new();
       CHECK(j != NULL);
       j->memory_kb = 1024;
@@ -179,9 +179,9 @@ static void t_hash_queue(void)
       j->ctx = &o[i];
       if (auth_send(a, j) == ERR_OK) sent++; else auth_job_free(j);
     }
-    CHECK_U(sent, 64);                                     /* the rest is refused, not kept waiting */
+    CHECK_U(sent, 512);                                    /* the rest is refused, not kept waiting */
     if (round == 0) for (back = 0; back < sent;) back += auth_results(a);
-    auth_close(a);                                         /* with 64 jobs under way, the second time */
+    auth_close(a);                                         /* with 512 jobs under way, the second time */
   }
 }
 
@@ -923,6 +923,86 @@ static void t_migrate(void)
 }
 
 /* Every limit just below, at and above it. */
+/* Passwords in front of the next one: the first takes long, the rest wait for it. */
+static void crowd(game *g, outcome *o, unsigned count)
+{
+  unsigned i;
+  for (i = 0; i < count; i++) {
+    auth_job *j = auth_job_new();
+    CHECK(j != NULL);
+    j->memory_kb = i ? 64 : 65536;
+    j->passes = i ? 1 : 12;
+    j->set = 1;
+    j->done = take_outcome;
+    j->ctx = o;
+    CHECK_OK(auth_send(server_admin(g->v)->hasher, j));
+  }
+}
+
+/* The time to sign in is the visitor's, not the server's. */
+static void t_rush(void)
+{
+  static outcome o;
+  auth *a;
+  game g;
+  client c, d;
+  bag_content(&g);
+  g.cfg.v[CFG_SESSION_LOGIN_SEC] = 60;
+  CHECK_OK(game_open(&g));
+  a = server_admin(g.v)->hasher;
+  sign_up(&g, &c, "persona");
+  client_close(&c);
+  settle(&g);
+  /* Waits far longer than the time there is, and is let in. */
+  arrive(&g, &c);
+  expect(&g, &c, "persona", "Password: ");
+  seconds(&g, 50);
+  crowd(&g, &o, 12);
+  expect(&g, &c, PASS, "this can take a minute");
+  CHECK(auth_waiting(a) > 0);
+  seconds(&g, 300);
+  CHECK(wait_for(&g, &c, "Welcome back, "));
+  client_close(&c);
+  /* The time from before the wait still counts after a wrong password. */
+  arrive(&g, &c);
+  expect(&g, &c, "persona", "Password: ");
+  seconds(&g, 50);
+  crowd(&g, &o, 12);
+  expect(&g, &c, "not the password", "this can take a minute");
+  seconds(&g, 300);
+  CHECK(wait_for(&g, &c, "Account name"));
+  seconds(&g, 13);
+  CHECK(!wait_for(&g, &c, "never") && c.eof && client_saw(&c, "The time to sign in is over."));
+  client_close(&c);
+  /* Sent away because too many wait: all of the time again, but not for ever. */
+  arrive(&g, &c);
+  arrive(&g, &d);
+  expect(&g, &c, "persona", "Password: ");
+  expect(&g, &d, "persona", "Password: ");
+  seconds(&g, 50);
+  crowd(&g, &o, 512);
+  expect(&g, &c, PASS, "The server is busy.");
+  while (auth_waiting(a) > 0) server_round(g.v, 2);
+  seconds(&g, 13);
+  CHECK(!wait_for(&g, &d, "never") && d.eof && client_saw(&d, "The time to sign in is over."));
+  client_read(&c);
+  CHECK(!c.eof);
+  seconds(&g, 50);
+  CHECK(!wait_for(&g, &c, "never") && c.eof && client_saw(&c, "The time to sign in is over."));
+  client_close(&c);
+  client_close(&d);
+  /* Gone while waiting. Nothing is left behind, and the server goes on. */
+  arrive(&g, &c);
+  expect(&g, &c, "persona", "Password: ");
+  crowd(&g, &o, 12);
+  expect(&g, &c, PASS, "this can take a minute");
+  client_close(&c);
+  while (auth_waiting(a) > 0) server_round(g.v, 2);
+  sign_in(&g, &c, "persona");
+  client_close(&c);
+  game_close(&g);
+}
+
 static void t_limits(void)
 {
   game g;
@@ -1187,6 +1267,7 @@ const test_case suite_account[] = {
   { "delete", t_delete, T_PLAIN },
   { "damaged", t_damaged, T_PLAIN },
   { "migrate", t_migrate, T_PLAIN },
+  { "rush", t_rush, T_PLAIN },
   { "limits", t_limits, T_PLAIN },
   { "audit_late", t_audit_late, T_PLAIN },
   { "refused", t_refused, T_PLAIN },

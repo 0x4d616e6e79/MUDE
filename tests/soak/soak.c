@@ -3,7 +3,7 @@
  * line takes to be answered. Fails when the server stops, forgets somebody,
  * answers too late or leaves a damaged database behind.
  *
- *   soak [--server path] [--players n] [--idle n] [--minutes n] [--pause ms] [--seed n]
+ *   soak [--server path] [--players n] [--idle n] [--minutes n] [--pause ms] [--ramp ms] [--seed n]
  */
 #include <signal.h>
 #include <stdio.h>
@@ -20,9 +20,10 @@
 
 #define PLAYERS_MAX 2000
 #define PASSWORD "seven green teapots sing"
-#define RAMP_MS 150u                   /* between two who arrive; hashing a password takes about that long */
 #define LOST_MS 15000u                 /* no answer for so long is a failure */
+#define SIGN_IN_MS 180000u             /* the same for a password, when everybody comes at once */
 #define GOAL_MS 50.0
+#define ANSWER "Unknown command."
 #define BINS 100000u                   /* of 0.1 ms */
 
 typedef struct step { const char *seen, *typed; } step;
@@ -39,16 +40,27 @@ typedef struct person {
   int fd, known, idle, in_code;
   const step *step;                    /* NULL while playing */
   buffer in;
+  size_t typed;                        /* which of the lines */
   uint64_t next_ms, sent_us;           /* sent_us is 0 when nothing is awaited */
   char name[20];
 } person;
 
 static person who[PLAYERS_MAX];
 static net_poll_item items[PLAYERS_MAX];
-static unsigned long bins[BINS + 1], answers, dropped, late, signed_in, hung_up;
-static double slowest;
+typedef struct tally { unsigned long bins[BINS + 1], answers; double slowest; } tally;
+
+static tally all, part;                /* since the start, and since the last report */
+static unsigned long dropped, late, signed_in, hung_up, refused;
 static unsigned port;
 static uint64_t dice;
+
+static void count(tally *y, double ms)
+{
+  size_t bin = (size_t)(ms * 10.0);
+  y->bins[bin < BINS ? bin : BINS]++;
+  y->answers++;
+  if (ms > y->slowest) y->slowest = ms;
+}
 
 static uint64_t below(uint64_t n)
 {
@@ -58,14 +70,29 @@ static uint64_t below(uint64_t n)
   return dice % n;
 }
 
-static const char *something(void)
+/* What people type; the first ones most of the time. */
+static const char *const lines[] = {
+  "look", "n", "s", "e", "w", "north", "south", "east", "west", "map", "search", "inventory",
+  "get all", "drop sword", "get sword", "wield sword", "say Has anybody seen my hat?", "say {red}No.{/}", "attack rat", "attack goblin", "kill man",
+  "open door", "close door", "open north", "look sword", "who", "score", "help", "help look", "search north", "drop all", "get 2 coins", "dance", "get", "look at the \"old man\""
+};
+#define OFTEN 12u
+
+static struct { unsigned long times; double ms, most; } cost[ARRAY_LEN(lines)];
+
+static size_t something(void) { return below(100) < 70 ? below(OFTEN) : OFTEN + below(ARRAY_LEN(lines) - OFTEN); }
+
+static void report_lines(void)
 {
-  static const char *const often[] = { "look", "n", "s", "e", "w", "north", "south", "east", "west", "map", "search", "inventory" };
-  static const char *const things[] = {
-    "get all", "drop sword", "get sword", "wield sword", "say Has anybody seen my hat?", "say {red}No.{/}", "attack rat", "attack goblin", "kill man",
-    "open door", "close door", "open north", "look sword", "who", "score", "help", "help look", "search north", "drop all", "get 2 coins", "dance", "get", "look at the \"old man\""
-  };
-  return below(100) < 70 ? often[below(ARRAY_LEN(often))] : things[below(ARRAY_LEN(things))];
+  size_t i, k, best = 0;
+  puts("The lines that take longest, on average and at most:");
+  for (k = 0; k < 6; k++) {
+    double most = 0;
+    for (i = 0; i < ARRAY_LEN(lines); i++) if (cost[i].times && cost[i].ms / (double)cost[i].times > most) { best = i; most = cost[i].ms / (double)cost[i].times; }
+    if (most <= 0) break;
+    printf("  %-30s %6lu times, %5.1f ms, %5.1f ms\n", lines[best], cost[best].times, most, cost[best].most);
+    cost[best].times = 0;
+  }
 }
 
 static void type(person *p, const char *z)
@@ -94,14 +121,22 @@ static void arrive(person *p)
   p->sent_us = time_mono_us();
 }
 
-static int ends_with(const buffer *b, const char *z)
+static int has(const buffer *b, const char *z)
 {
   size_t n = strlen(z), i;
-  if (b->len < n) return 0;
-  /* The question about a new account's name goes on after what is looked for. */
-  if (strcmp(z, "your account") == 0) { for (i = 0; i + n <= b->len; i++) if (memcmp(b->data + i, z, n) == 0) return 1; return 0; }
-  return memcmp(b->data + b->len - n, z, n) == 0;
+  for (i = 0; i + n <= b->len; i++) if (memcmp(b->data + i, z, n) == 0) return 1;
+  return 0;
 }
+
+static int ends_with(const buffer *b, const char *z)
+{
+  size_t n = strlen(z);
+  /* The question about a new account's name goes on after what is looked for. */
+  if (strcmp(z, "your account") == 0) return has(b, z);
+  return b->len >= n && memcmp(b->data + b->len - n, z, n) == 0;
+}
+
+static void go_on(person *p) { const step *t = p->step++; type(p, t->typed[0] ? t->typed : p->name); }
 
 static uint64_t pause_of(const person *p, uint64_t usual) { uint64_t ms = p->idle ? 300000 : usual; return ms / 2 + below(ms); }
 
@@ -109,8 +144,19 @@ static void on_text(person *p, uint64_t usual)
 {
   if (p->step) {
     const step *t = p->step;
+    /* Too many passwords at once: a person waits a little and begins again where the server does. */
+    if (p->sent_us && has(&p->in, "server is busy") && ends_with(&p->in, ": ") && !ends_with(&p->in, t->seen)) {
+      do p->step--; while (!ends_with(&p->in, p->step->seen));
+      p->sent_us = 0;
+      p->next_ms = time_mono_ms() + 1000 + below(4000);
+      refused++;
+      return;
+    }
+    /* The character still stands in the world, so there is no menu. After "quit" a
+     * prompt means only that something else was seen before the menu came. */
+    if (p->known && t != from_menu && ends_with(&p->in, "> ")) while (t->typed) t++;
     if (!ends_with(&p->in, t->seen)) return;
-    if (t->typed) { p->step++; type(p, t->typed[0] ? t->typed : p->name); return; }
+    if (t->typed) { go_on(p); return; }
     p->step = NULL;
     p->known = 1;
     p->sent_us = 0;
@@ -118,12 +164,13 @@ static void on_text(person *p, uint64_t usual)
     p->next_ms = time_mono_ms() + pause_of(p, usual);
     return;
   }
-  if (!p->sent_us || !ends_with(&p->in, "> ")) return;
+  if (!p->sent_us || !has(&p->in, ANSWER) || !ends_with(&p->in, "> ")) return;
   { double ms = (double)time_since(time_mono_us(), p->sent_us) / 1000.0;
-    size_t bin = (size_t)(ms * 10.0);
-    bins[bin < BINS ? bin : BINS]++;
-    answers++;
-    if (ms > slowest) slowest = ms; }
+    count(&all, ms);
+    count(&part, ms);
+    cost[p->typed].times++;
+    cost[p->typed].ms += ms;
+    if (ms > cost[p->typed].most) cost[p->typed].most = ms; }
   p->sent_us = 0;
   p->next_ms = time_mono_ms() + pause_of(p, usual);
 }
@@ -151,18 +198,22 @@ static void read_from(person *p, uint64_t usual)
 
 static void act(person *p)
 {
+  char line[100];
   uint64_t d = below(1000);
   if (p->fd < 0) { arrive(p); return; }
+  if (p->step) { go_on(p); return; }
   if (d < 3) { hung_up++; hang_up(p, below(90000)); return; }   /* the line breaks; some come back while the character still stands there */
   if (d < 8) { p->step = from_menu; type(p, "quit"); return; }
-  type(p, something());
+  /* Prompts follow what others do as well, but only the typist sees this answer. */
+  (void)snprintf(line, sizeof line, "%s\r\nqqq", lines[p->typed = something()]);
+  type(p, line);
 }
 
-static double quantile(double q)
+static double quantile(const tally *y, double q)
 {
-  unsigned long want = (unsigned long)((double)answers * q), sum = 0;
+  unsigned long want = (unsigned long)((double)y->answers * q), sum = 0;
   size_t i;
-  for (i = 0; i <= BINS; i++) { sum += bins[i]; if (sum > want) break; }
+  for (i = 0; i <= BINS; i++) { sum += y->bins[i]; if (sum > want) break; }
   return (double)i / 10.0;
 }
 
@@ -179,10 +230,10 @@ static long memory_of(pid_t pid)
   return kb;
 }
 
-static void report(uint64_t from_ms, pid_t pid)
+static void report(const tally *y, uint64_t from_ms, pid_t pid)
 {
-  printf("%6lu s: %lu answers, half within %.1f ms, 99%% %.1f, 99.9%% %.1f, slowest %.1f; %lu signed in, %lu hung up, %lu dropped, %lu late; server %ld MB\n",
-         UL(time_since(time_mono_ms(), from_ms) / 1000u), answers, quantile(0.5), quantile(0.99), quantile(0.999), slowest, signed_in, hung_up, dropped, late, memory_of(pid) / 1024);
+  printf("%s%6lu s: %lu answers, half within %.1f ms, 99%% %.1f, 99.9%% %.1f, slowest %.1f; %lu signed in, %lu hung up, %lu dropped, %lu late, %lu asked to wait; server %ld MB\n",
+         y == &all ? "In all, " : "", UL(time_since(time_mono_ms(), from_ms) / 1000u), y->answers, quantile(y, 0.5), quantile(y, 0.99), quantile(y, 0.999), y->slowest, signed_in, hung_up, dropped, late, refused, memory_of(pid) / 1024);
   fflush(stdout);
 }
 
@@ -211,6 +262,7 @@ int main(int argc, char **argv)
   static const char config[] = "build/soak/soak.conf.lua";
   const char *path = "build/release/mud";
   unsigned long players = 100, idle = 0, minutes = 1, usual = 2000, i;
+  unsigned long ramp = 150;             /* ms between two who arrive; hashing a password takes about that long */
   uint64_t from, now, until, told;
   int spare, status, good;
   char text[600], cwd[400];
@@ -223,6 +275,7 @@ int main(int argc, char **argv)
     else if (strcmp(argv[i], "--idle") == 0) idle = v;
     else if (strcmp(argv[i], "--minutes") == 0) minutes = v;
     else if (strcmp(argv[i], "--pause") == 0) usual = v;
+    else if (strcmp(argv[i], "--ramp") == 0) ramp = v;
     else if (strcmp(argv[i], "--seed") == 0) dice ^= v * 0x9e3779b97f4a7c15ul;
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
   }
@@ -239,20 +292,20 @@ int main(int argc, char **argv)
   pid = start(path, config, NULL);
   time_sleep_ms(1500);
   from = told = time_mono_ms();
-  until = from + (players + idle) * RAMP_MS + minutes * 60000u;
+  until = from + (players + idle) * ramp + minutes * 60000u;
   for (i = 0; i < players + idle; i++) {
     person *p = &who[i];
     (void)snprintf(p->name, sizeof p->name, "Soak%c%c%c", (char)('a' + i / 676 % 26), (char)('a' + i / 26 % 26), (char)('a' + i % 26));
     buf_init(&p->in, MEM_GENERAL, 0);
     p->fd = -1;
     p->idle = i >= players;
-    p->next_ms = from + i * RAMP_MS;
+    p->next_ms = from + i * ramp;
   }
   while ((now = time_mono_ms()) < until) {
     if (waitpid(pid, &status, WNOHANG) == pid) { fprintf(stderr, "the server is gone; see build/soak/server.txt\n"); return 1; }
     for (i = 0; i < players + idle; i++) {
       person *p = &who[i];
-      if (p->sent_us && time_since(time_mono_us(), p->sent_us) > LOST_MS * (p->step ? 4000u : 1000u)) {
+      if (p->sent_us && time_since(time_mono_us(), p->sent_us) > (p->step ? SIGN_IN_MS : LOST_MS) * 1000u) {
         fprintf(stderr, "%s got no answer: %.*s\n", p->name, (int)(p->in.len > 300 ? 300 : p->in.len), p->in.data ? p->in.data : "");
         late++;
         hang_up(p, 2000);
@@ -262,13 +315,14 @@ int main(int argc, char **argv)
       items[i].got = 0;
     }
     if (net_poll(items, players + idle, 5) > 0) for (i = 0; i < players + idle; i++) if (who[i].fd >= 0 && items[i].got) read_from(&who[i], usual);
-    if (now - told >= 30000) { report(from, pid); told = now; }
+    if (now - told >= 30000) { report(&part, from, pid); memset(&part, 0, sizeof part); told = now; }
   }
-  report(from, pid);
+  report(&all, from, pid);
+  report_lines();
   (void)kill(pid, SIGTERM);
   good = ended(pid, "the server");
   good &= ended(start(path, config, "--check-db"), "the check of the database");
-  good &= dropped == 0 && late == 0 && answers > 0 && quantile(0.99) <= GOAL_MS;
+  good &= dropped == 0 && late == 0 && all.answers > 0 && quantile(&all, 0.99) <= GOAL_MS;
   puts(good ? "good" : "NOT GOOD");
   return good ? 0 : 1;
 }

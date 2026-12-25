@@ -11,7 +11,7 @@
 #include "queue.h"
 #include "utf8.h"
 
-#define JOBS_MAX 64u
+#define JOBS_MAX 512u                          /* room for everybody at once, as after a restart */
 #define SALT_BYTES 16u
 #define KEY_BYTES 32u
 
@@ -241,6 +241,8 @@ err auth_send(auth *a, auth_job *j)
   if (e == ERR_OK) a->on_its_way++;
   return e == ERR_FULL ? ERR_BUSY : e;
 }
+
+size_t auth_waiting(const auth *a) { return a->on_its_way; }
 
 unsigned auth_results(auth *a)
 {

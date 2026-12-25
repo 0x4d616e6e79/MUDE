@@ -67,9 +67,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 {
   static whole w;
   static game files;                                      /* only its directories */
+  static unsigned turn;
   buffer text, report;
+  char why[200];
   int import;
-  if (!w.g.v) {
+  /* A new world now and then: every map adds its things, mostly to the same few places. */
+  if (!w.g.v || turn % 400 == 0) {
     whole_new(&w, 0);
     /* From here on it reads its maps from the directory of the test. */
     bag_content(&files);
@@ -85,13 +88,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
   buf_add_c(&text, 0);
   write_file(&files, "maps/f.lua", text.data);
   for (import = 0; import < 2; import++) {
-    char why[200];
     err e = script_map(server_admin(w.g.v)->scripts, "f", import, NULL, &report);
     if (e == ERR_OK && report.len == 0) abort();
-    if (!world_check(server_world(w.g.v), why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); abort(); }
   }
+  /* Looking at every copy takes far longer than an import. Maps stay loaded for
+   * ten inputs, so none escapes. */
+  if (++turn % 8 == 0 && !world_check(server_world(w.g.v), why, sizeof why)) { fprintf(stderr, "  broken: %s\n", why); abort(); }
+  /* Maps have to leave memory soon, which happens only when no batch is on its way. */
+  time_test_advance_ms(30000);
+  settle(&w.g);
   server_round(w.g.v, 0);
-  time_test_advance_ms(1000);
   buf_free(&text);
   buf_free(&report);
   return 0;

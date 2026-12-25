@@ -56,6 +56,7 @@ auth_job *auth_job_new(void);
 void auth_job_free(auth_job *j);        /* wipes it */
 /* Hands the job over. ERR_BUSY when too many wait; it is then still the caller's. */
 err auth_send(auth *a, auth_job *j);
+size_t auth_waiting(const auth *a);     /* handed over, and not back yet */
 /* Calls done for what has come back; returns how many. */
 unsigned auth_results(auth *a);
 

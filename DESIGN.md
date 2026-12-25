@@ -774,7 +774,7 @@ Refuse every other option once, then ignore repeats so negotiation cannot loop.
 | `hold` | Nothing runs | `playing` |
 | `closing` | Ignored; output is flushed | Closed |
 
-Any state can move to `closing`. Not signed in within 60 seconds: closed. Idle for 30 minutes: signed out and closed.
+Any state can move to `closing`. Not signed in within 60 seconds: closed. That clock stands still while the server works on a password, and starts again for somebody who was asked to try again later, because neither is the visitor's doing. Idle for 30 minutes: signed out and closed.
 
 Account menu: list characters, play one, create one, delete one, change password, sign out. Changing a password asks for the current one first, unless an admin reset it. Admins also see an Administration entry that lists the commands in section 12. A character is played by its number or its name, and deleted by typing its whole name and then `yes`. `quit` in play leads back to the menu, and signing out to the first question.
 
@@ -787,6 +787,7 @@ While typing is hidden, a line that starts with `@` is a password and never a co
 - An address may make `rate.signups_per_ip_hour` accounts an hour, and an account has at most `account.characters_max` characters.
 - An account exists when its row is committed together with its audit entry, and only then is the player told so.
 - Hash with argon2id (64 MiB, 3 passes, 1 lane) on the auth thread. Store the settings with the hash, and rehash at the next sign-in when they change.
+- Passwords wait for the auth thread in the order they came, 512 at most, which is everybody after a restart. Each takes 0.15 to 0.2 seconds, so when 500 people come back at the same moment, the last one waits more than a minute. Play goes on meanwhile. Whoever finds more than ten ahead is told that it takes a while.
 - One message for every failed sign-in. Verify unknown accounts against a dummy hash, so timing gives nothing away.
 - After 5 failures an account waits 1 minute, doubling to at most 1 hour. Failures also count per address. Names that do not exist are counted in the same way, so that they look no different. At most 5 passwords for one name are checked at the same time, so many connections do not get more guesses than one. While it waits, a sign-in is refused without a check and the connection closes. Signing in forgets the failures of the name but not those of the address; all are forgotten after 2 hours without one.
 - A locked account is told so only after the right password.

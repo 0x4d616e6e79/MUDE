@@ -16,7 +16,7 @@
 typedef struct visitor {
   account *acc;                        /* signed in as, or NULL */
   character *c;                        /* plays it, or NULL */
-  uint64_t since_ms;                   /* the time to sign in runs from here */
+  uint64_t used_ms, looked_ms;         /* of the time to sign in, and when that was counted last */
   char name[PLAYER_NAME_MAX + 1];      /* what was typed for the account */
   char pass[PASSWORD_BYTES];           /* the first of two; wiped after the second */
   size_t pass_len;

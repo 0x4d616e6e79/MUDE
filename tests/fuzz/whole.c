@@ -37,12 +37,30 @@ const char *test_path(const char *name)
 
 static config usual;
 
+static err remove_one(void *ctx, const char *name)
+{
+  char path[700];
+  (void)snprintf(path, sizeof path, "%s/%s", (const char *)ctx, name);
+  (void)file_remove(path);
+  return ERR_OK;
+}
+
+/* A long run makes thousands of worlds, too many for a disk. */
+static void remove_world(void)
+{
+  char dir[600];
+  (void)snprintf(dir, sizeof dir, "%s", test_path("var/backups"));
+  (void)dir_each(dir, "", remove_one, dir);
+  (void)snprintf(dir, sizeof dir, "%s", test_path("var"));
+  (void)dir_each(dir, "", remove_one, dir);
+}
+
 static void no_stop(void *ctx, int code) { (void)ctx; (void)code; }
 
 void whole_new(whole *w, int admin)
 {
   game *g = &w->g;
-  if (g->v) { client_close(&w->c); game_close(g); }
+  if (g->v) { client_close(&w->c); game_close(g); remove_world(); }
   turn++;
   w->news++;
   w->admin = admin;

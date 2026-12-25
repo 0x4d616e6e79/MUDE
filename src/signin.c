@@ -11,6 +11,7 @@
 enum { FOR_SIGN_IN, FOR_CURRENT, FOR_SIGN_UP, FOR_CHANGE, FOR_PROOF };
 
 #define STORING_MS 15000u
+#define MANY_WAIT 10u                  /* passwords; that is more than a second */
 
 void signin_init(signin *sn)
 {
@@ -154,7 +155,9 @@ static err hash_it(signin *sn, session *s, int what, const account_row *row, con
   j->addr = s->addr;
   strcpy(j->addr_text, s->addr_text);
   e = auth_send(sn->hasher, j);
-  if (e != ERR_OK) { auth_job_free(j); return e; }
+  /* Being sent away is not the visitor's fault, so the time to sign in starts again. */
+  if (e != ERR_OK) { auth_job_free(j); v->used_ms = 0; return e; }
+  if (what != FOR_PROOF && auth_waiting(sn->hasher) > MANY_WAIT) session_tell_z(s, "Many people are signing in, so this can take a minute. Please wait.");
   if (what == FOR_PROOF) s->busy++; else session_set_state(s, SESS_WAIT, time_mono_ms());
   return ERR_OK;
 }
@@ -571,7 +574,8 @@ static void sign_out(signin *sn, session *s)
   log_info("%s signs out", v->acc->name);
   forget_account(v->acc);
   v->acc = NULL;
-  v->since_ms = time_mono_ms();
+  v->used_ms = 0;
+  v->looked_ms = time_mono_ms();
   s->factor = 1;
   session_tell_z(s, "You are signed out.");
   ask_name(sn, s);
@@ -729,7 +733,7 @@ void signin_open(signin *sn, session *s)
   visitor *v = mem_zalloc(MEM_SESSION, sizeof *v);
   s->user = v;
   if (!v) { sorry(s); return; }
-  v->since_ms = time_mono_ms();
+  v->looked_ms = time_mono_ms();
   session_tell_z(s, "{bold}Welcome.{/}");
   ask_name(sn, s);
 }
@@ -772,7 +776,10 @@ static void check(signin *sn, session *s, uint64_t now)
   uint64_t idle = (uint64_t)sn->cfg->v[CFG_SESSION_IDLE_SEC] * 1000u, login = (uint64_t)sn->cfg->v[CFG_SESSION_LOGIN_SEC] * 1000u;
   if (!v || s->state == SESS_CLOSING) return;
   if (!v->acc) {
-    if (time_since(now, v->since_ms) >= login) session_close(s, "The time to sign in is over. Please connect again.", now);
+    /* While the server works on a password, only the server is slow. */
+    if (s->state != SESS_WAIT) v->used_ms += time_since(now, v->looked_ms);
+    v->looked_ms = now;
+    if (v->used_ms >= login) session_close(s, "The time to sign in is over. Please connect again.", now);
     return;
   }
   if (s->state == SESS_WAIT && v->deleting) {
