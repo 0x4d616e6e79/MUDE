@@ -726,7 +726,7 @@ map {
 
 All client input is hostile. No amount of it may grow any buffer.
 
-1. Each session gets one raw buffer and one line buffer, allocated when it connects. `net` reads at most the free space; the rest waits in the kernel, and TCP slows the sender.
+1. Each session gets one raw buffer, one line buffer and one for lines that wait, allocated when it connects. Only a changed setting or the level of the account gives the last one another size. `net` reads at most the free space; the rest waits in the kernel, and TCP slows the sender.
 2. Telnet is parsed one byte at a time by a state machine that survives commands split across reads. A subnegotiation longer than `input.subneg_max` is discarded whole.
 3. Characters are filtered through a 256-entry table:
 
@@ -742,9 +742,9 @@ All client input is hostile. No amount of it may grow any buffer.
 
 ### 10.3 Rate limits and the time budget
 
-- **Commands:** a token bucket with a burst and a steady rate. Early lines wait in a short queue; past that they are discarded.
+- **Commands:** a token bucket with a burst and a steady rate. Early lines wait in a short queue; past `rate.cmd_queue` lines, or 1 MiB of them, they are discarded.
 - **Bytes:** a second bucket, applied by not reading the socket.
-- **Time:** the server measures the time each command takes, including all the Lua it causes, and charges it to that session. A timer is charged to the player whose command set it, if they are online; otherwise to the world.
+- **Time:** the server measures the time each command takes, including all the Lua it causes, and charges it to that session, once, whether it was typed, waited for something or is a character being made. A timer is charged to the player whose command set it, if they are online; otherwise to the world.
 - **Hold:** a session over its time budget runs no commands for a while and is told so: "You are moving too quickly. Please wait 10 seconds." Each further hold within 10 minutes is longer, and too many disconnect the player.
 - **Fairness:** the main loop runs at most one command per session per round.
 
@@ -996,20 +996,22 @@ They talk through fixed-size queues guarded by a mutex and a condition variable.
 1. `poll` until a socket is ready, a helper has a result, or a tick is due.
 2. Accept connections; read ready sockets.
 3. Handle results from helpers.
-4. Continue commands that were waiting, then run new ones round-robin, one per session per round, until there are none or the time slice is used.
+4. Continue commands that were waiting, for half of the time slice at most, then run new ones round-robin, one per session per round, until there are none or the slice is used.
 5. On each tick (100 ms): fire due timers within their own time slice, refill rate limits, check idle sessions, end holds, start a save batch if due.
 6. Send waiting output.
 
-Use the monotonic clock everywhere except for recorded dates. Subtract with `time_since`: what was noted within a round can be newer than the time that round began with. World time advances by at most one second per round, so that after the machine was suspended not everything comes due at once.
+Use the monotonic clock everywhere except for recorded dates, also for waits between threads. Subtract with `time_since`: what was noted within a round can be newer than the time that round began with. World time advances by at most one second per round, so that after the machine was suspended not everything comes due at once.
 
 ### 13.3 Memory limits
 
 | Area | Limit | When reached |
 | --- | --- | --- |
-| Lua | 128 MiB | The script fails and is rolled back |
-| World | 256 MiB | Unload idle chunks; if still short, the command fails |
-| Sessions | 64 MiB | Refuse new connections |
+| Lua | `script.memory_mb`, 128 MiB | The script fails and is rolled back |
+| World | `world.memory_mb`, 256 MiB | Unload idle chunks; if still short, the command fails |
+| Sessions | `net.memory_mb`, 64 MiB | Refuse new connections |
 | Undo log | 32 MiB | The command fails and is rolled back |
+
+Nothing waits for the last byte. World: from three quarters on, a chunk is idle after 10 seconds, and what is changed is saved at once so that it can go; from seven eighths on, everything that nobody stands near goes. A timer that fails for lack of memory is not switched off but tried again after 10 seconds. Sessions: from three quarters on, nobody new is let in; from seven eighths on, the session with the most unread output is disconnected, or a few clients that never read could take the memory of all the others. An output buffer that grew and is empty again is given back.
 
 ### 13.4 Undo log
 
@@ -1164,6 +1166,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `net.proxy_port` R | 4001 | From the TLS proxy, loopback only |
 | `net.max_sessions` R | 500 | Connected sessions |
 | `net.output_max` | 65536 | Output bytes waiting per session |
+| `net.memory_mb` R | 64 | Memory of all sessions together |
 | `admin.require_tls` | true | Admin commands need a secure connection |
 | `input.raw_bytes` R | 2048 | Raw buffer per session |
 | `input.line_max` R | 512 | Longest line |

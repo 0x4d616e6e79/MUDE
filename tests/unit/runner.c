@@ -113,7 +113,7 @@ typedef struct job {
   size_t row;
   unsigned long fault_at;
   unsigned long seed;                /* each repeat has its own */
-  uint64_t deadline;
+  uint64_t started, deadline;
   int timed_out;
   int err_fd;
 } job;
@@ -171,7 +171,8 @@ static int start(job *j, unsigned long timeout_ms)
   (void)setpgid(j->pid, j->pid);
   j->err_fd = fds[0];
   j->timed_out = 0;
-  j->deadline = time_mono_ms() + timeout_ms;
+  j->started = time_mono_ms();
+  j->deadline = j->started + timeout_ms;
   return 1;
 }
 
@@ -347,8 +348,9 @@ int main(int argc, char **argv)
         if (!sweep && repeat == 1 && nfilters == 0 && rows_of(running[k].t)) count_row(&running[k], 1);
         else if (!sweep && repeat == 1) {
           char full[256];
+          unsigned long ms = UL(time_mono_ms() - running[k].started);
           full_name(running[k].suite, running[k].t, running[k].row, full, sizeof full);
-          printf("ok    %s\n", full);
+          if (ms < 1000) printf("ok    %s\n", full); else printf("ok    %s, %lu ms\n", full, ms);
         }
       } else {
         char full[256];

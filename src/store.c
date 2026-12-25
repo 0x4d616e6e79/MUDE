@@ -552,19 +552,32 @@ void store_hurry(store *s) { s->hurry = 1; }
 
 int store_has(const store *s, const container *c) { return !s->in_flight && !s->failed && inside_is_settled(c); }
 
+/* World memory: 3 is three quarters full, 7 is seven eighths. */
+static int short_of(int parts)
+{
+  uint64_t limit = mem_limit(MEM_WORLD);
+  return limit && mem_used(MEM_WORLD) > (parts == 3 ? limit / 4 * 3 : limit / 8 * 7);
+}
+
 void store_tick(store *s, uint64_t now)
 {
   uint64_t every = (uint64_t)s->w->cfg->v[CFG_DB_SAVE_MS];
   if (s->failed && now >= s->retry_ms) try_again(s);
+  if (!s->failed && short_of(3)) s->hurry |= store_is_dirty(s);   /* only what is saved can be unloaded */
   if (!s->in_flight && !s->failed && (s->hurry || time_since(now, s->saved_ms) >= (store_is_dirty(s) ? every : QUIET_SAVE_MS))) {
     err e = store_save(s);
     if (e != ERR_OK) { log_error("cannot put a batch together: %s", err_text(e)); s->saved_ms = now; s->hurry = 0; }
   }
   if (time_since(now, s->looked_ms) >= 1000u) {
-    uint64_t idle = (uint64_t)s->w->cfg->v[CFG_WORLD_UNLOAD_SEC] * 1000u, limit = mem_limit(MEM_WORLD);
+    uint64_t idle = (uint64_t)s->w->cfg->v[CFG_WORLD_UNLOAD_SEC] * 1000u;
     s->looked_ms = now;
-    if (limit && mem_used(MEM_WORLD) > limit / 4 * 3 && idle > 10000u) idle = 10000u;
+    if (short_of(3) && idle > 10000u) idle = 10000u;
+    if (short_of(7)) idle = 0;
     (void)store_unload(s, idle);
+    if (short_of(7) && time_since(now, s->warned_ms) >= 60000u) {
+      s->warned_ms = now;
+      log_warn("the world needs %lu of its %lu MB although all idle parts are unloaded", UL(mem_used(MEM_WORLD) >> 20), UL(mem_limit(MEM_WORLD) >> 20));
+    }
   }
 }
 

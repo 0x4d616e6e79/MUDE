@@ -15,12 +15,14 @@ err stage_open(stage *g)
   int i;
   memset(g, 0, sizeof *g);
   config_defaults(&g->cfg);
+  g->cfg.v[CFG_BUDGET_CPU_MS] = 600000;
   strcpy(g->cfg.base_dir, test_path("."));
   buf_init(&g->problems, MEM_GENERAL, 0);
   buf_init(&g->seen, MEM_GENERAL, 0);
   for (i = 0; i < 2; i++) {
     session *s = &g->at[i];
     buf_init(&s->out, MEM_SESSION, 1048576);
+    s->factor = 1;
     telnet_init(&s->tn, g->sub[i], sizeof g->sub[i]);
     caps_default(&s->tn.caps);
     s->tn.caps.colors = 0;

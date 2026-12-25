@@ -8,6 +8,7 @@
 #include "character.h"
 #include "console.h"
 #include "log.h"
+#include "memory.h"
 #include "platform_file.h"
 #include "platform_time.h"
 #include "signin.h"
@@ -34,6 +35,7 @@ struct server {
 };
 
 #define SAVE_ALL_MS 60000u
+#define UNDO_BYTES 33554432u           /* of one command: DESIGN.md section 13.3 */
 #define CFG(v, key) ((uint64_t)(v)->cfg.v[key])
 
 /* Players ------------------------------------------------------------------ */
@@ -311,7 +313,7 @@ static void tick(server *v, uint64_t now)
 
 void server_round(server *v, int wait_ms)
 {
-  uint64_t now = time_mono_ms(), began;
+  uint64_t now = time_mono_ms(), began, slice, used;
   if (v->busy && (script_is_ready(v->scripts) || net_lines_ready(&v->net, now))) wait_ms = 0;
   else if (now >= v->tick_ms) wait_ms = 0;
   else if ((uint64_t)wait_ms > v->tick_ms - now) wait_ms = (int)(v->tick_ms - now);
@@ -320,8 +322,12 @@ void server_round(server *v, int wait_ms)
   advance(v);
   (void)auth_results(v->hasher);
   (void)db_results(v->d);
-  v->busy = script_run_ready(v->scripts, CFG(v, CFG_WORLD_COMMAND_MS) * 500u) > 0;
-  if (net_run_lines(&v->net, CFG(v, CFG_WORLD_COMMAND_MS) * 1000u) > 0) v->busy = 1;
+  /* Half of the slice at most for those that were waiting, the rest for new ones. */
+  slice = CFG(v, CFG_WORLD_COMMAND_MS) * 1000u;
+  now = time_mono_us();
+  v->busy = script_run_ready(v->scripts, slice / 2) > 0;
+  used = time_mono_us() - now;
+  if (net_run_lines(&v->net, used < slice ? slice - used : 1) > 0) v->busy = 1;
   now = time_mono_ms();
   if (now >= v->tick_ms) {
     v->tick_ms = now + CFG(v, CFG_WORLD_TICK_MS);
@@ -452,6 +458,9 @@ err server_open(server **out, const config *cfg, buffer *why)
   *out = NULL;
   if (!v) return ERR_NOMEM;
   v->cfg = *cfg;
+  mem_set_limit(MEM_WORLD, CFG(v, CFG_WORLD_MEMORY_MB) * 1048576u);
+  mem_set_limit(MEM_SESSION, CFG(v, CFG_NET_MEMORY_MB) * 1048576u);
+  mem_set_limit(MEM_UNDO, UNDO_BYTES);
   admin_init(&v->adm);
   e = world_init(&v->w, &v->cfg);
   if (e == ERR_OK) v->has_world = 1;

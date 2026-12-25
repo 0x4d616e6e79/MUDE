@@ -1103,6 +1103,7 @@ static void t_refused(void)
   client c;
   int i;
   bag_content(&g);
+  g.cfg.v[CFG_BUDGET_CPU_MS] = 250;
   CHECK_OK(game_open(&g));
   sign_up(&g, &c, "anna");
   for (i = 0; i < 500 && !c.eof; i++) { SEND(&c, "@@\r\n"); rounds(&g, 2); if (i % 10 == 0) time_test_advance_ms(250); client_read(&c); }

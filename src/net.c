@@ -3,12 +3,15 @@
 #include <string.h>
 
 #include "log.h"
+#include "memory.h"
 #include "platform_file.h"
 #include "platform_time.h"
 
 #define NEGOTIATE_MS 2000u
 #define PROXY_MS 5000u
 #define CLOSE_MS 3000u
+#define QUEUE_BYTES_MAX 1048576u
+#define OUT_KEPT 4096u                 /* an empty output buffer larger than this is given back */
 
 static int64_t cfg_of(const network *n, config_id id) { return n->cfg->v[id]; }
 
@@ -83,6 +86,31 @@ session *net_session(network *n, uint64_t id)
 
 /* Opening ------------------------------------------------------------------ */
 
+static unsigned queue_lines(const network *n, const session *s) { return (unsigned)cfg_of(n, CFG_RATE_CMD_QUEUE) * s->factor; }
+
+/* Room for every line that may wait. Only settings and the level of the
+ * account change it, never what a client sends. */
+static size_t queue_bytes(const network *n, const session *s)
+{
+  size_t all = (size_t)queue_lines(n, s) * (s->line.max + 2);
+  return all < QUEUE_BYTES_MAX ? all : QUEUE_BYTES_MAX;
+}
+
+static void fit_limits(const network *n, session *s)
+{
+  size_t want = queue_bytes(n, s);
+  char *p;
+  s->out.max = (size_t)cfg_of(n, CFG_NET_OUTPUT_MAX);
+  if (s->pending_cap == want || s->pending_len > want || (p = mem_alloc(MEM_SESSION, want)) == NULL) return;
+  if (s->pending) {
+    memcpy(p, s->pending, s->pending_len);
+    sys_wipe(s->pending, s->pending_cap);
+    mem_free(s->pending);
+  }
+  s->pending = p;
+  s->pending_cap = want;
+}
+
 static session *new_session(network *n, int fd, uint64_t now)
 {
   session *s = mem_zalloc(MEM_SESSION, sizeof *s);
@@ -96,16 +124,22 @@ static session *new_session(network *n, int fd, uint64_t now)
   line_init(&s->line, mem_alloc(MEM_SESSION, line_max), line_max);
   sub = mem_alloc(MEM_SESSION, sub_max);
   telnet_init(&s->tn, sub, sub_max);
-  s->pending_cap = 8192 + line_max;
-  s->pending = mem_alloc(MEM_SESSION, s->pending_cap);
+  s->factor = 1;
+  fit_limits(n, s);
   if (!s->raw || !s->line.buf || !sub || !s->pending) { free_session(n, s); return NULL; }
   s->id = ++n->next_id;
   s->fd = fd;
-  s->factor = 1;
   s->set_colors = s->set_utf8 = s->set_reader = s->set_map = s->set_width = -1;
   s->connected_ms = s->input_ms = s->state_ms = s->window_ms = now;
   session_refresh_caps(s);
   return s;
+}
+
+/* More than so many parts of what all sessions may have. */
+static int short_of_memory(unsigned parts, unsigned used)
+{
+  uint64_t limit = mem_limit(MEM_SESSION);
+  return limit && mem_used(MEM_SESSION) > limit / parts * used;
 }
 
 /* Decides whether this address may connect. The reason is sent as it is. */
@@ -147,7 +181,7 @@ static void accept_from(network *n, int listen_fd, uint64_t now)
       log_warn("cannot accept a connection");
       return;
     }
-    s = n->count < n->max && n->accepting ? new_session(n, fd, now) : NULL;
+    s = n->count < n->max && n->accepting && !short_of_memory(4, 3) ? new_session(n, fd, now) : NULL;
     if (!s) {
       static const char full[] = "The server is full. Please try again later.\r\n";
       (void)net_write(fd, full, sizeof full - 1);
@@ -170,7 +204,7 @@ static void add_line(network *n, session *s, uint64_t now)
   if (s->state <= SESS_NEGOTIATE || s->state == SESS_CLOSING) return;
   s->input_ms = now;
   s->at_prompt = 0;                    /* the player pressed Enter */
-  if (s->pending_lines >= (unsigned)cfg_of(n, CFG_RATE_CMD_QUEUE) || s->pending_len + len + 2 > s->pending_cap) return;
+  if (s->pending_lines >= queue_lines(n, s) || s->pending_len + len + 2 > s->pending_cap) return;
   s->pending[s->pending_len] = (char)(unsigned char)(len & 255u);
   s->pending[s->pending_len + 1] = (char)(unsigned char)(len >> 8);
   memcpy(s->pending + s->pending_len + 2, s->line.buf, len);
@@ -326,16 +360,18 @@ unsigned net_run_lines(network *n, uint64_t slice_us)
     for (i = 0; i < count; i++) {
       session *s = n->sessions[(n->turn + i) % count];
       size_t len;
-      uint64_t t1;
+      uint64_t t1, before_us;
       if (!may_run(n, s, t0 / 1000u)) continue;
       if (!session_next_line(s, n->line, &len)) continue;
       bucket_spend(&s->cmd_rate, 1);
       s->want_prompt = 1;
+      before_us = s->total_us;
       n->on_line(n->ctx, s, n->line, len);
       sys_wipe(n->line, len);
       ran++;
       t1 = time_mono_us();
-      session_charge(s, n->cfg, t1 - t0, t1 / 1000u);
+      before_us = s->total_us - before_us;                /* a command has charged its own part already */
+      session_charge(s, n->cfg, t1 - t0 > before_us ? t1 - t0 - before_us : 0, t1 / 1000u);
       t0 = t1;
       if (t1 - start >= slice_us) { n->turn = (n->turn + i + 1) % count; return ran; }
     }
@@ -354,6 +390,7 @@ void net_tick(network *n, uint64_t now)
   }
   for (i = 0; i < n->count; i++) {
     session *s = n->sessions[i];
+    fit_limits(n, s);
     if (s->state == SESS_PROXY && time_since(now, s->connected_ms) > PROXY_MS) {
       log_warn("no PROXY line came in time");
       s->dead = 1;
@@ -379,11 +416,26 @@ static void send_to(session *s)
     sent += (size_t)r;
   }
   buf_drop_front(&s->out, sent);
+  if (s->out.len == 0 && s->out.cap > OUT_KEPT) buf_free(&s->out);
+}
+
+/* Clients that do not read could together take the memory of all the others.
+ * The one that holds most goes first. */
+static void make_room(network *n)
+{
+  size_t i;
+  session *most = NULL;
+  if (!short_of_memory(8, 7)) return;
+  for (i = 0; i < n->count; i++) if (!n->sessions[i]->dead && (!most || n->sessions[i]->out.cap > most->out.cap)) most = n->sessions[i];
+  if (!most || most->out.cap <= OUT_KEPT) return;
+  most->dead = 1;
+  log_warn("sessions need too much memory; session %lu had %lu bytes to read and was disconnected", UL(most->id), UL(most->out.len));
 }
 
 void net_flush(network *n, uint64_t now)
 {
   size_t i = 0;
+  make_room(n);
   while (i < n->count) {
     session *s = n->sessions[i];
     if (!s->dead && s->state != SESS_CLOSING && s->want_prompt && !s->busy) {

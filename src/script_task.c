@@ -248,10 +248,13 @@ static err resume_it(void *ctx)
   return ERR_SCRIPT;
 }
 
-static void charge(script *s, uint64_t who, const char *path, uint64_t us, int failed)
+/* session_id is that of a character being made, which has no owner yet. */
+static void charge(script *s, uint64_t who, uint64_t session_id, const char *path, uint64_t us, int failed)
 {
   script_file *f = find_file(&s->files, path);
+  session *se = session_id ? term_session(s, session_id | TERM_SESSION) : NULL;
   if (f) { f->runs++; f->used_us += us; f->errors += failed != 0; }
+  if (se) session_charge(se, s->cfg, us, time_mono_ms());
   if (who && s->hooks.charge) s->hooks.charge(s->hooks.ctx, who, us);
 }
 
@@ -326,7 +329,7 @@ static err run_task(script *s, task *t)
   running r;
   err e;
   uint64_t from = time_mono_us();
-  uint64_t owner = t->owner, id = t->actor;
+  uint64_t owner = t->owner, id = t->actor, session_id = t->kind == TASK_CHARGEN ? t->actor : 0;
   chargen_done done = NULL;
   void *done_ctx = t->done_ctx;
   char path[128];
@@ -360,7 +363,7 @@ static err run_task(script *s, task *t)
         q->tag = t->id;
         limits_end(s);
         console_ask(se, q);
-        charge(s, owner, path, time_mono_us() - from, 0);
+        charge(s, owner, session_id, path, time_mono_us() - from, 0);
         return ERR_OK;
       }
       question_free(q);                                    /* nobody is there: it ends quietly */
@@ -368,7 +371,7 @@ static err run_task(script *s, task *t)
       t->state = WAIT_TIME;
       t->due_ms = s->w->now_ms + s->wait_ms;
       limits_end(s);
-      charge(s, owner, path, time_mono_us() - from, 0);
+      charge(s, owner, session_id, path, time_mono_us() - from, 0);
       return ERR_OK;
     }
   }
@@ -387,7 +390,7 @@ static err run_task(script *s, task *t)
   s->ask = NULL;
   limits_end(s);
   drop_task(s, t);
-  charge(s, owner, path, time_mono_us() - from, e != ERR_OK);
+  charge(s, owner, session_id, path, time_mono_us() - from, e != ERR_OK);
   if (done) done(done_ctx, id, good ? &s->made : NULL);
   free_made(s);
   return e;
@@ -467,6 +470,16 @@ static void go_on(script *s, task *t)
   (void)run_task(s, t);
 }
 
+/* The player it is charged to has used too much time. */
+static int on_hold(script *s, const task *t)
+{
+  if (t->kind == TASK_CHARGEN) {
+    const session *se = term_session(s, t->actor | TERM_SESSION);
+    return se && session_held(se, time_mono_ms());
+  }
+  return t->owner && s->hooks.may_run && !s->hooks.may_run(s->hooks.ctx, t->owner);
+}
+
 unsigned script_run_ready(script *s, uint64_t slice_us)
 {
   link held;
@@ -478,7 +491,7 @@ unsigned script_run_ready(script *s, uint64_t slice_us)
     task *t = LINK_OWNER(task, ready, s->ready.next);
     link_remove(&t->ready);
     /* Those started from now on wait for the next round. */
-    if (t->id >= newest || (t->owner && s->hooks.may_run && !s->hooks.may_run(s->hooks.ctx, t->owner))) {
+    if (t->id >= newest || on_hold(s, t)) {
       link_add(&held, &t->ready);
       continue;
     }
@@ -539,6 +552,8 @@ void script_task_counts(const script *s, size_t *waiting, size_t *ready)
 typedef struct firing { world *w; ref *r; } firing;
 static err fire(void *ctx) { firing *f = ctx; return timer_fire(f->w, f->r); }
 static err silence(void *ctx) { firing *f = ctx; return ref_timer(f->w, &f->r, 0); }
+/* A shortage of memory may be over soon, and then nothing is wrong with it. */
+static err again_later(void *ctx) { firing *f = ctx; return ref_timer(f->w, &f->r, f->w->now_ms + 10000u); }
 
 unsigned script_run_timers(script *s, uint64_t slice_us)
 {
@@ -560,7 +575,7 @@ unsigned script_run_timers(script *s, uint64_t slice_us)
       (void)snprintf(text, sizeof text, "the timer of reference %lu was undone: %s", UL(id), err_text(e));
       note_error(s, "", text, strlen(text));
       f.r = world_ref(w, id);
-      if (f.r) (void)world_command(w, 0, 0, silence, &f);
+      if (f.r && (e != ERR_NOMEM || world_command(w, 0, by, again_later, &f) != ERR_OK)) (void)world_command(w, 0, 0, silence, &f);
     }
     if (by && s->hooks.charge) s->hooks.charge(s->hooks.ctx, by, time_mono_us() - from);
     ran++;
@@ -694,7 +709,7 @@ static err run_plain(script *s, int fn, const char *path, uint64_t who, int64_t 
   limits_begin(s);
   e = world_command(s->w, who, who, plain_run, &p);
   limits_end(s);
-  charge(s, who, path, time_mono_us() - start, e != ERR_OK);
+  charge(s, who, 0, path, time_mono_us() - start, e != ERR_OK);
   return e;
 }
 

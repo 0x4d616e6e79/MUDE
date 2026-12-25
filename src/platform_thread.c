@@ -1,3 +1,4 @@
+#define _DARWIN_C_SOURCE   /* macOS hides pthread_cond_timedwait_relative_np from strict POSIX */
 #include "platform_thread.h"
 
 #include <errno.h>
@@ -54,24 +55,40 @@ void mutex_free(mutex *m) { (void)pthread_mutex_destroy(&m->m); }
 void mutex_lock(mutex *m) { (void)pthread_mutex_lock(&m->m); }
 void mutex_unlock(mutex *m) { (void)pthread_mutex_unlock(&m->m); }
 
+/* Waits go by the monotonic clock, or setting the time would end or prolong
+ * them. macOS cannot be told to use it, but has a wait without any clock. */
 err cond_init(cond *c)
 {
+#ifdef __APPLE__
   if (fault_hit(FAULT_THREAD)) return ERR_IO;
   return pthread_cond_init(&c->c, NULL) == 0 ? ERR_OK : ERR_IO;
+#else
+  pthread_condattr_t a;
+  int rc;
+  if (fault_hit(FAULT_THREAD) || pthread_condattr_init(&a) != 0) return ERR_IO;
+  rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+  if (rc == 0) rc = pthread_cond_init(&c->c, &a);
+  (void)pthread_condattr_destroy(&a);
+  return rc == 0 ? ERR_OK : ERR_IO;
+#endif
 }
 void cond_free(cond *c) { (void)pthread_cond_destroy(&c->c); }
 void cond_wait(cond *c, mutex *m) { (void)pthread_cond_wait(&c->c, &m->m); }
 
 int cond_wait_ms(cond *c, mutex *m, unsigned ms)
 {
-  /* The wall clock is the only one macOS supports here. A clock change can
-   * only make a wait shorter or longer, so callers loop on their condition. */
   struct timespec ts;
-  if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+#ifdef __APPLE__
+  ts.tv_sec = (time_t)(ms / 1000u);
+  ts.tv_nsec = (long)(ms % 1000u) * 1000000l;
+  return pthread_cond_timedwait_relative_np(&c->c, &m->m, &ts) != ETIMEDOUT;
+#else
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
   ts.tv_sec += (time_t)(ms / 1000u);
   ts.tv_nsec += (long)(ms % 1000u) * 1000000l;
   if (ts.tv_nsec >= 1000000000l) { ts.tv_nsec -= 1000000000l; ts.tv_sec++; }
   return pthread_cond_timedwait(&c->c, &m->m, &ts) != ETIMEDOUT;
+#endif
 }
 
 void cond_signal(cond *c) { (void)pthread_cond_signal(&c->c); }

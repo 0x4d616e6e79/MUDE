@@ -17,6 +17,7 @@ void game_config(game *g)
   g->cfg.v[CFG_RATE_SIGNUPS_PER_IP_HOUR] = 100000;
   g->cfg.v[CFG_RATE_CMD_BURST] = g->cfg.v[CFG_RATE_CMD_PER_SEC] = 1000;
   g->cfg.v[CFG_AUTH_MEMORY_KB] = 64;
+  g->cfg.v[CFG_BUDGET_CPU_MS] = 600000;                    /* this build is slow; tests about the budget set their own */
   g->cfg.v[CFG_AUTH_PASSES] = 1;
   strcpy(g->cfg.var_dir, test_path("var"));
   buf_init(&g->why, MEM_GENERAL, 0);

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "memory.h"
+#include "platform_time.h"
 
 err queue_init(queue *q, size_t cap)
 {
@@ -67,10 +68,13 @@ void *queue_try_pop(queue *q)
 void *queue_pop(queue *q, unsigned ms)
 {
   void *item;
+  uint64_t end = ms ? time_mono_ms() + ms : 0, now;
   mutex_lock(&q->lock);
   while (q->count == 0 && !q->closed) {
-    if (ms == 0) cond_wait(&q->ready, &q->lock);
-    else if (!cond_wait_ms(&q->ready, &q->lock, ms)) break;
+    if (ms == 0) { cond_wait(&q->ready, &q->lock); continue; }
+    now = time_mono_ms();
+    if (now >= end) break;
+    (void)cond_wait_ms(&q->ready, &q->lock, (unsigned)(end - now));
   }
   item = take(q);
   mutex_unlock(&q->lock);

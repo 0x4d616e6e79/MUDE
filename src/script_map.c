@@ -338,6 +338,7 @@ err script_map(script *s, const char *name, int import, const map_hooks *hooks, 
       limits_end(s);
     }
     if (e == ERR_OK) add_report(report, &im);
+    else if (e == ERR_NOMEM) buf_addf(report, "%s: nothing was changed: it is too large to import at once, or memory is short; split the file\n", name);
     else buf_addf(report, "%s: nothing was changed: %s\n", name, err_text(e));
   }
   free_plan(plan);
