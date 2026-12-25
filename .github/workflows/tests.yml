@@ -1,0 +1,39 @@
+# Builds the server and runs every test on both supported systems (DESIGN.md, section 17).
+name: Tests
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false        # one system's failure says nothing about the other
+      matrix:
+        include:
+          - system: Linux
+            image: ubuntu-latest
+          - system: macOS
+            image: macos-latest
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Show the tools
+        run: uname -a && clang --version && make --version | head -1 && getconf _NPROCESSORS_ONLN
+      - name: Build the debug server and the tests
+        run: make -k -j "$(getconf _NPROCESSORS_ONLN)" build/debug/mud build/debug/mudtest
+      - name: Run every test
+        run: make test
+      - name: Build the release server
+        run: make -k -j "$(getconf _NPROCESSORS_ONLN)" MODE=release
+      - name: Load the game with the release server
+        run: build/release/mud --version && build/release/mud --check-content

@@ -93,7 +93,7 @@ macOS differs in ways that Linux does not show:
 ```
 mud/
   DESIGN.md  CLAUDE.md  Makefile
-  .github/workflows/     the macOS job (section 17)
+  .github/workflows/     the tests on Linux and macOS (section 17)
   mud.conf.lua           configuration
   src/                   the core
   tests/                 unit/  fuzz/  corpus/  soak/
@@ -1311,7 +1311,7 @@ The fuzzer builds the core a second time with coverage. Without that it would se
 
 On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu). On macOS, Apple's clang has no libFuzzer; install LLVM and pass its `clang` as `CC` for `make fuzz`.
 
-**macOS.** GitHub Actions builds both modes, runs every test and loads the content on a Mac after each push (`.github/workflows/macos.yml`). Linux has no such job.
+**Every push.** GitHub Actions builds both modes, runs every test and loads the content, on Linux and on macOS (`.github/workflows/tests.yml`). It does not run the fault sweep, ThreadSanitizer, the fuzzers or the soak.
 
 ## 18. Tests
 
