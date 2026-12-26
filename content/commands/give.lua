@@ -15,7 +15,7 @@ function cmd_give(pc, args)
   local wanted, n = things.amount(words)
   local item = pc:find_one{ tag = "item", match = wanted }
   if not item then pc:tell("You have nothing like that.") return end
-  item = item:split(math.min(n, item.count))
+  item = things.part(item, wanted, n)
   if not pc:act{ action = "give", target = item } then return end
   if npc then
     local id = item.id

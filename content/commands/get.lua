@@ -27,5 +27,5 @@ function cmd_get(pc, args)
   end
   local name, n = things.amount(words or args.text)
   local item = place:find_one{ tag = "item", match = name }
-  if item then take(pc, item:split(math.min(n, item.count)), box) else pc:tell("You see nothing like that to take.") end
+  if item then take(pc, things.part(item, name, n), box) else pc:tell("You see nothing like that to take.") end
 end

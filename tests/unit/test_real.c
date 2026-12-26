@@ -491,7 +491,9 @@ static void t_guide(void)
 static void t_company(void)
 {
   static const char *const deeds[][3] = {                  /* what one types, what the other one sees, and what must not be seen */
-    { "drop 2 coins", "Anna drops 2 silver coins.", "You drop" }, { "get coins", "Anna takes", "You take" }, { "take 99 coins", "Anna takes", "99" }, { "drop nothing", "", "Anna drops" }, { "get dragon", "", "Anna takes" },
+    { "drop 2 coins", "Anna drops 2 silver coins.", "You drop" }, { "get coin", "Anna takes a silver coin.", "You take" }, { "get coins", "Anna takes a silver coin.", "You take" },
+    { "drop SILVER COINS", "Anna drops 12 silver coins.", "You drop" }, { "take 99 coins", "Anna takes 12 silver coins.", "99" }, { "drop 1 coins", "Anna drops a silver coin.", "12" }, { "get all coins", "Anna takes a silver coin.", "12" },
+    { "drop sword", "Anna drops Manny's sword.", "swords" }, { "get swords", "Anna takes Manny's sword.", "swords" }, { "drop s", "Anna drops", "12" }, { "get s", "Anna takes", "12" }, { "drop 0 coins", "", "Anna drops" }, { "drop nothing", "", "Anna drops" }, { "get dragon", "", "Anna takes" },
     { "drop -1 coins", "", "Anna drops" }, { "drop {red}", "", "Anna" }, { "south", "", "Anna goes north" }, { "look", "", "Anna" }, { "inventory", "", "Anna" }
   };
   static const char *const helps[][2] = {

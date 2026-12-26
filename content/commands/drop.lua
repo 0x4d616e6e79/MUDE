@@ -22,5 +22,5 @@ function cmd_drop(pc, args)
   end
   local name, n = things.amount(args.text)
   local item = pc:find_one{ tag = "item", match = name }
-  if item then drop(pc, item:split(math.min(n, item.count))) else pc:tell("You have nothing like that.") end
+  if item then drop(pc, things.part(item, name, n)) else pc:tell("You have nothing like that.") end
 end

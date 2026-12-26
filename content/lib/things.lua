@@ -36,13 +36,23 @@ function close(pc, what)
   return found
 end
 
--- "3 coins", "all coins" and "dagger" as words and a number. Without one it is 1.
+-- "3 coins", "all coins" and "dagger" as words and a number, if there is one.
 function amount(words)
   local n, rest = words:match("^(%S+)%s+(.+)$")
   if n == "all" then return rest, math.maxinteger end
   n = n and math.tointeger(tonumber(n))
   if n and n > 0 then return rest, n end
-  return words, 1
+  return words
+end
+
+-- As many of a stack as somebody means: "3 coins", all of them with "coins", one with "coin".
+function part(item, words, n)
+  local function last(name) return text.strip(name):lower():match("%S+$") end
+  if not n then
+    local many = last(text.plural(item.name))
+    n = many ~= last(item.name) and last(words) == many and item.count or 1
+  end
+  return item:split(math.min(n, item.count))
 end
 
 -- "dagger from the chest" with the word "from": "dagger", "chest".

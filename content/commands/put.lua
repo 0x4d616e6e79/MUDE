@@ -12,7 +12,7 @@ function cmd_put(pc, args)
   local name, n = things.amount(words)
   local item = pc:find_one{ tag = "item", match = name, where = function(r) return r ~= box end }
   if not item then pc:tell("You have nothing like that.") return end
-  item = item:split(math.min(n, item.count))
+  item = things.part(item, name, n)
   if not pc:act{ action = "put_in", target = box, data = item } then return end
   local what = things.some(item)
   item.wielded = nil
