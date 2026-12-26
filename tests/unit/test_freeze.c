@@ -107,6 +107,8 @@ static const slow slows[] = {
   { "for i = 1, 900 do pc:create('thing', { n = i }) end", "local n = pc:get('bag')", NULL },
   { "for i = 1, 200 do pc:create('thing', { n = i, name = ('b '):rep(2000) .. 'a' }) end local m = ('a '):rep(127)", "local n = pc:find{ match = m }", NULL },
   { MB2, "local n = pc:find{ match = s }", NULL },
+  { "for i = 1, 900 do pc:create('thing', { n = i, name = ('b '):rep(199) .. 'a' }) end local m = ('a '):rep(127)", "local n = pc:find{ match = m }", NULL },
+  { "for i = 1, 900 do pc:create('thing', { n = i, name = ('{red}{/}'):rep(49) .. 'ab' }) end", "local n = pc:find{ match = 'zz' }", NULL },
   { "for i = 1, 100 do pc:create('thing', { v = ('x'):rep(4000) .. i }) end local v = ('x'):rep(4000) .. 'y'", "local n = pc:find{ v = v }", NULL },
   { "local t = {} for i = 1, 220 do t[i] = i end for i = 1, 100 do pc:create('thing', { n = i, v = t }) end", "local n = pc:find{ v = t, n = 0 }", NULL },
   { "local t = {} for i = 1, 200000 do t['k' .. i] = 1 end", "local ok = pcall(pc.find, pc, t)", NULL },
