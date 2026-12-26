@@ -9,6 +9,7 @@ function on_death(self, event)
   if who.is_pc then
     who:tell("{red}You have died.{reset}")
     who:set("hit_points", 1)
+    for _, trouble in ipairs(who:find{ tag = "affliction" }) do trouble:delete() end
     who:move_to(world.location(100, 40, 0))
   else
     for _, item in ipairs(who:find{ tag = "item" }) do

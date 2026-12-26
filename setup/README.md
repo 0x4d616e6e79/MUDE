@@ -25,6 +25,24 @@ Admin commands work only over TLS or from the machine itself. From there,
 
 To allow nothing but TLS, close port 4000 in the firewall.
 
+## Changing the game
+
+Copy changed files into `content/` while the server runs, then, as an admin in the game:
+
+1. `@script check all` tells what is wrong with them, and changes nothing.
+2. `@script reload all` switches to them. People go on playing.
+3. `@map check all` shows what the maps would change, `@map import all` puts it into the world.
+
+Try them before on a copy of the directory: `mud --check-content` needs no running server.
+
+## A new version of the program
+
+1. `@backup now`, then `@shutdown 5 New version`.
+2. Copy the new `mud` over the old one.
+3. `mud --check-config` and `mud --check-content`, then start the server. If the database has
+   to change, it makes a backup first. An older program refuses a newer database, so going
+   back means going back to that backup.
+
 ## Backups
 
 The server makes one a day in `var/backups` and keeps the newest 14 (`db.backup_keep`);

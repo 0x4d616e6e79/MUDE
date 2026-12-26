@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-2.0-only
-command { aliases = { "kill", "hit" } }
+command { aliases = { "kill", "hit" }, help = "Fight a creature: attack goblin" }
 
 function cmd_attack(pc, args)
   local foe = pc.location:find_one{ tag = "creature", name = args.text }

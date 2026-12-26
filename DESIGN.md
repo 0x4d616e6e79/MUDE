@@ -92,7 +92,7 @@ macOS differs in ways that Linux does not show:
 
 ```
 mud/
-  README.md  DESIGN.md  CLAUDE.md  Makefile
+  README.md  BUILDING.md  DESIGN.md  CLAUDE.md  Makefile
   LICENSE                the GNU General Public License, version 2
   .github/workflows/     the tests on Linux and macOS (section 17)
   mud.conf.lua           configuration: every setting with its default
@@ -314,7 +314,7 @@ Anything done with a character, location or reference returns it, so calls can b
 | `emit(name, distance, data)` | Emit a fact here |
 | `tell(text, except)` | Write to every player here |
 
-`find` takes `tag`, `object` or `ref`. `match` compares words with the start of each word in the name, as a player would type them (`match = "br sw"` finds a broad sword). `where` is a function that decides, and `limit` stops early. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
+`find` takes `tag`, `object` or `ref`. `match` compares words with the start of each word in the name, as a player would type them (`match = "br sw"` finds a broad sword, and so does `"broad swords"`). `where` is a function that decides, and `limit` stops early. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
 
 **Locations** add:
 
@@ -513,7 +513,7 @@ function cmd_sell(pc, args)
 end
 ```
 
-**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `rule`, the elements above, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)`, `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
+**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `rule`, the elements above, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)` (also "6 sacks of flour"), `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
 
 `text` knows no player, so it lays out for 80 columns. `pc.text` has the same functions for one player: they know how wide that screen is, what it can show and whether it is read aloud, and `pc.text.minimap()` and `pc.text.compass()` know where the character stands. What is put into a panel, a box or a table for somebody should come from their own `text`.
 
@@ -540,6 +540,8 @@ These double as acceptance tests. They must work as written.
 
 ```lua
 -- commands/search.lua
+command { help = "Look for what is hidden nearby: search, search east" }
+
 function cmd_search(pc, args)
   pc:tell("You search carefully.")
   pc:act{ action = "search", distance = 2,
@@ -567,7 +569,7 @@ end
 
 ```lua
 -- commands/move.lua
-command { aliases = { "go", "walk" } }
+command { aliases = { "go", "walk" }, help = "Take one step without looking around: go north" }
 
 function cmd_move(pc, args)
   if not args.dir then pc:tell("Which way?") return end
@@ -630,7 +632,7 @@ end
 
 ```lua
 -- commands/attack.lua
-command { aliases = { "kill", "hit" } }
+command { aliases = { "kill", "hit" }, help = "Fight a creature: attack goblin" }
 
 function cmd_attack(pc, args)
   local foe = pc.location:find_one{ tag = "creature", name = args.text }
@@ -656,6 +658,7 @@ function on_death(self, event)
   if who.is_pc then
     who:tell("{red}You have died.{reset}")
     who:set("hit_points", 1)
+    for _, trouble in ipairs(who:find{ tag = "affliction" }) do trouble:delete() end
     who:move_to(world.location(100, 40, 0))
   else
     for _, item in ipairs(who:find{ tag = "item" }) do
@@ -879,6 +882,7 @@ While typing is hidden, a line that starts with `@` is a password and never a co
 function chargen(session)
   local race = session:menu("Choose your people:", { "Human", "Dwarf", "Elf" })
   local name = session:ask_name("What is your name? ")
+  session:tell("Type {bold}help{/} to see what you can do.")
   return {
     name = name,
     start = { x = 100, y = 40, z = 0 },
@@ -888,7 +892,9 @@ function chargen(session)
       { "perception", { value = race == "Elf" and 16 or 12 } },
       { "hit_points", { value = 20, max = 20 } },
       { "mortal" },
+      { "recovery" },
       { "manny_sword" },
+      { "coin", count = 12 },
     },
   }
 end
@@ -1419,6 +1425,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `admin.in_the_way` | A pipe that nobody writes to, a directory, a link to itself or a device without an end, in the place of each file that an admin's command reads. There is an answer at once, and the version from before goes on working |
 | `talk` | Some 690 short talks with the exact answers: what an admin reads after each command and what a visitor reads after each question, mostly after mistakes, and while something else happens. Somebody loses their connection, another admin is faster, time runs out, a script goes away, the configuration file is wrong |
 | `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
+| `folders` | Files in folders: deep, looping and unreadable ones, the same name twice, files that move while the server runs, and every way to import all maps: with bad ones among them, larger than memory, with a full disk, killed halfway |
 | `bounds` | Every setting just under, at and over its limits and as some other kind of value, in the file and after `@config set`; and a whole server with each setting as low and as high as it goes, where people can play and nothing stored is lost |
 | `wire` | Each of the 256 telnet options: every way to say up to five things about it, broken subnegotiations, clients that answer everything in the same way forever, and random streams compared with a second, simpler parser |
 | `damage` | Every column of the database with every kind of wrong value, rows and tables that are gone or changed, and files that are cut off or have wrong bytes. The server says why it does not start, or it runs and whoever is not touched by the damage plays on. Afterwards nothing is worse than before |
@@ -1429,7 +1436,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `elements` | What a screen reader says for each element, lines that grow while others write, ask, clear the screen or leave, any width of screen, and memory that runs out at every place in every element |
 | `freeze` | Every way that was found to hold up the server |
-| `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
+| `real` | The real game: a story from the first word to the innkeeper to the open chest, everything that `BUILDING.md` shows, every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 

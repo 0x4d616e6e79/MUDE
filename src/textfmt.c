@@ -567,7 +567,19 @@ static int ends_with(const char *p, size_t n, const char *z)
   return n == len || !isalpha((unsigned char)p[n - len - 1]);
 }
 
-void text_plural(buffer *out, const char *p, size_t n)
+/* Up to the word that counts: "sack of flour", "man in black". */
+static size_t head_noun(const char *p, size_t n)
+{
+  static const char *const joins[] = { " of ", " with ", " without ", " in ", " on ", " from ", " for ", " to ", " at " };
+  size_t at, i;
+  for (at = 1; at < n; at++) {
+    if (p[at] != ' ' || p[at - 1] == ' ') continue;
+    for (i = 0; i < ARRAY_LEN(joins); i++) if (n - at > strlen(joins[i]) && memcmp(p + at, joins[i], strlen(joins[i])) == 0) return at;
+  }
+  return n;
+}
+
+static void plural_noun(buffer *out, const char *p, size_t n)
 {
   static const char *const odd[][2] = {
     { "man", "men" }, { "woman", "women" }, { "child", "children" }, { "foot", "feet" },
@@ -575,7 +587,8 @@ void text_plural(buffer *out, const char *p, size_t n)
     { "fish", "fish" }, { "deer", "deer" }, { "wolf", "wolves" }, { "knife", "knives" },
     { "elf", "elves" }, { "dwarf", "dwarves" }, { "thief", "thieves" }, { "shelf", "shelves" },
     { "loaf", "loaves" }, { "leaf", "leaves" }, { "half", "halves" }, { "life", "lives" },
-    { "wife", "wives" }, { "staff", "staves" }, { "die", "dice" }, { "ox", "oxen" }
+    { "wife", "wives" }, { "staff", "staves" }, { "die", "dice" }, { "ox", "oxen" },
+    { "lens", "lenses" }
   };
   size_t i;
   int c = lower_at(p, n, 0), d = lower_at(p, n, 1);
@@ -587,8 +600,16 @@ void text_plural(buffer *out, const char *p, size_t n)
   }
   if (c == 'y' && d && !is_vowel(d)) { buf_add(out, p, n - 1); buf_add_z(out, "ies"); return; }
   buf_add(out, p, n);
+  if (c == 's' && d && !strchr("saiu", d)) return;             /* boots, gloves */
   if (c == 's' || c == 'x' || c == 'z' || (c == 'h' && (d == 'c' || d == 's'))) buf_add_z(out, "es");
   else if (c) buf_add_c(out, 's');
+}
+
+void text_plural(buffer *out, const char *p, size_t n)
+{
+  size_t head = head_noun(p, n);
+  plural_noun(out, p, head);
+  buf_add(out, p + head, n - head);
 }
 
 /* Skips markup and spaces to the first thing seen. */

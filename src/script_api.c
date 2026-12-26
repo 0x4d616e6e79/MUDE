@@ -650,6 +650,23 @@ static int name_matches(const char *want, size_t wn, const char *name, size_t nn
   }
 }
 
+/* A name as it is seen, and as several of them are called: "swords" finds a
+ * {red}sword{/}. The scratch buffer has room for both from the start. */
+static int name_seen_matches(script *s, const filter *f, const str *name)
+{
+  buffer *b = &s->tmp;
+  size_t one;
+  if (name_matches(f->like, f->like_len, name->data, name->len)) return 1;
+  if (name->len > NAME_SEEN_MAX) return 0;
+  buf_clear(b);
+  text_strip(b, name->data, name->len);
+  one = b->len;
+  if (one != name->len && name_matches(f->like, f->like_len, b->data, one)) return 1;
+  if (!buf_space(b, one + PLURAL_ROOM)) return 0;               /* so that the text stays where it is */
+  text_plural(b, b->data, one);
+  return name_matches(f->like, f->like_len, b->data + one, b->len - one);
+}
+
 static int fits(script *s, const filter *f, const view *v)
 {
   uint32_t i;
@@ -663,8 +680,8 @@ static int fits(script *s, const filter *f, const view *v)
   }
   if (f->like) {
     const value *name = view_get(v, "name", 4);
-    if (!name || name->kind != VAL_STR || script_work(s, (f->like_len / 2 + 1) * name->as.s->len)) return 0;
-    if (!name_matches(f->like, f->like_len, name->as.s->data, name->as.s->len)) return 0;
+    if (!name || name->kind != VAL_STR || script_work(s, (f->like_len + 40) * name->as.s->len)) return 0;
+    if (!name_seen_matches(s, f, name->as.s)) return 0;
   }
   for (i = 0; s->held && i < s->held->count; i++) {
     const str *key = s->held->e[i].key.as.s;

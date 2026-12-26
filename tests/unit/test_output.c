@@ -355,7 +355,11 @@ static void t_english(void)
 {
   static const char *const plurals[][2] = {
     { "goblin", "goblins" }, { "wolf", "wolves" }, { "Wolf", "Wolves" }, { "torch", "torches" },
-    { "ruby", "rubies" }, { "key", "keys" }, { "human", "humans" }, { "old man", "old men" }, { "box", "boxes" }, { "", "" }
+    { "ruby", "rubies" }, { "key", "keys" }, { "human", "humans" }, { "old man", "old men" }, { "box", "boxes" }, { "", "" },
+    { "sack of flour", "sacks of flour" }, { "loaf of bread", "loaves of bread" }, { "man in black", "men in black" }, { "bottle with a wolf on it", "bottles with a wolf on it" },
+    { "Knife of the Elf", "Knives of the Elf" }, { "{red}sack{/} of coal", "sacks of coal" }, { "leather boots", "leather boots" }, { "pair of gloves", "pairs of gloves" },
+    { "glass", "glasses" }, { "cutlass", "cutlasses" }, { "lens", "lenses" }, { "octopus", "octopuses" }, { "s", "ses" }, { " of ", " of s" }, { "of flour", "of flours" },
+    { "a of ", "a of s" }, { "sack of", "sack ofs" }, { "sack  of  flour", "sack  of  flours" }, { "proof", "proofs" }, { "sack OF flour", "sack OF flours" }
   };
   static const char *const articles[][2] = {
     { "apple", "an apple" }, { "sword", "a sword" }, { "unicorn", "a unicorn" }, { "hour", "an hour" },

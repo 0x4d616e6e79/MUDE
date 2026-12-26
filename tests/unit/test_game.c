@@ -139,9 +139,11 @@ static void t_poison(void)
   seconds(&g, 5);
   CHECK(wait_for(&g, &c, "You have died."));
   CHECK(v.p->at.x == 100 && v.p->at.y == 40);
-  seconds(&g, 20);
+  seconds(&g, 2);
   expect(&g, &c, "score", "1/20");
-  CHECK(!client_saw(&c, "suffer"));                       /* six bites, then it is over */
+  CHECK(!client_saw(&c, "suffer"));                       /* death is the end of that, too */
+  seconds(&g, 25);
+  expect(&g, &c, "score", "4/20");                        /* and wounds heal */
   client_close(&c);
   game_close(&g);
 }
@@ -181,6 +183,15 @@ static void t_two_players(void)
   game_close(&g);
 }
 
+/* Those of characters. Locations have one only while something lies there, and rats walk. */
+static size_t bodies_of(game *g)
+{
+  size_t n = 0;
+  idnode *at = NULL;
+  while ((at = idmap_next(&server_world(g->v)->containers, at)) != NULL) if (((const container *)(const void *)at)->kind == CONT_CHARACTER) n++;
+  return n;
+}
+
 /* Every way to leave gives everything back. */
 static void t_leaving(void)
 {
@@ -192,7 +203,7 @@ static void t_leaving(void)
   CHECK_OK(game_open(&g));
   seconds(&g, 2);
   refs = server_world(g.v)->refs.count;
-  bodies = server_world(g.v)->containers.count;
+  bodies = bodies_of(&g);
   for (i = 0; i < 3; i++) {
     char name[] = "adama";
     name[4] = (char)('a' + i);
@@ -221,7 +232,7 @@ static void t_leaving(void)
   CHECK(!player(&g, "Adamb") && !player(&g, "Adamc") && !player(&g, "Nobody"));
   seconds(&g, 1);
   CHECK_U(server_world(g.v)->refs.count, refs);
-  CHECK_U(server_world(g.v)->containers.count, bodies);
+  CHECK_U(bodies_of(&g), bodies);
   CHECK_U(server_net(g.v)->count, 0);
   /* Doing nothing for half an hour ends a session. */
   join(&g, &c[0], "1", "sleepy");

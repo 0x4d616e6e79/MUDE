@@ -696,6 +696,8 @@ err script_open(script **out, world *w, const config *cfg, const script_hooks *h
   if (e != ERR_OK) log_error("cannot prepare Lua: %s", lua_type(s->L, -1) == LUA_TSTRING ? lua_tostring(s->L, -1) : "?");
   lua_settop(s->L, 0);
   limits_end(s);
+  buf_clear(&s->tmp);
+  if (e == ERR_OK && !buf_space(&s->tmp, 2 * NAME_SEEN_MAX + PLURAL_ROOM)) e = ERR_NOMEM;   /* so that a search never lacks it */
   if (e == ERR_OK) e = world_make_data(w);
   if (e != ERR_OK) { script_close(s); return e; }
   w->script = s;

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 -- In the hands of a creature it strikes back, and it may be poisoned.
 object { id = "dagger", name = "rusty dagger", tags = { "item", "weapon" }, glyph = ")", color = "gray",
-         damage = 4, poison_chance = 25,
+         damage = 4, poison_chance = 25, price = 6,
          description = "Something green has dried on the blade." }
 
 listen { activity = "attack", actor = "pc", handler = "strike_back" }

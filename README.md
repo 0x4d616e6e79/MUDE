@@ -35,7 +35,8 @@ Then play, from another terminal:
 telnet localhost 4000
 ```
 
-The first start makes a small harbor town from `content/maps/`. To become an admin, stop the
+The first start makes a small harbor town from `content/maps/`: an inn, a cellar with rats, a
+locked chest, and goblins behind a wall that is not quite one. `help` lists the commands. To become an admin, stop the
 server and run `build/release/mud --make-admin <name>`; `@help` lists the commands. How to run
 it for others, with TLS, a supervisor and backups, is in [setup/README.md](setup/README.md).
 
@@ -70,12 +71,14 @@ end
 
 An admin loads them with `@script reload all`, and makes a lantern with `@spawn lantern`.
 Folders keep a large game in order: `content/objects/tools/lantern.lua` is a lantern, too.
-Section 7 of [DESIGN.md](DESIGN.md) has the whole API, section 8 more examples.
+[BUILDING.md](BUILDING.md) shows step by step how to build a world. Section 7 of
+[DESIGN.md](DESIGN.md) has the whole API, section 8 more examples.
 
 ## What is where
 
 | Path | Holds |
 | --- | --- |
+| [BUILDING.md](BUILDING.md) | How to build a world: places, things, people, tasks, commands |
 | [DESIGN.md](DESIGN.md) | The complete specification: world, scripts, network, accounts, storage, tests |
 | `src/` | The core |
 | `content/` | The game: objects, commands, libraries, maps |

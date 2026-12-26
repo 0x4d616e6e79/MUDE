@@ -4,6 +4,7 @@ object { id = "wooden_door", name = "wooden door", tags = { "door" }, glyph = "+
          blocks_move = true, blocks_actions = true, stays_open = 15 }
 
 listen { activity = "move", handler = "on_move" }
+listen { activity = "open", handler = "on_move" }
 listen { activity = "close", handler = "on_close" }
 listen { activity = "timer", scope = "self", handler = "on_timer" }
 

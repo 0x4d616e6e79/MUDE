@@ -1,7 +1,17 @@
 -- SPDX-License-Identifier: GPL-2.0-only
-command { aliases = { "shut" }, help = "Close a door: close south" }
+command { aliases = { "shut" }, help = "Close a door or a chest: close south, close chest" }
+
+local things = use("lib/things")
 
 function cmd_close(pc, args)
-  if not args.dir then pc:tell("Close which way?") return end
-  pc:act{ action = "close", distance = 1, direction = args.dir, filter = { "door" } }
+  local it = args.text ~= "" and things.near(pc, args.text)
+  if it and it:has_tag("container") then
+    if it.closed == nil then pc:tell("It has no lid.") return end
+    it.closed = true
+    pc:tell("You close the " .. it.name .. ".")
+  elseif args.dir then
+    if things.door(pc, args.dir) then pc:act{ action = "close", distance = 1, direction = args.dir, filter = { "door" } } end
+  else
+    pc:tell("Close what?")
+  end
 end

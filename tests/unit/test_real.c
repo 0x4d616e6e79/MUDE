@@ -284,7 +284,140 @@ static void t_crowded(void)
   game_close(&g);
 }
 
+/* What there is to do in the game, and what somebody tries who wants more than that.
+ * Lines after "!" must not be seen, "+" waits some seconds. Two play: "2:" is the second. */
+static const char *const story[] = {
+  "say hello", "The innkeeper says, \"Good day!", "say Where is the KEY?", "The goblins took it", "say {red}goblin{/} %s", "They come through the wall",
+  "buy", "loaf of bread", "3", "You buy a leather bag for 6 coins.", "buy", "What would you like?", "2", "You do not have enough coins for that.",
+  "buy", "What would you like?", "", "> ", "buy", "What would you like?", "99", "Choose 1-4", "1", "You buy a loaf of bread for 2 coins.",
+  "sell sword", "Nobody wants to buy a Manny's sword.", "sell coin", "Nobody wants to buy a silver coin.", "sell", "You have nothing like that.",
+  "put bread in bag", "You put a loaf of bread into the leather bag.", "sell bag", "There is still something in it.", "eat bread", "You have nothing like that.",
+  "put bag in bag", "You have nothing like that.", "get all from bag", "You take a loaf of bread.", "get all from bag", "There is nothing to take.",
+  "put 99999999999999999999 coins in bag", "You have nothing like that.", "put -1 coins in bag", "You have nothing like that.", "put 0 coins in bag", "You have nothing like that.",
+  "put all coins in the bag", "You put 4 silver coins into the leather bag.", "look in the bag", "Inside: 4 silver coins.", "get 9 coins from the bag", "You take 4 silver coins.",
+  "sell bag", "You sell a leather bag for 3 coins.", "sell bag", "You have nothing like that.", "inventory", "7",
+  "eat coin", "You cannot eat a silver coin.", "drink bread", "You cannot drink a loaf of bread.", "use sword", "You cannot use a Manny's sword.", "eat", "You have nothing like that.",
+  "give 2 coins to bert", "You give 2 silver coins to Bert.", "2:inventory", "14", "give coin to anna", "There is nobody like that here.", "give all coins to nobody", "There is nobody like that here.",
+  "give 0 coins to bert", "You have nothing like that.", "give coin", "Give what to whom?", "2:give sword to anna", "You give a Manny's sword to Anna.", "inventory", "2 | Manny's sword",
+  "give sword to bert", "You give a Manny's sword to Bert.",
+  "tell bert {blink}Hi{/} there", "You tell Bert, \"{blink}Hi{/} there\"", "tell anna hello", "Nobody like that is playing now.", "tell", "Tell whom what?", "tell bert", "Tell whom what?",
+  "emote waves {{red}.", "Anna waves {{red}.", "emote", "Do what?", "open bag", "Open what?", "open north", "There is no door that way.", "open chest", "Open what?", "close innkeeper", "Close what?",
+  "northeast", "You see an innkeeper here.", "get innkeeper", "nothing like that to take", "attack innkeeper", "You see no such creature here.", "put coin in innkeeper", "Nothing fits into an innkeeper.",
+  "give bread to innkeeper", "The innkeeper does not want that.", "down", "You cannot go that way.",
+  "w", "The Rusty Anchor", "w", "a flight of stairs", "get stairs", "nothing like that to take", "wield sword", "You wield", "@goto 91 33 -1", "It is cold down here",
+  "open chest", "It is locked.", "look in chest", "The sea chest is closed.", "put coin in chest", "The sea chest is closed.", "get all from chest", "The sea chest is closed.", "get chest", "nothing like that to take",
+  "@goto 105 41 0", "> ", "get key", "You take an iron key.", "get key", "nothing like that to take", "+", "", "get key", "You take an iron key.", "drop key", "You drop an iron key.",
+  "@goto 91 33 -1", "It is cold down here", "open chest", "Inside: 15 silver coins and a healing potion.", "open chest", "It is open.", "get coin from chest", "You take a silver coin.",
+  "get all from chest", "You take 14 silver coins.", "look in chest", "Inside: nothing.", "put 3 coins in chest", "You put 3 silver coins into the sea chest.", "close chest", "You close the sea chest.",
+  "get coin from chest", "The sea chest is closed.", "open chest", "Inside: 3 silver coins.", "@goto 100 40 0", "> ", "+", "", "+", "", "@goto 91 33 -1", "It is cold down here", "look in chest", "The sea chest is closed.", "open chest", "Inside: 3 silver coins.",
+  "get all from chest", "You take 3 silver coins.", "@goto 100 40 0", "> ", "+", "", "+", "", "@goto 91 33 -1", "It is cold down here", "open chest", "Inside: 15 silver coins and a healing potion.",
+  "drink potion", "Warmth runs through you.", "drink potion", "You have nothing like that.", NULL
+};
+
+static void t_story(void)
+{
+  game g;
+  client c[2];
+  size_t i;
+  real_game(&g, 0);
+  CHECK_OK(game_open(&g));
+  join(&g, &c[0], "1", "anna");
+  CHECK(client_saw(&c[0], "Type help to see what you can do."));
+  hang_up(&g, &c[0]);
+  make_admin(&g, "anna");
+  sign_in(&g, &c[0], "anna");
+  expect(&g, &c[0], "1", "> ");
+  join(&g, &c[1], "2", "bert");
+  for (i = 0; story[i]; i += 2) {
+    const char *line = story[i];
+    int who = strncmp(line, "2:", 2) == 0;
+    if (line[0] == '+') { seconds(&g, 310); expect(&g, &c[0], "", "> "); continue; }
+    expect(&g, &c[who], line + (who ? 2 : 0), story[i + 1]);
+    seconds(&g, 1);
+    client_read(&c[who]);
+    if (client_saw(&c[who], OOPS)) { fprintf(stderr, "  %s\n  %.*s\n", line, (int)c[who].in.len, c[who].in.data); CHECK(0); }
+  }
+  expect(&g, &c[0], "@script errors", "There were no errors.");
+  client_close(&c[0]);
+  client_close(&c[1]);
+  game_close(&g);
+}
+
+/* BUILDING.md: the files that it shows, and what is typed there and answered. */
+static void t_guide(void)
+{
+  game g;
+  client c;
+  char *text, *p, *line, *next, typed[200] = "";
+  size_t len;
+  int files = 0, lines = 0, answers = 0, in = 0;      /* 1 in a file, 2 in what is played */
+  buffer file;
+  char path[120] = "";
+  real_game(&g, 0);
+  buf_init(&file, MEM_GENERAL, 0);
+  CHECK_OK(file_read_all("BUILDING.md", 1u << 20, &text, &len));
+  p = realloc(text, len + 1);
+  CHECK(p != NULL);
+  text = p;
+  text[len] = 0;
+  CHECK_OK(game_open(&g));
+  join(&g, &c, "1", "boss");
+  hang_up(&g, &c);
+  make_admin(&g, "boss");
+  sign_in(&g, &c, "boss");
+  expect(&g, &c, "1", "> ");
+  for (line = text; *line; line = next) {
+    next = strchr(line, '\n');
+    CHECK(next != NULL);
+    *next++ = 0;
+    if (strncmp(line, "```", 3) == 0) {
+      if (in == 1) {
+        buf_add(&file, "", 1);
+        CHECK_OK(buf_err(&file));
+        CHECK(path[0] != 0);
+        write_file(&g, path, file.data);
+        files++;
+      }
+      in = in ? 0 : strcmp(line, "```lua") == 0 ? 1 : strcmp(line, "```text") == 0 ? 2 : 3;
+      buf_clear(&file);
+      path[0] = typed[0] = 0;
+    } else if (in == 1) {
+      static const char mark[] = "-- content/";
+      if (!path[0]) { CHECK(strncmp(line, mark, sizeof mark - 1) == 0 && strlen(line) < sizeof path); strcpy(path, line + sizeof mark - 1); }
+      buf_add(&file, line, strlen(line));
+      buf_add(&file, "\n", 1);
+    } else if (in == 2 && line[0] == '>') {
+      CHECK(strlen(line) < sizeof typed);
+      strcpy(typed, line + 2);
+      client_read(&c);
+      buf_clear(&c.in);
+      client_send(&c, typed, strlen(typed));
+      SEND(&c, "\r\n");
+      CHECK(wait_either(&g, &c, "> ", "Type yes"));
+      CHECK(!client_saw(&c, OOPS));
+      seconds(&g, 1);                                        /* or it is too much at once */
+      lines++;
+    } else if (in == 2 && typed[0]) {
+      int turn;
+      for (turn = 0; turn < 10 && !client_saw(&c, line); turn++) { seconds(&g, 1); client_read(&c); }
+      if (!client_saw(&c, line)) { fprintf(stderr, "  after %s, no: %s\n  %.*s\n", typed, line, (int)c.in.len, c.in.data); CHECK(0); }
+      answers++;
+    }
+  }
+  CHECK_U(in, 0);
+  CHECK(files >= 12 && lines >= 20 && answers >= 15);
+  expect(&g, &c, "@script reload all", "The new version is running");
+  expect(&g, &c, "almanac", "Around you");
+  expect(&g, &c, "@script errors", "There were no errors.");
+  buf_free(&file);
+  free(text);
+  client_close(&c);
+  game_close(&g);
+}
+
 const test_case suite_real[] = {
+  { "story", t_story, T_PLAIN },
+  { "guide", t_guide, T_PLAIN },
   { "crowded", t_crowded, T_ROWS(ARRAY_LEN(fills)) },
   { "words", t_words, T_ROWS(ARRAY_LEN(after)) },
   { "without", t_without, T_ROWS(ARRAY_LEN(gone) * 2) },
