@@ -55,10 +55,7 @@ static void runs_char(runs *r, uint32_t cp)
   else buf_add(r->out, u, utf8_put(cp, u));
 }
 
-/* Reads lines out of a text, carrying the style from one to the next. */
-typedef struct lines { const char *p; size_t n; style_state st; int more; } lines;
-
-static void lines_begin(lines *l, const char *p, size_t n)
+void lines_begin(line_reader *l, const char *p, size_t n)
 {
   if (n > 0 && p[n - 1] == '\n') n--;     /* a final newline ends a line, not starts one */
   l->p = p;
@@ -67,8 +64,7 @@ static void lines_begin(lines *l, const char *p, size_t n)
   style_begin(&l->st);
 }
 
-/* Adds the next line to out, at most width columns. Returns its width. */
-static size_t lines_next(lines *l, buffer *out, size_t width)
+size_t lines_next(line_reader *l, buffer *out, size_t width)
 {
   runs r;
   size_t col = 0;
@@ -91,6 +87,14 @@ static size_t lines_next(lines *l, buffer *out, size_t width)
 }
 
 /* Simple layout ------------------------------------------------------------ */
+
+unsigned text_glyph(const char *p, size_t n)
+{
+  uint32_t cp;
+  int valid;
+  if (n == 0 || utf8_next(p, n, &cp, &valid) != n || !valid || cp < 32 || cp == 127) return 0;
+  return utf8_width(cp);
+}
 
 static size_t clamp_width(size_t w) { return w < 1 ? 1 : w > TEXT_WIDTH_MAX ? TEXT_WIDTH_MAX : w; }
 
@@ -185,7 +189,7 @@ void text_pad(buffer *out, const char *p, size_t n, size_t width, int align)
 
 void text_cut(buffer *out, const char *p, size_t n, size_t width)
 {
-  lines l;
+  line_reader l;
   if (text_width(p, n) <= width) { buf_add(out, p, n); return; }
   lines_begin(&l, p, n);
   if (width == 0) return;
@@ -289,7 +293,7 @@ int align_parse(const char *p, size_t n)
   return -1;
 }
 
-static void open_spec(buffer *out, cell spec)
+void text_open(buffer *out, cell spec)
 {
   if (!spec_ok(spec)) return;
   buf_add_c(out, '{');
@@ -297,24 +301,24 @@ static void open_spec(buffer *out, cell spec)
   buf_add_c(out, '}');
 }
 
-static void close_spec(buffer *out, cell spec) { if (spec_ok(spec)) buf_add_z(out, "{/}"); }
+void text_close(buffer *out, cell spec) { if (spec_ok(spec)) buf_add_z(out, "{/}"); }
 
-static void repeat_z(buffer *out, const char *z, size_t n) { while (n--) buf_add_z(out, z); }
+void text_repeat(buffer *out, const char *z, size_t n) { while (n--) buf_add_z(out, z); }
 
 static void framed(buffer *out, const char *z, cell spec)
 {
-  open_spec(out, spec);
+  text_open(out, spec);
   buf_add_z(out, z);
-  close_spec(out, spec);
+  text_close(out, spec);
 }
 
 void text_box(buffer *out, const char *p, size_t n, const box_opts *o)
 {
   const frame *f = &frames[o->border];
   size_t max = clamp_width(o->max_width ? o->max_width : TEXT_WIDTH_MAX);
-  size_t side = o->border == BORDER_NONE ? 0 : 2, inner, title = text_width(o->title.p, o->title.n);
+  size_t side = o->border == BORDER_NONE ? 0 : 2, inner, title = text_width(o->title.p, o->title.n), rows = 0;
   buffer w, one;
-  lines l;
+  line_reader l;
   if (o->width && o->width < max) max = o->width;
   if (max < 2 * side + 1) max = 2 * side + 1;
   buf_init(&w, out->area, 0);
@@ -329,41 +333,42 @@ void text_box(buffer *out, const char *p, size_t n, const box_opts *o)
     title = text_width(one.data, one.len);
   }
   if (side) {
-    open_spec(out, o->spec);
+    text_open(out, o->spec);
     buf_add_z(out, f->tl);
     if (title && inner >= title + 2) {
       buf_add_z(out, f->h);
-      close_spec(out, o->spec);
+      text_close(out, o->spec);
       buf_add_c(out, ' ');
       buf_add(out, one.data, one.len);
       buf_add_c(out, ' ');
-      open_spec(out, o->spec);
-      repeat_z(out, f->h, inner + 2 - title - 3);
-    } else repeat_z(out, f->h, inner + 2);
+      text_open(out, o->spec);
+      text_repeat(out, f->h, inner + 2 - title - 3);
+    } else text_repeat(out, f->h, inner + 2);
     buf_add_z(out, f->tr);
-    close_spec(out, o->spec);
+    text_close(out, o->spec);
     buf_add_c(out, '\n');
   } else if (title) {
     buf_add(out, one.data, one.len);
     buf_add_c(out, '\n');
   }
   lines_begin(&l, w.data, w.len);
-  while (l.more && out->failed == ERR_OK && w.failed == ERR_OK) {
-    size_t have;
+  while ((l.more || rows < o->height) && out->failed == ERR_OK && w.failed == ERR_OK) {
+    size_t have = 0;
     buf_clear(&one);
-    have = lines_next(&l, &one, inner);
+    if (l.more) have = lines_next(&l, &one, inner);
     if (one.failed != ERR_OK) break;
+    rows++;
     if (side) { framed(out, f->v, o->spec); buf_add_c(out, ' '); }
     add_padded(out, one.data, one.len, have, side ? inner : have, o->align);
     if (side) { buf_add_c(out, ' '); framed(out, f->v, o->spec); }
-    if (side || l.more) buf_add_c(out, '\n');
+    if (side || l.more || rows < o->height) buf_add_c(out, '\n');
   }
   if (side) {
-    open_spec(out, o->spec);
+    text_open(out, o->spec);
     buf_add_z(out, f->bl);
-    repeat_z(out, f->h, inner + 2);
+    text_repeat(out, f->h, inner + 2);
     buf_add_z(out, f->br);
-    close_spec(out, o->spec);
+    text_close(out, o->spec);
   }
   if (out->failed == ERR_OK) out->failed = w.failed != ERR_OK ? w.failed : one.failed;
   buf_free(&w);
@@ -381,48 +386,19 @@ void text_rule(buffer *out, size_t width, cell title, cell spec)
     text_cut(&one, title.p, title.n, width - 5);
     have = text_width(one.data, one.len);
   }
-  open_spec(out, spec);
+  text_open(out, spec);
   if (have) {
-    repeat_z(out, h, 2);
-    close_spec(out, spec);
+    text_repeat(out, h, 2);
+    text_close(out, spec);
     buf_add_c(out, ' ');
     buf_add(out, one.data, one.len);
     buf_add_c(out, ' ');
-    open_spec(out, spec);
-    repeat_z(out, h, width - have - 4);
-  } else repeat_z(out, h, width);
-  close_spec(out, spec);
+    text_open(out, spec);
+    text_repeat(out, h, width - have - 4);
+  } else text_repeat(out, h, width);
+  text_close(out, spec);
   if (out->failed == ERR_OK) out->failed = one.failed;
   buf_free(&one);
-}
-
-static void add_number(buffer *out, double v)
-{
-  if (v >= -1e15 && v <= 1e15 && !(v < (double)(long)v) && !(v > (double)(long)v)) buf_addf(out, "%ld", (long)v);
-  else buf_addf(out, "%.1f", v);
-}
-
-void text_bar(buffer *out, double value, double max, size_t width, cell label, cell spec)
-{
-  size_t full;
-  double part = max > 0 && value > 0 ? value / max : 0;
-  width = clamp_width(width);
-  if (!(part >= 0)) part = 0;
-  if (part > 1) part = 1;
-  full = (size_t)(part * (double)width + 0.5);
-  if (full == 0 && part > 0) full = 1;        /* nearly dead is not dead */
-  if (full == width && part < 1) full = width - 1;
-  if (label.n) { buf_add(out, label.p, label.n); buf_add_c(out, ' '); }
-  buf_add_c(out, '[');
-  open_spec(out, spec);
-  repeat_z(out, "\xe2\x96\x88", full);
-  close_spec(out, spec);
-  buf_add_z(out, "{dim}");
-  repeat_z(out, "\xe2\x96\x91", width - full);
-  buf_add_z(out, "{/}] ");
-  add_number(out, value);
-  buf_add_c(out, '/');
-  add_number(out, max);
 }
 
 /* Tables ------------------------------------------------------------------- */
@@ -431,20 +407,20 @@ static void table_line(buffer *out, const table_opts *o, const size_t *w,
                        const char *left, const char *mid, const char *right)
 {
   size_t c;
-  open_spec(out, o->spec);
+  text_open(out, o->spec);
   buf_add_z(out, left);
   for (c = 0; c < o->cols; c++) {
     if (c) buf_add_z(out, mid);
-    repeat_z(out, frames[o->border].h, w[c] + 2);
+    text_repeat(out, frames[o->border].h, w[c] + 2);
   }
   buf_add_z(out, right);
-  close_spec(out, o->spec);
+  text_close(out, o->spec);
   buf_add_c(out, '\n');
 }
 
 static void table_row(buffer *out, const cell *row, const table_opts *o, const size_t *w, int header, buffer *tmp, buffer *one)
 {
-  lines l[TABLE_COLS_MAX];
+  line_reader l[TABLE_COLS_MAX];
   size_t c, start[TABLE_COLS_MAX + 1];
   const cell none = { NULL, 0 };
   const frame *f = &frames[o->border];
@@ -468,10 +444,10 @@ static void table_row(buffer *out, const cell *row, const table_opts *o, const s
       if (l[c].more) more = 1;
       if (o->border) { framed(out, f->v, o->spec); buf_add_c(out, ' '); }
       else if (c) buf_add_z(out, "  ");
-      if (header) open_spec(out, o->spec.n ? o->spec : none);
+      if (header) text_open(out, o->spec.n ? o->spec : none);
       add_padded(out, one->data, one->len, have,
                  o->border || c + 1 < o->cols ? w[c] : o->align[c] == ALIGN_LEFT ? have : w[c], o->align[c]);
-      if (header) close_spec(out, o->spec.n ? o->spec : none);
+      if (header) text_close(out, o->spec.n ? o->spec : none);
       if (o->border) buf_add_c(out, ' ');
     }
     if (o->border) framed(out, f->v, o->spec);
@@ -515,12 +491,12 @@ void text_table(buffer *out, const cell *cells, size_t rows, const table_opts *o
     table_row(out, o->headers, o, w, 1, &tmp, &one);
     if (o->border) table_line(out, o, w, f->ml, f->mm, f->mr);
     else {
-      open_spec(out, o->spec);
+      text_open(out, o->spec);
       for (c = 0; c < o->cols; c++) {
         if (c) buf_add_z(out, "  ");
-        repeat_z(out, frames[BORDER_LINE].h, w[c]);
+        text_repeat(out, frames[BORDER_LINE].h, w[c]);
       }
-      close_spec(out, o->spec);
+      text_close(out, o->spec);
       buf_add_c(out, '\n');
     }
   }
@@ -551,7 +527,7 @@ void text_columns(buffer *out, const cell *items, size_t count, size_t width)
     if (r) buf_add_c(out, '\n');
     for (c = 0; c < cols && r + c * rows < count; c++) {
       const cell *it = &items[r + c * rows];
-      lines l;
+      line_reader l;
       size_t have;
       int last = r + (c + 1) * rows >= count || c + 1 == cols;
       buf_clear(&one);

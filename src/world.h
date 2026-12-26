@@ -401,6 +401,7 @@ err pc_move(world *w, pc *p, const cellpos *to);
 typedef struct seen { cellpos at; uint32_t distance; } seen;
 typedef struct seen_list { seen *v; size_t count, cap; } seen_list;
 void seen_free(seen_list *l);
+err seen_add(seen_list *l, const cellpos *at, uint32_t distance);
 /* Cells that an action reaches from a cell. dir may be DIR_ALL. */
 err sight_cells(world *w, const cellpos *from, unsigned distance, int dir, seen_list *out);
 err sight_between(world *w, const cellpos *a, const cellpos *b, int *yes);

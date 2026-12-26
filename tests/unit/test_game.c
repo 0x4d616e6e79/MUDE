@@ -339,6 +339,63 @@ static void t_prompts(void)
   game_close(&g);
 }
 
+/* A bar that fills on the screen of someone who does not sit still. */
+static void t_digging(void)
+{
+  game g;
+  client a, b;
+  size_t i;
+  int k;
+  game_config(&g);
+  bag_content(&g);
+  write_file(&g, "commands/dig.lua", "command {} function cmd_dig(pc) pc:progress('Digging', 3, { width = 6 }) pc:tell('Gold!') end");
+  write_file(&g, "commands/shout.lua", "command {} function cmd_shout(pc) world.tell_all('Hey!') end");
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &a, "anna");
+  enter_new(&g, &a, "anna");
+  sign_up(&g, &b, "bert");
+  enter_new(&g, &b, "bert");
+  /* Nobody disturbs it: one line, and the prompt only behind it. */
+  buf_clear(&a.in);
+  SEND(&a, "dig\r\n");
+  CHECK(wait_for(&g, &a, "Digging ["));
+  for (k = 0; k < 40 && !client_saw(&a, "Gold!"); k++) { time_test_advance_ms(100); rounds(&g, 2); client_read(&a); }
+  CHECK(wait_for(&g, &a, "> "));
+  CHECK_MEM(a.in.data, a.in.len, "Digging [######]\r\nGold!\r\n> ");
+  /* Another player is heard, and then a line of her own. */
+  buf_clear(&a.in);
+  SEND(&a, "dig\r\n");
+  CHECK(wait_for(&g, &a, "Digging ["));
+  time_test_advance_ms(1000);
+  CHECK(wait_for(&g, &a, "##"));
+  SEND(&b, "shout\r\n");
+  CHECK(wait_for(&g, &a, "\r\nHey!\r\n"));
+  time_test_advance_ms(700);
+  CHECK(wait_for(&g, &a, "Digging [###"));
+  SEND(&a, "count\r\n");
+  CHECK(wait_for(&g, &a, "coins 3"));
+  for (k = 0; k < 40 && !client_saw(&a, "Gold!"); k++) { time_test_advance_ms(100); rounds(&g, 2); client_read(&a); }
+  CHECK(client_saw(&a, "\r\nDigging [######]\r\nGold!\r\n"));
+  /* A line is whole or a new one begins; only her own Enter needs no line break from the server. */
+  for (i = 0; i < a.in.len; i++) {
+    if (a.in.data[i] != '[') continue;
+    do i++; while (i < a.in.len && a.in.data[i] == '#');
+    if (i == a.in.len || a.in.data[i] == ']' || a.in.data[i] == '\r' || (a.in.len - i > 7 && memcmp(a.in.data + i, "coins 3", 7) == 0)) continue;
+    fprintf(stderr, "  seen: %.*s\n", (int)a.in.len, a.in.data);
+    CHECK(0);
+  }
+  /* Many at once, and then she is gone. */
+  for (k = 0; k < 12; k++) SEND(&a, "dig\r\n");
+  rounds(&g, 20);
+  time_test_advance_ms(1000);
+  rounds(&g, 5);
+  hang_up(&g, &a);
+  seconds(&g, 70);
+  expect(&g, &b, "shout", "Hey!");
+  client_close(&b);
+  game_close(&g);
+}
+
 /* A place that nobody is near is not in memory, but what lies there is not gone.
  * Each question is the first about its place since the start. */
 static void t_far_away(void)
@@ -467,6 +524,7 @@ const test_case suite_game[] = {
   { "two_players", t_two_players, T_PLAIN },
   { "leaving", t_leaving, T_PLAIN },
   { "prompts", t_prompts, T_PLAIN },
+  { "digging", t_digging, T_PLAIN },
   { "mob", t_mob, T_LONG },
   { "far_away", t_far_away, T_PLAIN },
   { "open_sweep", t_sweep_open, T_SWEEP },

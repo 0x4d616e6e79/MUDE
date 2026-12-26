@@ -21,13 +21,13 @@ enum {
   K_EVENT = 1 << P_EVENT, K_SESSION = 1 << P_SESSION
 };
 static const char *const kind_names[P_KINDS] = {
-  "", "reference", "object", "character", "location", "event", "session"
+  "", "reference", "object", "character", "location", "event", "session", "text"
 };
 
 const char *a_kind(const proxy *p)
 {
   static const char *const kinds[P_KINDS] = {
-    "nothing", "a reference", "an object", "a character", "a location", "an event", "a session"
+    "nothing", "a reference", "an object", "a character", "a location", "an event", "a session", "the text of a character"
   };
   return kinds[p->kind < P_KINDS ? p->kind : 0];
 }
@@ -453,8 +453,7 @@ container *check_character(lua_State *L, int idx)
   return c;
 }
 
-/* The map cell of a location, a character or a reference; 0 if it has none. */
-static int place_of(lua_State *L, int idx, cellpos *at)
+int place_of(lua_State *L, int idx, cellpos *at)
 {
   const proxy *p = check_proxy(L, idx, K_LOC | K_CHAR | K_REF);
   if (p->kind == P_REF) {
@@ -1797,6 +1796,7 @@ static const member members[] = {
   { "idle", char_idle, K_CHAR, 1 },
   { "online", char_online, K_CHAR, 1 },
   { "screen", term_screen, K_CHAR | K_SESSION, 1 },
+  { "text", term_text, K_CHAR | K_SESSION, 1 },
   { "act", char_act, K_CHAR, 0 },
   { "step", char_step, K_CHAR, 0 },
   { "move_to", char_move_to, K_CHAR, 0 },
@@ -1907,12 +1907,13 @@ static void make_kind(lua_State *L, int kind)
   lua_newtable(L);                                        /* the members */
   if (kind == P_CHARACTER || kind == P_SESSION) add_terminal(L, lua_gettop(L));
   if (kind == P_CHARACTER) add_tasks(L, lua_gettop(L));
+  if (kind == P_TEXT) add_text(L, lua_gettop(L));
   for (i = 0; i < ARRAY_LEN(members); i++) {
     if (!(members[i].kinds & 1 << kind)) continue;
     if (members[i].is_value) lua_pushinteger(L, (lua_Integer)i); else lua_pushcfunction(L, members[i].fn);
     lua_setfield(L, -2, members[i].name);
   }
-  lua_pushcclosure(L, proxy_index, 1);
+  lua_pushcclosure(L, kind == P_TEXT ? text_index : proxy_index, 1);
   lua_setfield(L, -2, "__index");
   lua_pushcfunction(L, proxy_newindex);
   lua_setfield(L, -2, "__newindex");

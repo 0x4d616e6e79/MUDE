@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mapview.h"
 #include "platform_time.h"
 #include "utf8.h"
 
@@ -376,50 +375,4 @@ err script_map(script *s, const char *name, int import, const map_hooks *hooks, 
   free_plan(plan);
   mem_free(plan);
   return e;
-}
-
-/* pc:draw_map{ distance = 8, at = location } ------------------------------- */
-
-int term_draw_map(lua_State *L)
-{
-  static const char *const names[] = { "distance", "at", NULL };
-  script *s = script_of(L);
-  world *w = need_world(L);
-  const container *c = check_character(L, 1);
-  uint64_t whom = term_of(c);
-  const session *se = term_session(s, whom);
-  term_caps caps;
-  cellpos at;
-  lua_Integer radius;
-  err e;
-  lua_settop(L, 2);
-  if (!lua_isnil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
-  only_options(L, 2, names, "draw_map");
-  if (se) caps = se->caps; else caps_default(&caps);
-  radius = (lua_Integer)map_fits(&caps);
-  if (radius > 8) radius = 8;
-  if (!container_where(c, &at)) return luaL_error(L, "this character is not on the map");
-  if (!lua_isnil(L, 2)) {
-    if (lua_getfield(L, 2, "distance") != LUA_TNIL) {
-      int whole;
-      radius = lua_tointegerx(L, -1, &whole);
-      need_option(L, whole, "distance", "a whole number");
-    }
-    if (radius < 1) return luaL_error(L, "distance must be above 0");
-    if (radius > s->cfg->v[CFG_ACT_DISTANCE_MAX]) radius = (lua_Integer)s->cfg->v[CFG_ACT_DISTANCE_MAX];
-    if (lua_getfield(L, 2, "at") != LUA_TNIL) {
-      const proxy *p = to_proxy(L, -1);
-      if (!p || p->kind != P_LOCATION || ID_KIND(p->id) != ID_CELL) return luaL_error(L, "at must be a location on the map");
-      at = cell_of_id(p->id);
-    }
-  }
-  if (!se) { lua_settop(L, 1); return 1; }
-  buf_clear(&s->out);
-  if (caps.reader || caps.no_map) e = map_describe(w, &at, c->by_id.id, (unsigned)radius, &s->out);
-  else e = map_draw(w, &at, c->by_id.id, (unsigned)radius, &caps, &s->out);
-  if (e == ERR_OK) e = tell_later(s, whom, SAY_LINE, s->out.data, s->out.len);
-  buf_clear(&s->out);
-  if (e != ERR_OK) return raise_err(L, e, "cannot draw the map");
-  lua_settop(L, 1);
-  return 1;
 }

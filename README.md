@@ -7,8 +7,8 @@ scripts are loaded again while people play.
 - **Everything in the game is a Lua file**: terrain, items, creatures, afflictions, commands,
   character generation, the prompt.
 - **A rich API for scripts**: any script can reach any part of the world, talk to any player,
-  ask questions, show menus and tables and draw in full color, without knowing anything about
-  ANSI codes, telnet or the network.
+  ask questions, show menus, tables, maps, minimaps, progress bars and charts, and draw in
+  full color, without knowing anything about ANSI codes, telnet or the network.
 - **Commands are all or nothing.** A script that fails is taken back completely. Limits on
   time, memory and output keep a bad script or a hostile player from holding up the others.
 - **Nothing gets lost.** The world is in SQLite and survives a crash or a power failure with

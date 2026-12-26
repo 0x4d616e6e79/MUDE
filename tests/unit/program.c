@@ -30,7 +30,8 @@ static const char *const numbers[] = {
   "round(%n)", "dice('2d6')", "#%s", "%r.timer", "%h.level", NULL };
 static const char *const strings[] = {
   "'value'", "''", "'north'", "'thing'", "'{red}x{/}'", "'{'", "'\\0\\27[31m\\n'", "'\\xff\\xfe'", "'\xc3\xa4\xe2\x82\xac'", "('x'):rep(%n)", "(%s .. %s)", "tostring(%e)", "%r.id", "text.cut(%s, %n)",
-  "text.wrap(%s, %n)", "text.box(%s)", "text.table({ %t })", "text.bar(%n, %n)", "(%s):upper()", "%h.name", "text.escape(%s)", "text.pad(%s, 5)", "(%s):sub(%n, %n)", "('%d'):format(3)", "type(%e)",
+  "text.wrap(%s, %n)", "text.box(%s)", "text.table({ %t })", "text.bar(%n, %n)", "text.spark(%t)", "text.graph(%t, { height = %n })", "text.grid({ %s, %t }, { marks = { { x = %n, y = %n } }, labels = true, wide = %e })", "text.panels({ %s, { %s, title = %s, width = %n } })",
+  "text.tree(%t)", "text.checklist(%t)", "text.bars({ { %s, %n, %n } }, { width = %n })", "text.compass(%t)", "%h.text.minimap{ at = %l, distance = %n }", "(%s):upper()", "%h.name", "text.escape(%s)", "text.pad(%s, 5)", "(%s):sub(%n, %n)", "('%d'):format(3)", "type(%e)",
   "(%s):gsub('.', %f)", "world.direction(%l, %l)", NULL };
 static const char *const refs[] = {
   "thing()", "rat", "bag", "thing()", "rat", "bag", "thing()", "pc:create('thing', nil, 3)", "v1", "v2", "v3", "%c:create(%o, %m)", "%c:find_one(%q)", "%r:split(%n)", "%r:replace(%o, %m)", "world.ref(%s)", "world.data", "%r.link", "%r:spawn(%o)", "pick(%c:find(%q))", "%h.owner",
@@ -56,12 +57,13 @@ static const char *const statements[] = {
   "%r.%k = %e", "%r.value = %n", "%r.link = %r", "%r:set(%m)", "%r:delete()", "%r:move_to(%c)", "%r:move_to(%c)", "v1 = %r:split(%n)", "v1 = %r:replace(%o, %m)", "%r:after(%n)", "%r:after(0.5)", "%r:cancel_timer()",
   "%r:emit('poke', %n, %e)", "v2 = %r:spawn(%o, %m)", "world.object('thing').%k = %e", "world.object(%o):set(%m)", "%c:create(%o, %m, %n)", "%c:create('thing', nil, 3)", "%c:set(%o, %n)", "%c:add(%o, %n)",
   "%c:emit('poke', %n, %e)", "%l:set_terrain(%o, %m)", "%l:set_region(%o)", "%l:tell(%s, %h)", "%h:act{ action = 'poke', target = %r, distance = %n, data = %e }", "%h:act('poke', { distance = 3, direction = %d })",
-  "%h:step(%d)", "%h:step(%d)", "%h:move_to(%l)", "%h:tell(%s)", "%h:write(%s)", "%h:box(%s)", "%h:table(%t)", "%h:rule(%s)", "%h:bar(%n, %n)", "%h:draw_map{ distance = %n }", "%h:page(%s)", "world.data.%k = %e",
+  "%h:step(%d)", "%h:step(%d)", "%h:move_to(%l)", "%h:tell(%s)", "%h:write(%s)", "%h:box(%s)", "%h:table(%t)", "%h:rule(%s)", "%h:bar(%n, %n)", "%h:draw_map{ distance = %n }", "%h:draw_map{ at = %l, marks = { %l, { at = %r, name = %s, edge = %e } } }", "%h:minimap{ cells = %t, sight = %e, title = %s }", "%h:minimap{ pixels = true, distance = %n, at = %r }",
+  "%h:grid({ %s, %s }, { legend = { x = %s }, key = true, border = true })", "%h:graph({ %n, %n, %n })", "%h:spark({ %n, %n })", "%h:panels({ %s, %s })", "%h:tree({ %s, { %s, %s } })", "%h:checklist({ %s, { %s, %e } })", "%h:compass()", "%h:bars({ { %s, %n } })", "%h:page(%s)", "world.data.%k = %e",
   "world.tell_all(%s)", "log(%e)", "string.gsub(%s, '.', %f)", "table.sort(%t, %f)", "table.insert(%t, %e)", "table.concat(%t, %s)", "local x <close> = setmetatable({}, { __close = %f }) %S", "pcall(error, %e)", "assert(%e)",
   "error(%e)", "xpcall(%f, %f)", "print(%e, %e)", "v5 = %e", "v6 = %t v6[%n] = %e", "do goto on ::on:: end",
   /* From here on only where something may go on after the command. */
-  "start(%f, %e)", "start(function() wait(0.3) %S %S end)", "wait(0.2)", "pc:run(%s)", "v5 = pc:ask(%s, { timeout = 1 })", "v5 = pc:menu(%s, %t, { timeout = 1 })", "v5 = pc:confirm(%s, true)", NULL };
-#define TASKS 7
+  "start(%f, %e)", "start(function() wait(0.3) %S %S end)", "wait(0.2)", "v5 = %h:progress(%s, 0.5, { stop = %f })", "start(function() %h:progress(%s, 0.7) %S end)", "pc:run(%s)", "v5 = pc:ask(%s, { timeout = 1 })", "v5 = pc:menu(%s, %t, { timeout = 1 })", "v5 = pc:confirm(%s, true)", NULL };
+#define TASKS 9
 
 static void make(maker *m, const char *template);
 
@@ -257,6 +259,21 @@ static const char *const checks[] = {
   "  must(widest(col) <= math.max(n, 1), 'columns width', col, n)\n",
   "  if text.width(flat) <= n then same('columns', #squeeze(col), 2 * #squeeze(flat) + 1 + #tostring(n), col, n) end\n",
   "  same('rule width', text.width(text.rule(flat, { width = n + 4 })), n + 4, n, flat)\n",
+  "  straight('bars', text.bars({ { flat, other, n } }, { width = n, border = true, title = flat }), flat, n)\n",
+  "  local boxes = text.panels({ { s, title = flat }, s, { flat, width = n } }, { border = 'line' })\n",
+  "  must(widest(boxes) <= 80, 'panels width', boxes, n, s)\n",
+  "  same('panel words', #squeeze(boxes) >= 2 * #squeeze(s) + #squeeze(flat), true, boxes, n, s)\n",
+  "  local tree = text.tree({ s, { flat, s } }, { width = n })\n",
+  "  must(widest(tree) <= math.max(n, 11), 'tree width', tree, n, s)\n",
+  "  same('tree words', #squeeze(tree) >= 2 * #squeeze(s) + #squeeze(flat), true, tree, n, s)\n",
+  "  local list = text.checklist({ s, { flat, true } }, { width = n })\n",
+  "  must(widest(list) <= math.max(n, 9), 'checklist width', list, n, s)\n",
+  "  local chars = {} for _, c in utf8.codes(plain, true) do local z = utf8.char(c) if c < 0x110000 and text.width(z) == 1 and not z:find('[%c{}]') then chars[#chars + 1] = z end end\n",
+  "  local ok, grid = pcall(text.grid, { chars, table.concat(chars) }, { border = true, labels = true })\n",
+  "  if ok then straight('grid', grid, n, s) must(widest(grid) <= 80, 'grid width', grid, s) end\n",
+  "  local curve = {} for i = 1, #s do curve[i] = s:byte(i) end\n",
+  "  same('spark width', text.width(text.spark(curve, { width = n })), #s == 0 and 0 or math.min(n, 80), n, s)\n",
+  "  if #s > 0 then local g = text.graph(curve, { width = n, height = other + 1, border = true }) straight('graph', g, n, other, s) must(widest(g) <= 80, 'graph width', g) end\n",
   "  same('bar width', text.width(text.bar(n, other, { width = n })) - text.width(text.bar(n, other, { width = n + 1 })), -1, n, other)\n",
   "end\n",
   NULL

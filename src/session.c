@@ -42,10 +42,10 @@ static void check_output(session *s)
 
 static void leave_prompt(session *s)
 {
-  if (s->at_prompt || s->midline) {
-    if (s->at_prompt) buf_add(&s->out, "\r\n", 2);
-    s->at_prompt = 0;
-  }
+  if (s->at_prompt || (s->growing && s->midline)) buf_add(&s->out, "\r\n", 2);
+  if (s->growing) s->midline = 0;
+  s->at_prompt = 0;
+  s->growing = 0;
 }
 
 /* A watcher sees each line with a mark in front of it. What is said while
@@ -131,8 +131,34 @@ void session_prompt(session *s, const char *p, size_t n)
   if (s->midline || s->at_prompt) buf_add(&s->out, "\r\n", 2);
   out_render(&s->out, &s->caps, p, n);
   s->midline = 0;
+  s->growing = 0;
   s->at_prompt = 1;
   s->want_prompt = 0;
+  check_output(s);
+}
+
+void session_grow(session *s, uint64_t which, const char *all, size_t n, const char *more, size_t m, uint64_t now_ms, uint64_t until_ms)
+{
+  int last = until_ms == 0;
+  if (s->dead) return;
+  /* It must not tear a question or another such line apart again and again. */
+  if (!last && (s->asking || (s->growing && s->growing != which && s->growing_until_ms > now_ms))) return;
+  if (s->growing != which || !s->midline) {
+    leave_prompt(s);
+    if (s->midline) buf_add(&s->out, "\r\n", 2);
+    s->col = 0;
+    more = all;
+    m = n;
+  }
+  s->col = out_render_wrapped(&s->out, &s->caps, more, m, s->col);
+  s->midline = !last;
+  s->growing = last ? 0 : which;
+  s->growing_until_ms = until_ms;
+  if (last) {
+    buf_add(&s->out, "\r\n", 2);
+    s->want_prompt = 1;
+    copy_for_watcher(s, all, n);
+  }
   check_output(s);
 }
 
@@ -161,6 +187,7 @@ void session_clear(session *s)
   if (s->dead || s->caps.reader || !s->caps.colors) return;
   buf_add_z(&s->out, "\033[2J\033[H");
   s->midline = s->at_prompt = 0;
+  s->growing = 0;
   s->want_prompt = 1;
 }
 

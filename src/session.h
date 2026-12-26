@@ -56,6 +56,8 @@ typedef struct session {
   int at_prompt;                   /* the cursor stands after a prompt */
   int midline;                     /* the last output did not end its line */
   size_t col;                      /* and it is that far */
+  uint64_t growing;                /* the line that a script still adds to, or 0 */
+  uint64_t growing_until_ms;       /* it is forgotten after that; the prompt waits for it */
   int want_prompt;
   int warned;                      /* that typing can be seen, since it was to be hidden */
 
@@ -84,6 +86,10 @@ void session_tell(session *s, const char *p, size_t n);
 void session_tell_z(session *s, const char *z);
 void session_write(session *s, const char *p, size_t n);
 void session_prompt(session *s, const char *p, size_t n);
+/* A line that grows: only what is new is added, unless something else was
+ * written since. Then all of it comes again, on a line of its own. which is the
+ * number of the line; until_ms = 0 ends it. */
+void session_grow(session *s, uint64_t which, const char *all, size_t n, const char *more, size_t m, uint64_t now_ms, uint64_t until_ms);
 /* As session_tell, but nobody who watches sees it. */
 void session_tell_private(session *s, const char *p, size_t n);
 /* Shows a line the player typed to whoever watches, unless typing is hidden. */

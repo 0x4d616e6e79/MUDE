@@ -11,7 +11,7 @@
 
 void seen_free(seen_list *l) { mem_free(l->v); memset(l, 0, sizeof *l); }
 
-static err add_seen(seen_list *l, const cellpos *at, uint32_t distance)
+err seen_add(seen_list *l, const cellpos *at, uint32_t distance)
 {
   if (l->count == l->cap) {
     size_t cap = l->cap ? l->cap * 2 : 64;
@@ -128,7 +128,7 @@ err sight_cells(world *w, const cellpos *from, unsigned distance, int dir, seen_
   out->count = 0;
   if (dir == DIR_UP || dir == DIR_DOWN) {
     cellpos to;
-    return distance > 0 && cell_step(from, dir, &to) ? add_seen(out, &to, 1) : ERR_OK;
+    return distance > 0 && cell_step(from, dir, &to) ? seen_add(out, &to, 1) : ERR_OK;
   }
   if (dir == DIR_NONE) return ERR_ARG;
   e = look(w, &f, from, distance);
@@ -141,7 +141,7 @@ err sight_cells(world *w, const cellpos *from, unsigned distance, int dir, seen_
       at.y += dy;
       d = cell_distance(from, &at);
       if (d > distance || !cell_valid(&at) || !in_cone(w, dx, dy, dir)) continue;
-      e = add_seen(out, &at, d);
+      e = seen_add(out, &at, d);
     }
   return e;
 }

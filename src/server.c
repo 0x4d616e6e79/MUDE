@@ -275,7 +275,7 @@ static void on_prompt(void *ctx, session *s)
   server *v = ctx;
   buffer b;
   if (console_prompt(s) || !pc_of(s)) return;
-  if (script_is_busy(v->scripts, pc_of(s)->by_id.id)) { s->want_prompt = 1; return; }
+  if (script_is_busy(v->scripts, pc_of(s)->by_id.id) || (s->growing && s->growing_until_ms > time_mono_ms())) { s->want_prompt = 1; return; }
   buf_init(&b, MEM_SESSION, 4096);
   if (script_prompt(v->scripts, pc_of(s)->by_id.id, &b) != ERR_OK || b.len == 0) { buf_clear(&b); buf_add_z(&b, "> "); }
   session_prompt(s, b.data, b.len);

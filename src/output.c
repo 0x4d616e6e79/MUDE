@@ -59,18 +59,30 @@ static char plain_char(uint32_t cp)
     if (cp == 0x2572) return '\\';
     return '+';
   }
-  if (cp >= 0x2581 && cp <= 0x258f) return '#';
+  if (cp >= 0x2581 && cp <= 0x2587) return "_.-=+*%"[cp - 0x2581];     /* lower blocks, from low to high */
+  if (cp >= 0x2589 && cp <= 0x258f) return '#';
   if (cp >= 0xc0 && cp <= 0xff) return "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty"[cp - 0xc0];
   switch (cp) {
     case 0x2580: case 0x2588: case 0x2590: case 0x2593: return '#';
     case 0x2591: return '.';
     case 0x2592: return ':';
     case 0xa0: return ' ';
+    case 0xb7: return '.';
+    case 0x25a0: case 0x25aa: case 0x25fc: return '#';
+    case 0x25a1: case 0x25ab: case 0x25fb: case 0x2606: case 0x2661: return '.';     /* hollow ones */
+    case 0x25cb: case 0x25c7: return 'o';
+    case 0x25b2: case 0x25b4: return '^';
+    case 0x25bc: case 0x25be: case 0x2713: case 0x2714: return 'v';
+    case 0x25c0: case 0x25c2: return '<';
+    case 0x25b6: case 0x25b8: return '>';
+    case 0x2717: case 0x2718: return 'x';
+    case 0x2196: case 0x2198: return '\\';
+    case 0x2197: case 0x2199: return '/';
     case 0x2018: case 0x2019: case 0x2032: return '\'';
     case 0x201c: case 0x201d: case 0x2033: return '"';
     case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2212: return '-';
     case 0x2026: return '.';
-    case 0x2022: case 0x25cf: case 0x2605: case 0x2606: return '*';
+    case 0x2022: case 0x25cf: case 0x25c6: case 0x2605: case 0x2665: case 0x2666: return '*';
     case 0x2190: return '<';
     case 0x2192: return '>';
     case 0x2191: return '^';

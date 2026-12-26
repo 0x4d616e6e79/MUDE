@@ -4,14 +4,33 @@
 #define MUD_MAPVIEW_H
 
 #include "output.h"
+#include "textfmt.h"
 #include "world.h"
 
-/* Rows of text with markup, without the last line end. self is the character
- * in the middle. The radius shrinks to what the screen can show. */
-err map_draw(world *w, const cellpos *at, uint64_t self, unsigned radius, const term_caps *caps, buffer *out);
+/* Something that a script wants to be seen on the map. */
+typedef struct map_mark {
+  cellpos at;
+  cell glyph, color, name;       /* glyph: one printable character */
+  int edge;                      /* when it is farther away, show it at the edge */
+} map_mark;
+
+typedef struct map_opts {
+  cellpos at;                    /* the middle */
+  uint64_t self;                 /* the character who looks, or 0 */
+  unsigned radius;
+  int narrow;                    /* one column for each cell, not two */
+  int pixels;                    /* each cell is half a character, only a color */
+  int all;                       /* also what cannot be seen from the middle */
+  const unsigned char *only;     /* or just these: (2 * radius + 1) squared, row by row */
+  const map_mark *marks;
+  size_t mark_count;
+} map_opts;
+
+/* Rows of text with markup, without the last line end. */
+err map_draw(world *w, const map_opts *o, int utf8, buffer *out);
 /* The same for a screen reader: what is near, how far, and where one can go. */
-err map_describe(world *w, const cellpos *at, uint64_t self, unsigned radius, buffer *out);
-/* The largest radius that fits. */
-unsigned map_fits(const term_caps *caps);
+err map_describe(world *w, const map_opts *o, buffer *out);
+/* The largest radius that fits, with a frame around it or without one. */
+unsigned map_fits(const term_caps *caps, const map_opts *o, int framed);
 
 #endif

@@ -110,10 +110,10 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | --- | --- | --- |
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db`, `db_sql.h` | SQLite: opening and checking the file, migrations, the writer and loader threads, backups. It knows rows and bytes, not the game. `db_sql.h` lists every statement |
-| Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `console` holds the questions a player still has to answer |
+| Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `widgets`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `textfmt` measures, wraps and frames text; `widgets` draws bars, charts, grids, panels and trees. `console` holds the questions a player still has to answer |
 | World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
 | People | `auth`, `common_passwords.h`, `audit`, `account`, `character`, `signin` | Who players are. `auth` checks and hashes passwords on its own thread; `character` brings characters into the world and out of it; `signin` is the dialogue from the first question to the account menu. Character generation itself is a script task |
-| Top | `script_vm`, `script_api`, `script_term`, `script_task`, `script_load`, `script_map`, `admin`, `admin_server`, `admin_people`, `admin_net`, `admin_world`, `admin_script`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, waiting and tasks, loading and map files. Administration: `admin` is the dispatcher with all its checks, the others hold the commands. Main loop |
+| Top | `script_vm`, `script_api`, `script_term`, `script_text`, `script_ui`, `script_task`, `script_load`, `script_map`, `admin`, `admin_server`, `admin_people`, `admin_net`, `admin_world`, `admin_script`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, building text, the elements of the screen, waiting and tasks, loading and map files. Administration: `admin` is the dispatcher with all its checks, the others hold the commands. Main loop |
 
 **License.** Everything outside of `third_party/` is under the GNU General Public License, version 2 only, and every file that can hold a comment begins with `SPDX-License-Identifier: GPL-2.0-only`. A library must be under terms that fit: Lua (MIT) and SQLite (public domain) do, and argon2 is used under CC0, because its other license, Apache 2.0, does not go together with version 2.
 
@@ -446,13 +446,43 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `box(text, { title, color, width, border, align })` | Text in a frame. `border` is `none`, `line`, `double`, `round`, `heavy` or `ascii`; `true` is `line` and `false` is `none` |
 | `table(rows, { title, headers, align, color, border })` | Aligned columns. `headers` and `align` are lists; numbers stand to the right unless `align` says `left`, `right` or `center` |
 | `columns(list, { width })` | A list in as many columns as fit |
-| `bar(value, max, { width, color, label })` | `HP [######....] 12/20`, or solid blocks where the client has them |
 | `rule(title, { color, width })` | A line across the screen |
 | `page(text)` | Long text, one screen at a time |
 | `clear()`, `bell()` | Clear the screen; ring the bell |
-| `draw_map{ distance, at }` | The map around the character, or around another location. Both are optional; section 10.5 |
 | `screen` | `width`, `height`, `colors`, `utf8`, `reader`, `map`, for the few scripts that care |
 | `set_screen{ }` | Let a player override what their client reported |
+
+**Elements.** A script says what they show. The core draws them for the screen at hand: with blocks and lines, with `#` and `+` where the client has no UTF-8, never wider than the screen, and in words for a screen reader.
+
+| Member | Does |
+| --- | --- |
+| `bar(value, max, { width, color, label, colors, show, glyphs })` | `HP [######....] 12/20`. `colors` is a list from empty to full which is divided evenly: `{ "red", "yellow", "green" }`. `show` is `value`, `percent` or `none`. `glyphs = { "*", "." }` draws with these two instead |
+| `bars(list, { width, color, colors, show, glyphs, title, border })` | One bar below the other, lined up. Each is `{ label, value, max, color = "red" }`; without `max` they are compared with the largest |
+| `progress(label, seconds, { width, color, stop })` | A bar that fills while the script waits (section 7.5). Returns true at the end. `stop` is a function that is asked twice a second; when it returns true, the bar ends there and the answer is false. It is also false when the character is gone |
+| `spark(values, { color, min, max, width })` | A list of numbers as one small line: `▁▃▂▅█` |
+| `graph(values, { height, width, min, max, color, title, border })` | The same as columns with a scale beside them, which begins at 0 unless a value is below |
+| `grid(rows, { legend, marks, key, labels, wide, x, y, width, height, alt, title, border, color })` | A picture made of characters: a board, a floor plan, a screen of a game. See below |
+| `draw_map{ distance, at, marks, sight, cells, title, border, color }` | The map around the character, or around `at`; section 10.5 |
+| `minimap{ distance, at, marks, sight, cells, title, border, color, pixels }` | The same in half the width, for a corner |
+| `compass(exits, { color })` | The ways out as a rose. Without a list, those from where the character stands |
+| `panels(list, { gap, border, color, align, width })` | Up to 32 boxes side by side, in as many rows as they need. Each is text or `{ text, title, width, border, color, align }` with names for all but the first |
+| `tree(list, { width })` | Branches: a text, or `{ text, branch, branch }`, at most 16 deep |
+| `checklist(list, { width })` | `[x]` and `[ ]`. Each is a text or `{ text, done }` |
+
+The rows of a `grid` are texts, or lists of characters in which `false` is an empty cell. `legend` says how a character looks: `["#"] = "gray"`, or `{ glyph, color, name }`. `marks` are put on top: `{ { x = 3, y = 1, glyph = "@", color, name } }`, where 1, 1 is the top left. `wide = true` gives each cell two columns, so that squares are square. `key = true` lists the names below. `labels = true` writes letters above and numbers beside it, or `{ columns, rows }` gives other ones. `width`, `height`, `x` and `y` show a part, with x, y in its middle. A screen reader gets `alt`; without it, what has a name and where that is.
+
+`text` has all of these too, and so has `pc.text` (below), except `progress`, which needs somebody to wait for.
+
+```lua
+pc:panels{
+  { pc.text.bars({ { "Health", 12, 20, color = "red" }, { "Mana", 5, 10, color = "blue" } }), title = "Anna" },
+  { pc.text.minimap{ marks = { { at = quest.location, glyph = "!", name = "the old mine", edge = true } } }, title = "Map" },
+}
+local place = pc.location
+if pc:progress("Digging", 5, { color = "orange", stop = function() return pc.location ~= place end }) then
+  pc:tell("You find a chest.")
+end
+```
 
 A `color` is what may stand in braces: `"gold"`, `"#ff8800"`, `"bold white on_red"`. An option that does not exist is an error which names those that do, here and in every function with fixed options, so a typo is found the first time the script runs.
 
@@ -480,7 +510,9 @@ function cmd_sell(pc, args)
 end
 ```
 
-**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `bar`, `rule`, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)`, `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
+**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `rule`, the elements above, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)`, `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
+
+`text` knows no player, so it lays out for 80 columns. `pc.text` has the same functions for one player: they know how wide that screen is, what it can show and whether it is read aloud, and `pc.text.minimap()` and `pc.text.compass()` know where the character stands. What is put into a panel, a box or a table for somebody should come from their own `text`.
 
 Text typed by a player reaches scripts already escaped, so it can be shown as it is and never acts as markup.
 
@@ -494,7 +526,8 @@ A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`.
 4. Two scripts asking one player at once take turns.
 5. Nothing can wait inside a function that C code calls back: a `sort` comparison, a `gsub` replacement, a `where` filter, or a metamethod that such a function runs, like the `__len` of a list given to `text.table`.
 6. When a player leaves the world, every script that waits for them or was started by their commands ends quietly. Tasks do not survive a restart or a crash; what must be remembered belongs in a modifier, and what must happen later belongs in a timer.
-7. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
+7. `progress` waits like `wait`, in steps of a quarter of a second or more, and each step is a commit point too.
+8. At most `script.tasks_max` commands and tasks may be waiting, and `script.tasks_per_pc` for one player.
 
 ## 8. Script examples
 
@@ -783,9 +816,13 @@ Typing is visible when the client refuses ECHO, or when it has never answered an
 - Byte 255 is sent doubled.
 - Output waits in a per-session buffer. Past `net.output_max`, disconnect that session. A script never waits for the network.
 - `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`. The character itself is `@` in white, others are `@` in cyan.
+- `marks` are drawn on top of everything: a location, a character or a reference, or `{ at, glyph, color, name, edge }`. One that is too far away is left out, or with `edge = true` shown at the rim in its direction. `cells` is a list of locations: only these are drawn, seen or not, which makes a map of what a character remembers. `sight = false` draws everything within the distance. The core decides nothing here about cheating: that is up to the script.
+- `minimap()` takes one column for each cell. With `pixels = true` each character shows two cells in the colors of what is there, on clients with UTF-8 and 256 colors; others get the characters.
 - Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A `glyph` or `glyph_wide` that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
+- **A line that grows.** `progress()` never moves the cursor: it only adds to the end of its line. If anything else was written since, or the player pressed Enter, the whole bar starts again on a line of its own. The prompt waits until the line is finished. Of two such lines at once, one grows and the other is shown when it is done; while a question is open none grows. A screen reader is told how long it takes, and that it is done.
+- Characters which a client without UTF-8 lacks are replaced by one that looks like them: blocks by `#`, lines by `+-|`, small bars by `_.-=+*%#`, others by `?`.
 - The prompt comes after the output of a command, and not before the next question of a command that is still running.
-- When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction.
+- When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction, with the marks that have a name.
 
 ## 11. Sessions, accounts and characters
 
@@ -1383,6 +1420,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `storm` | Six people who trade the same coins and bags while the server is killed again and again: nothing is ever lost or there twice. And a crowd that signs up, plays, floods, hangs up and never reads, while an admin reloads broken scripts, makes backups and throws people out: one person in the middle plays on as if nothing happened. The same crowd again while calls that need memory, files, the database or the network keep failing: the server stays up, and nobody loses anything |
 | `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, a stderr that nobody reads, an answer that gets lost, any number of file descriptors from 4 to 39, and a full disk at 16 sizes; a pipe, a device or a directory in the place of a log, and somebody who deletes, cuts short or overwrites the files of the database while it runs. It says why it does not start, or it goes on; afterwards the database is good, unless somebody spoiled it |
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
+| `elements` | What a screen reader says for each element, lines that grow while others write, ask, clear the screen or leave, any width of screen, and memory that runs out at every place in every element |
 | `freeze` | Every way that was found to hold up the server |
 | `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
 

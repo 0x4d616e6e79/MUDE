@@ -21,6 +21,21 @@ enum { BORDER_NONE, BORDER_LINE, BORDER_DOUBLE, BORDER_ROUND, BORDER_HEAVY, BORD
 int border_parse(const char *p, size_t n);
 int align_parse(const char *p, size_t n);
 
+/* The columns of a text that is exactly one printable character, else 0. */
+unsigned text_glyph(const char *p, size_t n);
+
+/* Around something in a style: nothing if it is no style. */
+void text_open(buffer *out, cell spec);
+void text_close(buffer *out, cell spec);
+void text_repeat(buffer *out, const char *z, size_t n);
+
+/* Reads lines out of a text. The style goes on from one to the next, and yet
+ * each can stand alone. */
+typedef struct line_reader { const char *p; size_t n; style_state st; int more; } line_reader;
+void lines_begin(line_reader *l, const char *p, size_t n);
+/* Adds the next line to out, at most width columns. Returns its width. */
+size_t lines_next(line_reader *l, buffer *out, size_t width);
+
 void text_wrap(buffer *out, const char *p, size_t n, size_t width, size_t indent);
 /* For text that goes on where a line stands already: at column col. Returns
  * the column after it. */
@@ -30,12 +45,12 @@ void text_cut(buffer *out, const char *p, size_t n, size_t width);
 void text_styled(buffer *out, const char *p, size_t n, cell spec);
 void text_gradient(buffer *out, const char *p, size_t n, int32_t from, int32_t to);
 void text_rule(buffer *out, size_t width, cell title, cell spec);
-void text_bar(buffer *out, double value, double max, size_t width, cell label, cell spec);
 
 typedef struct box_opts {
   cell title, spec;        /* spec is the style of the frame */
   size_t width;            /* of the whole box; 0 = as narrow as fits */
   size_t max_width;        /* never wider than this; 0 = TEXT_WIDTH_MAX */
+  size_t height;           /* at least so many lines of text */
   int border, align;
 } box_opts;
 void text_box(buffer *out, const char *p, size_t n, const box_opts *o);

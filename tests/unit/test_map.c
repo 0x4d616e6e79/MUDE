@@ -463,7 +463,11 @@ static void t_draw_abuse(void)
 {
   static const char *const bad[] = {
     "pc:draw_map(5)", "pc:draw_map{ distance = 0 }", "pc:draw_map{ distance = -1 }", "pc:draw_map{ distance = 1.5 }", "pc:draw_map{ distance = 'x' }",
-    "pc:draw_map{ at = 5 }", "pc:draw_map{ at = pc }", "pc.draw_map(nil)", "pc.draw_map(pc.location)"
+    "pc:draw_map{ at = 5 }", "pc:draw_map{ at = {} }", "pc:draw_map{ at = pc.text }", "pc:minimap{ distance = 0 }", "pc:minimap{ marks = 5 }", "pc:minimap{ marks = { 5 } }", "pc:minimap{ marks = { { at = pc, color = 5 } } }",
+    "pc:minimap{ marks = { { at = pc, edge = 1 } } }", "pc:minimap{ marks = { { at = pc, glyph = '' } } }", "pc:minimap{ marks = { { at = pc, glyph = '\\n' } } }", "pc:minimap{ cells = { pc.location, {} } }", "pc:minimap{ pixels = 1 }",
+    "local t = {} for i = 1, 1001 do t[i] = pc end pc:draw_map{ marks = t }", "local t = setmetatable({}, { __len = function() return 1 << 40 end }) pc:draw_map{ cells = t }",
+    "local r = pc:create('floor') local m = setmetatable({}, { __index = function(_, k) if k == 1 then r:delete() return r end end, __len = function() return 1 end }) pc:draw_map{ marks = m }",
+    "pc.draw_map(nil)", "pc.draw_map(pc.location)"
   };
   stage g;
   size_t i;
@@ -472,6 +476,7 @@ static void t_draw_abuse(void)
   draw_content(&g);
   for (i = 0; i < ARRAY_LEN(bad); i++) {
     (void)snprintf(text, sizeof text, "command {} function cmd_x(pc) %s end", bad[i]);
+    fprintf(stderr, "  %s\n", bad[i]);
     stage_file(&g, "commands/x.lua", text);
     stage_must_load(&g);
     CHECK_SEES(type(&g, "x"), "went wrong");

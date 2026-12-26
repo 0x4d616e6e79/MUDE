@@ -11,9 +11,10 @@
 #include "console.h"
 #include "log.h"
 #include "script.h"
+#include "widgets.h"
 
 /* Proxies: what a script holds instead of a pointer. */
-enum { P_REF = 1, P_BASE, P_CHARACTER, P_LOCATION, P_EVENT, P_SESSION, P_KINDS };
+enum { P_REF = 1, P_BASE, P_CHARACTER, P_LOCATION, P_EVENT, P_SESSION, P_TEXT, P_KINDS };
 #define PROXY_MAGIC 0x4d554450u
 typedef struct proxy { uint32_t magic; uint32_t kind; uint64_t id; } proxy;
 
@@ -140,6 +141,7 @@ struct script {
   char why[128];                 /* why a value was refused, if one was */
   seen_list seen;
   size_t said;                   /* bytes of output in this command */
+  uint64_t lines;                /* that grew, so far: each has a number */
 
   struct map_plan *plan;         /* what the map file being read describes */
 
@@ -206,16 +208,64 @@ void push_escaped(lua_State *L, const char *p, size_t n);
  * what is wrong. */
 err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char **why);
 
+/* The map cell of a location, a character or a reference; 0 if it has none.
+ * Raises for anything else and for what is gone. */
+int place_of(lua_State *L, int idx, cellpos *at);
+
 /* script_term.c */
 void add_terminal(lua_State *L, int methods);          /* members of characters and sessions */
 int term_screen(lua_State *L);
-void open_text(lua_State *L);
-void push_buffer(lua_State *L, buffer *b);             /* raises if the buffer failed */
 /* Queued until the command commits. */
 err tell_later(script *s, uint64_t whom, int kind, const char *p, size_t n);
 enum { SAY_LINE, SAY_TEXT, SAY_PAGE, SAY_CLEAR, SAY_BELL };
 uint64_t term_of(const container *c);                  /* 0 if nobody is there */
 session *term_session(script *s, uint64_t whom);
+uint64_t check_term(lua_State *L, int idx);            /* raises if it is no character or gone */
+
+/* For whom something is drawn, and on what. */
+typedef struct viewer { term_caps caps; uint64_t whom, self; } viewer;    /* self: a character, or 0 */
+void view_for(lua_State *L, int idx, viewer *v);
+
+/* script_text.c */
+void open_text(lua_State *L);
+void add_elements(lua_State *L, int methods);          /* box(), bar(), draw_map(), ... */
+void add_text(lua_State *L, int members);              /* of pc.text */
+int text_index(lua_State *L);
+int term_text(lua_State *L);
+void push_buffer(lua_State *L, buffer *b);             /* raises if the buffer failed */
+
+/* What a script gave, for those functions. All of these raise when it is wrong. */
+#define TEXT_MAX 65536u                /* the longest text that layout takes, all cells together */
+#define CELLS_MAX 100000               /* the longest list */
+void check_text(lua_State *L, size_t n);
+const char *need_text(lua_State *L, int idx, size_t *n);
+const char *may_text(lua_State *L, int idx, const char *def, size_t *n);
+lua_Integer fitted(lua_Number v, lua_Integer low, lua_Integer high);
+buffer *scratch(lua_State *L);                         /* s->tmp, empty; for as long as no Lua runs */
+void check_opts(lua_State *L, int idx, const char *const *names, const char *what);
+cell opt_text(lua_State *L, int opts, const char *key);        /* stays on the stack, as the next two do */
+cell opt_style(lua_State *L, int opts);
+int opt_border(lua_State *L, int opts, const term_caps *caps, int def);
+size_t opt_size(lua_State *L, int opts, const char *key, size_t def);
+int as_align(lua_State *L, cell c);
+lua_Integer list_len(lua_State *L, int idx);           /* never negative */
+cell *cells_of(lua_State *L, size_t count, int *anchor);       /* anchor: a table that keeps texts alive */
+void take_cell(lua_State *L, int anchor, cell *c, size_t *sum);        /* pops a value */
+
+/* script_ui.c. Each takes its arguments from arg on and pushes a text. */
+typedef void (*builder)(lua_State *L, int arg, const viewer *v);
+void build_bar(lua_State *L, int arg, const viewer *v);
+void build_bars(lua_State *L, int arg, const viewer *v);
+void build_spark(lua_State *L, int arg, const viewer *v);
+void build_graph(lua_State *L, int arg, const viewer *v);
+void build_grid(lua_State *L, int arg, const viewer *v);
+void build_panels(lua_State *L, int arg, const viewer *v);
+void build_compass(lua_State *L, int arg, const viewer *v);
+void build_tree(lua_State *L, int arg, const viewer *v);
+void build_checklist(lua_State *L, int arg, const viewer *v);
+void build_draw_map(lua_State *L, int arg, const viewer *v);
+void build_minimap(lua_State *L, int arg, const viewer *v);
+int term_progress(lua_State *L);
 
 /* script_task.c */
 void open_tasks(lua_State *L);
@@ -241,6 +291,5 @@ script_file *opening(lua_State *L, int kind, const char *what);
 
 /* script_map.c */
 int make_map(lua_State *L);                            /* map { } */
-int term_draw_map(lua_State *L);
 
 #endif

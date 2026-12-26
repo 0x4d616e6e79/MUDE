@@ -209,6 +209,7 @@ static void add_line(network *n, session *s, uint64_t now)
   if (s->state <= SESS_NEGOTIATE || s->state == SESS_CLOSING) return;
   s->input_ms = now;
   s->at_prompt = 0;                    /* the player pressed Enter */
+  if (s->growing) { s->growing = 0; s->midline = 0; }
   if (s->pending_lines >= queue_lines(n, s) || s->pending_len + len + 2 > s->pending_cap) return;
   s->pending[s->pending_len] = (char)(unsigned char)(len & 255u);
   s->pending[s->pending_len + 1] = (char)(unsigned char)(len >> 8);

@@ -3,6 +3,7 @@
 
 #include "output.h"
 #include "textfmt.h"
+#include "widgets.h"
 #include "utf8.h"
 
 static term_caps caps(int32_t colors, int utf8)
@@ -80,7 +81,7 @@ static const char *const plain[][2] = {
   { "\342\225\254", "+" },
   { "\342\225\255", "+" },
   { "\342\225\277", "+" },
-  { "\342\226\201", "#" },
+  { "\342\226\201", "_" },
   { "\342\226\217", "#" },
   { "\342\226\200", "#" },
   { "\342\226\210", "#" },
@@ -105,7 +106,7 @@ static const char *const plain[][2] = {
   { "\342\200\242", "*" },
   { "\342\227\217", "*" },
   { "\342\230\205", "*" },
-  { "\342\230\206", "*" },
+  { "\342\230\206", "." },
   { "\303\227", "x" },
   { "\342\206\220", "<" },
   { "\342\206\222", ">" },
@@ -275,6 +276,7 @@ static void t_wrap(void)
 
 static void t_layout(void)
 {
+  bar_opts hp;
   buffer b;
   box_opts o;
   table_opts t;
@@ -329,7 +331,11 @@ static void t_layout(void)
   expect("one column", &b, "a\nb\nc\nd\ne");
   text_list(&b, items, 3);
   expect("list", &b, "a, bb and ccc");
-  text_bar(&b, 12, 20, 10, cl("HP"), cl("red"));
+  memset(&hp, 0, sizeof hp);
+  hp.label = cl("HP");
+  hp.spec = cl("red");
+  hp.width = 10;
+  text_bar(&b, 12, 20, &hp);
   CHECK(text_width(b.data, b.len) == 21);
   buf_clear(&b);
   text_rule(&b, 12, cl("Go"), cl(""));
