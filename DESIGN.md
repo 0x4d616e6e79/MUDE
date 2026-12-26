@@ -1498,17 +1498,17 @@ Two more areas: the world check itself, which every test relies on, has to notic
 
 | Goal of section 2 | Result |
 | --- | --- |
-| 100 active players, 500 sessions, one game thread | An hour with 100 active and 400 quiet people: nobody dropped, no line unanswered, 17 MB of memory from the first minutes to the last. Checking a password takes another 64 MB for that moment |
-| 99% of commands within 50 ms | 99% within 6.3 ms and all within 24 ms, of 173,501. Steady over the whole time. Speech in front of hundreds of people takes longest |
+| 100 active players, 500 sessions, one game thread | An hour with 100 active and 400 quiet people: nobody dropped, no line unanswered, 18 MB of memory from the first minutes to the last, although tests and fuzzers were running beside it. Checking a password takes another 64 MB for that moment |
+| 99% of commands within 50 ms | 99% within 5.9 ms and all within 25 ms, of 174,196. Steady over the whole time. Speech in front of hundreds of people takes longest |
 | Everybody at once, as after a restart | 500 new people in the same instant: all are in after about 100 seconds, while 99% of the commands of those who play take less than 4 ms |
-| Nothing crashes or corrupts | 18,862 tests, also with 60 of them at once on 4 cores. Each of some 20,800 points where memory, disk or network can fail was made to fail. No finding left by the address, undefined-behavior, thread and memory sanitizers |
-| Nobody brings it down | Siege with 1,000 clients under the address sanitizer: 14 rounds, 336,000 connections, 54 GB sent, stopped or killed 207 times. On a system that lies: 25 rounds, 132,000 failed or false calls, clocks between 1970 and 2262. The database was good every time |
+| Nothing crashes or corrupts | 20,295 tests, also with 60 of them at once on 4 cores. They run 99.7% of the lines in `src/`. Each of 28,207 points where memory, disk or network can fail was made to fail. No finding left by the address, undefined-behavior, thread and memory sanitizers |
+| Nobody brings it down | Siege with 1,000 clients under the address sanitizer: 14 rounds, 336,000 connections, 54 GB sent, stopped or killed 207 times. On a system that lies: 25 rounds, 132,000 failed or false calls, clocks between 1970 and 2262. Repeated with 28 rounds, 70,000 connections and 170 stops when the game was complete. The database was good every time |
 | A slow disk holds up nobody | With three seconds for each `fsync`, 99% of commands within 3.1 ms and all within 7.5 ms. Only who signs up waits |
-| Fuzzing | 17 to 22 minutes for each of the 12 targets, some 270 million inputs, without a crash |
+| Fuzzing | 30 to 35 minutes for each of the 12 targets, some 630 million inputs, without a crash |
 
-Every test also passes on macOS 26 with Apple silicon. The goals above were not measured there.
+Every test also passes on macOS 26 with Apple silicon. The goals above were not measured there. The installation of `setup/` was tried on a real machine of each kind, with systemd and stunnel and with launchd, and is tried again with every change.
 
-Not done yet: 24 hours of soak (`--minutes 1440`), fuzzing for days, and the systemd and launchd files on a real machine.
+Not done yet: 24 hours of soak (`--minutes 1440`), and fuzzing for days.
 
 ## 19. Build order
 
