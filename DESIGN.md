@@ -1504,7 +1504,7 @@ Two more areas: the world check itself, which every test relies on, has to notic
 | Nothing crashes or corrupts | 20,295 tests, also with 60 of them at once on 4 cores. They run 99.7% of the lines in `src/`. Each of 28,207 points where memory, disk or network can fail was made to fail. No finding left by the address, undefined-behavior, thread and memory sanitizers |
 | Nobody brings it down | Siege with 1,000 clients under the address sanitizer: 14 rounds, 336,000 connections, 54 GB sent, stopped or killed 207 times. On a system that lies: 25 rounds, 132,000 failed or false calls, clocks between 1970 and 2262. Repeated with 28 rounds, 70,000 connections and 170 stops when the game was complete. The database was good every time |
 | A slow disk holds up nobody | With three seconds for each `fsync`, 99% of commands within 3.1 ms and all within 7.5 ms. Only who signs up waits |
-| Fuzzing | 30 to 35 minutes for each of the 12 targets, some 630 million inputs, without a crash |
+| Fuzzing | 30 to 39 minutes for each of the 12 targets, some 630 million inputs, without a crash |
 
 Every test also passes on macOS 26 with Apple silicon. The goals above were not measured there. The installation of `setup/` was tried on a real machine of each kind, with systemd and stunnel and with launchd, and is tried again with every change.
 
