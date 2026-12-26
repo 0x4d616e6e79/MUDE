@@ -346,6 +346,55 @@ static void t_story(void)
   game_close(&g);
 }
 
+/* Two people pass the same coins and bags to and fro, in every way and amount they
+ * can think of. No coin may be lost or be there twice. */
+static uint64_t coins_of(game *g)
+{
+  uint64_t n = 0;
+  idnode *at = NULL;
+  while ((at = idmap_next(&server_world(g->v)->refs, at)) != NULL) {
+    const ref *r = (const ref *)(const void *)at;
+    if (str_is(r->obj->name, "coin", 4)) n += r->count;
+  }
+  return n;
+}
+
+static void t_trade(void)
+{
+  static const char *const deeds[] = {
+    "give %s coins to bert", "give %s coins to anna", "give %s coin to innkeeper", "put %s coins in bag", "put %s coins into the bag", "get %s coins from bag", "drop %s coins", "get %s coins", "get %s from bag", "drop %s", "get %s",
+    "give bag to bert", "give bag to anna", "drop bag", "get bag", "put bag in bag", "put bags in bags", "give all bags to anna", "get all", "get all from bag", "drop all", "eat coin", "open bag", "close bag", "look in bag",
+    "put %s coins in coin", "put %s coins in stairs", "quit", "ne", "sw", "w", "e", "attack anna", "wield coin", "sell coins", "get %s bags", "put %s bags in bag" };
+  static const char *const amounts[] = { "1", "2", "3", "5", "all", "all", "0", "-1", "99", "1.5", "0x2", "1e1", "1e400", "nan", "9223372036854775807", "9223372036854775808", "", "all all", "2 2", "all the", "silver" };
+  game g;
+  client c[2];
+  uint64_t all;
+  unsigned i;
+  real_game(&g, 0);
+  g.cfg.v[CFG_WORLD_UNLOAD_SEC] = 100000;
+  g.cfg.v[CFG_RATE_CMD_PER_SEC] = 1000;
+  g.cfg.v[CFG_RATE_CMD_BURST] = 1000;
+  CHECK_OK(game_open(&g));
+  join(&g, &c[0], "1", "anna");
+  join(&g, &c[1], "2", "bert");
+  types(&g, &c[0], "buy bag");
+  types(&g, &c[1], "buy bag");
+  all = coins_of(&g);
+  CHECK(all >= 12);
+  for (i = 0; i < 500; i++) {
+    client *k = &c[test_below(2)];
+    char line[120], why[200];
+    (void)sprintf(line, deeds[test_below(ARRAY_LEN(deeds))], amounts[test_below(ARRAY_LEN(amounts))]);
+    if (strcmp(line, "quit") == 0) { expect(&g, k, "quit", "Choose 1-"); expect(&g, k, "1", "> "); }
+    else types(&g, k, line);
+    if (coins_of(&g) != all) { fprintf(stderr, "  %s: %lu coins, and before %lu\n", line, UL(coins_of(&g)), UL(all)); CHECK(0); }
+    if (i % 50 == 0 && !world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  %s: %s\n", line, why); CHECK(0); }
+  }
+  client_close(&c[0]);
+  client_close(&c[1]);
+  game_close(&g);
+}
+
 /* BUILDING.md: the files that it shows, and what is typed there and answered. */
 static void t_guide(void)
 {
@@ -420,6 +469,7 @@ static void t_guide(void)
 
 const test_case suite_real[] = {
   { "story", t_story, T_PLAIN },
+  { "trade", t_trade, T_ROWS(12) },
   { "guide", t_guide, T_PLAIN },
   { "crowded", t_crowded, T_ROWS(ARRAY_LEN(fills)) },
   { "words", t_words, T_ROWS(ARRAY_LEN(after)) },
