@@ -94,10 +94,10 @@ macOS differs in ways that Linux does not show:
 mud/
   README.md  BUILDING.md  DESIGN.md  CLAUDE.md  Makefile
   LICENSE                the GNU General Public License, version 2
-  .github/workflows/     the tests on Linux and macOS (section 17)
+  .github/workflows/     the tests and an installation on Linux and macOS (section 17)
   mud.conf.lua           configuration: every setting with its default
   src/                   the core
-  tests/                 unit/  fuzz/  corpus/  soak/
+  tests/                 unit/  fuzz/  corpus/  soak/  service.sh
   third_party/           lua/  sqlite/  argon2/, each with its license
   content/               objects/  commands/  lib/  maps/  chargen.lua  prompt.lua
   setup/                 stunnel, systemd and launchd files, and how to run a server
@@ -111,7 +111,7 @@ Suggested files in `src/`. Each group may use the groups above it, never the one
 | Base | `error`, `platform_net`, `platform_thread`, `platform_time`, `platform_file`, `memory`, `buffer`, `utf8`, `value`, `codec`, `queue`, `random`, `log`, `config`, `undo`, `fault` | No knowledge of the game |
 | Storage | `db`, `db_sql.h` | SQLite: opening and checking the file, migrations, the writer and loader threads, backups. It knows rows and bytes, not the game. `db_sql.h` lists every statement |
 | Network | `net`, `telnet`, `markup`, `output`, `textfmt`, `widgets`, `session`, `console`, `ratelimit` | Bytes in, safe text out. `textfmt` measures, wraps and frames text; `widgets` draws bars, charts, grids, panels and trees. `console` holds the questions a player still has to answer |
-| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Tiles, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
+| World | `idmap`, `object`, `container`, `chunk`, `world`, `action`, `timer`, `sight`, `mapview`, `blob`, `store` | Locations, references, activity, and the map as a character sees it. `blob` turns containers and chunks into bytes and back; `store` loads, saves and unloads them |
 | People | `auth`, `common_passwords.h`, `audit`, `account`, `character`, `signin` | Who players are. `auth` checks and hashes passwords on its own thread; `character` brings characters into the world and out of it; `signin` is the dialogue from the first question to the account menu. Character generation itself is a script task |
 | Top | `script_vm`, `script_api`, `script_term`, `script_text`, `script_ui`, `script_task`, `script_load`, `script_map`, `admin`, `admin_server`, `admin_people`, `admin_net`, `admin_world`, `admin_script`, `server`, `main` | Lua: the sandbox, the world API, the terminal API, building text, the elements of the screen, waiting and tasks, loading and map files. Administration: `admin` is the dispatcher with all its checks, the others hold the commands. Main loop |
 
@@ -1418,6 +1418,8 @@ The fuzzer builds the core a second time with coverage. Without that it would se
 On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu). On macOS, Apple's clang has no libFuzzer; install LLVM and pass its `clang` as `CC` for `make fuzz`.
 
 **Every push.** GitHub Actions builds both modes, runs every test and loads the content, on Linux and on macOS (`.github/workflows/tests.yml`). It does not run the fault sweep, ThreadSanitizer, the fuzzers or the soak.
+
+A second workflow (`service.yml`) installs the server on both systems with the very commands of `setup/README.md` (`tests/service.sh`). An admin signs in with the first password and plays. Then the process is killed, ended with `@restart` and with `@shutdown`, and started and stopped by systemd or launchd: it must come back when it should and only then, with everything still there.
 
 ## 18. Tests
 

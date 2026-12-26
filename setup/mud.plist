@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-<!-- launchd: copy to /Library/LaunchDaemons/mud.plist, then
-     sudo launchctl bootstrap system /Library/LaunchDaemons/mud.plist -->
+<!-- launchd: setup/README.md shows how to install it -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>mud</string>

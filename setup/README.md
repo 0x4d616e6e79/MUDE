@@ -17,6 +17,7 @@ Then, as root and still in that directory:
 useradd --system --home-dir /srv/mud --shell /usr/sbin/nologin mud
 mkdir -p /srv/mud
 cp -r build/release/mud mud.conf.lua content /srv/mud/
+cp setup/mud.service /etc/systemd/system/
 install -d -o mud -g mud -m 700 /srv/mud/var
 cd /srv/mud
 ./mud --check-config
@@ -32,7 +33,7 @@ Make the first admin while the server does not run. This prints a password for o
 runuser -u mud -- ./mud --make-admin yourname
 ```
 
-Copy `setup/mud.service` to `/etc/systemd/system/`, and start it:
+Then start it:
 
 ```sh
 systemctl daemon-reload
@@ -41,14 +42,56 @@ systemctl status mud
 ```
 
 It starts again after a crash and after `@restart`, but not after `@shutdown`. What it has to
-say is in `var/log` and in `journalctl -u mud`. On macOS, `mud.plist` does the same for
-launchd; how to load it stands at its top.
+say is in `var/log` and in `journalctl -u mud`.
 
 Now `telnet localhost 4000` on that machine shows the game. Sign in with the name and the
 password from above.
 
 Whoever gives the program to others gives them `LICENSE`, `third_party/lua/LICENSE` and the
 source as well.
+
+## Installing it on macOS
+
+Build it where the source is:
+
+```sh
+make -j MODE=release
+```
+
+Then, as root (`sudo -s`) and still in that directory. If `dscl . -list /Users UniqueID` shows
+that somebody has the number 380 already, take another one.
+
+```sh
+dscl . -create /Groups/_mud PrimaryGroupID 380
+dscl . -create /Users/_mud UniqueID 380
+dscl . -create /Users/_mud PrimaryGroupID 380
+dscl . -create /Users/_mud UserShell /usr/bin/false
+dscl . -create /Users/_mud NFSHomeDirectory /usr/local/mud
+mkdir -p /usr/local/mud
+cp -R build/release/mud mud.conf.lua content /usr/local/mud/
+cp setup/mud.plist /Library/LaunchDaemons/
+install -d -o _mud -g _mud -m 700 /usr/local/mud/var
+cd /usr/local/mud
+./mud --check-config
+./mud --check-content
+```
+
+Make the first admin while the server does not run. This prints a password for one sign-in:
+
+```sh
+sudo -u _mud ./mud --make-admin yourname
+```
+
+Then start it:
+
+```sh
+launchctl bootstrap system /Library/LaunchDaemons/mud.plist
+launchctl print system/mud
+```
+
+It starts again after a crash and after `@restart`, but not after `@shutdown`; then
+`launchctl kickstart system/mud` does it. `launchctl bootout system/mud` stops it for good.
+What it has to say is in `var/log`. If it does not start at all, `sudo -u _mud ./mud` tells why.
 
 ## TLS
 

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Installs the server as setup/README.md says, under systemd and launchd (DESIGN.md, section 18).
+name: Service
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Linux
+            image: ubuntu-latest
+          - system: macOS
+            image: macos-latest
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install it, kill it, restart it and stop it
+        run: sudo CI=1 tests/service.sh
