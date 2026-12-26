@@ -534,6 +534,8 @@ static void t_strays(void)
   {
     char full[300];
     (void)snprintf(full, sizeof full, "content/%s", path);
+    /* macOS mostly takes Chargen.lua for chargen.lua, which is no stray. */
+    if (file_exists(test_path(full))) { CHECK(strcmp(path, "Chargen.lua") == 0); return; }
     leave(full);
     CHECK(file_exists(test_path(full)));
   }
