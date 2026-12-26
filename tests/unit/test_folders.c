@@ -283,6 +283,8 @@ static void t_paths(void)
   stage g;
   err e;
   size_t i;
+  /* The files of macOS cannot have such a name. */
+  if (path[0] == '\xff' && file_write_all(test_path("\xff\xfe"), "", 0) != ERR_OK) return;
   stage_basic(&g);
   (void)snprintf(full, sizeof full, "%s/%s", places[place], path);
   stage_file(&g, full, good_text(place, path));
