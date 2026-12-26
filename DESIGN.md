@@ -63,7 +63,7 @@ Out of scope for version 1: clustering, a web client, sound, an in-game map edit
 | --- | --- |
 | Language | C90 plus the `<stdint.h>` types |
 | System interface | POSIX sockets, `poll`, pthreads, `clock_gettime` (Linux and macOS) |
-| Scripting | Lua 5.4.7, vendored, with one patch (section 7.3) |
+| Scripting | Lua 5.4.9, vendored, with one patch (section 7.3) |
 | Database | SQLite, vendored single-file source |
 | Password hashing | argon2 reference library, vendored |
 | Encryption | A TLS proxy (stunnel) in front of a second port |
@@ -78,7 +78,7 @@ C90 means, in practice:
 
 Keep every direct POSIX call in `platform_*.c`, so the rest of the core can be tested with fakes.
 
-Already checked on 64-bit Linux with both gcc and clang: the headers of Lua 5.4.7, SQLite 3.54.1, argon2, sockets, `poll` and pthreads all compile together under these flags with no warnings. The Makefile in section 17 builds and links them in both modes.
+Already checked on 64-bit Linux with both gcc and clang: the headers of Lua 5.4.9, SQLite 3.54.1, argon2, sockets, `poll` and pthreads all compile together under these flags with no warnings. The Makefile in section 17 builds and links them in both modes.
 
 macOS differs in ways that Linux does not show:
 
@@ -289,7 +289,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 | `chargen.lua` | Character generation, `migrate(char, from_version)`, and `version`, a number (1 if left out) |
 | `prompt.lua` | Returns the prompt line |
 
-The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
+The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does; `sou` is `south`). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
 
 A file is UTF-8 text; the mark that some editors put at its start is skipped. Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line, each with its file and at most 400 characters. A reloaded library is replaced in every file that uses it.
 
@@ -398,7 +398,7 @@ A handler or command must not be able to run for long. That takes all of these l
 | Work inside C library loops | A step counter patched into Lua's string and table libraries |
 | Work inside C between two hooks | A second counter, `work`, in units of about a nanosecond. Past 8 million the clock is looked at, wherever that is |
 
-These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
+These are easy to miss, and testing against Lua 5.4 confirmed them all:
 
 - **Standard `pcall` swallows the limit.** A script looping on `pcall(function() while true do end end)` survives every trip. Replace `pcall` and `xpcall` with versions that re-raise when a "limit tripped" flag is set. A trip of a command limit stays set until the next command. A trip of a handler limit is cleared by the core, and only the core, once that handler has been rolled back.
 - **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`.
@@ -408,6 +408,8 @@ These are easy to miss, and testing against Lua 5.4.7 confirmed them all:
 - **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. That is why the allocator counts as `work` too.
 - **Leaving many nested `pcall`s takes long.** At each one Lua walks over all the calls that are left: `local function f() return pcall(f) and pcall(f) end` held up the server for almost three seconds after its limit. Once a limit has tripped, an error therefore leaves the coroutine at once. Before that, walking over calls counts as `work`.
 - **A traceback of a deep stack is slow.** Lua's own walks the whole stack again for each line it shows: three quarters of a second after an endless recursion. Ours shows the innermost 20 calls.
+- **Lua has bugs of its own, and a script can reach them.** With 5.4.7, `local f = ("a"):rep(200000):gmatch(("a?"):rep(200000))` and then `pcall(f)` twice killed the whole server, and a table as its own `__newindex` made the interpreter use memory it had freed. Keep the vendored Lua current. The test `results.interpreter` runs some 40 such programs directly in it, so an upgrade shows at once whether they are gone.
+- **A block that shrinks never fails.** Lua relies on it while it collects garbage, so the allocator keeps the old block when the system has no smaller one.
 - **The counter may trip anywhere, so it raises nothing.** It sets the flag and asks for the hook at the next instruction, which raises the error where Lua allows it. If a script is catching errors at that moment, the log gets the reason of the limit, not the error caught last.
 
 The changes to Lua are `third_party/lua/mud-steps.patch`. The test `freeze.slow` holds a row for each way that was found: it is done for ever, and must end when its time is over.
@@ -603,7 +605,7 @@ function cmd_attack(pc, args)
   local damage = random(1, weapon and weapon.damage or 2)
   local hp = foe.contents:find_one{ object = "hit_points" }
   pc:tell("You hit the " .. foe.name .. " for " .. damage .. ".")
-  hp.value = hp.value - damage
+  if hp then hp.value = hp.value - damage end
 end
 ```
 
@@ -617,7 +619,7 @@ function on_death(self, event)
   local who = self.container
   if who.is_pc then
     who:tell("{red}You have died.{reset}")
-    who:find_one{ object = "hit_points" }.value = 1
+    who:set("hit_points", 1)
     who:move_to(world.location(100, 40, 0))
   else
     for _, item in ipairs(who:find{ tag = "item" }) do
@@ -1020,11 +1022,11 @@ Use the monotonic clock everywhere except for recorded dates, also for waits bet
 | Area | Limit | When reached |
 | --- | --- | --- |
 | Lua | `script.memory_mb`, 128 MiB | The script fails and is rolled back |
-| World | `world.memory_mb`, 256 MiB | Unload idle chunks; if still short, the command fails |
+| World | `world.memory_mb`, 256 MiB | Unload idle chunks; if still short, nothing new is made and the command fails |
 | Sessions | `net.memory_mb`, 64 MiB | Refuse new connections |
 | Undo log | 32 MiB | The command fails and is rolled back |
 
-Nothing waits for the last byte. World: from three quarters on, a chunk is idle after 10 seconds, and what is changed is saved at once so that it can go; from seven eighths on, everything that nobody stands near goes. A timer that fails for lack of memory is not switched off but tried again after 10 seconds. Sessions: from three quarters on, nobody new is let in; from seven eighths on, the session with the most unread output is disconnected, or a few clients that never read could take the memory of all the others. An output buffer that grew and is empty again is given back.
+Nothing waits for the last byte. World: from three quarters on, a chunk is idle after 10 seconds, and what is changed is saved at once so that it can go; from seven eighths on, everything that nobody stands near goes. The last sixteenth is only for characters who enter and places that load: new things and new texts are refused before, while numbers still change, so nobody can fill the world and keep the others out. Questions, answers, messages and the log never need the world's memory; an admin can always sign in and tidy up. A timer that fails for lack of memory is not switched off but tried again after 10 seconds. Sessions: from three quarters on, nobody new is let in; from seven eighths on, the session with the most unread output is disconnected, or a few clients that never read could take the memory of all the others. An output buffer that grew and is empty again is given back.
 
 ### 13.4 Undo log
 
@@ -1292,8 +1294,13 @@ $(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY) | $(B)/mud
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
 
-$(B)/soak: $(B)/tests/soak/soak.o $(CORE)
+$(B)/soak $(B)/siege: $(B)/%: $(B)/tests/soak/%.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+# Not C90 and only for Linux: it takes the place of functions of the C library.
+$(B)/liar.so: tests/soak/liar.c Makefile
+	@mkdir -p $(@D)
+	$(CC) -std=gnu99 -O2 -g -Wall -Wextra -Werror -fPIC -shared $< -ldl -o $@
 
 $(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
@@ -1310,7 +1317,7 @@ $(B)/%.o: %.c Makefile
 # The fuzzer needs coverage from the core too, so it gets its own build of it.
 FUZZSAN := address,undefined,fuzzer-no-link
 
-.PHONY: test fuzz soak clean
+.PHONY: test fuzz soak siege clean
 .PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
@@ -1321,6 +1328,8 @@ fuzz:
 soak:
 	$(MAKE) MODE=release build/release/mud build/release/soak
 	build/release/soak $(SOAKARGS)
+siege: $(B)/mud $(B)/siege
+	$(B)/siege --server $(B)/mud $(SIEGEARGS)
 clean:
 	rm -rf build
 
@@ -1337,6 +1346,8 @@ clean:
 | `make test SAN=thread` | ThreadSanitizer, in its own build directory |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
 | `make soak SOAKARGS="--players 100 --idle 400 --minutes 60"` | Play on a release server and measure it (section 18) |
+| `make siege MODE=release SIEGEARGS="--rounds 8 --clients 200"` | Attack a running server and kill it in every way (section 18) |
+| `make MODE=release build/release/liar.so` | The lying system for `--liar` of the siege; Linux only |
 
 The fuzzer builds the core a second time with coverage. Without that it would see only the target's own few lines and search blindly. New inputs go to `build/corpus/`; keep the useful ones in `tests/corpus/`. An input that crashes is written beside them.
 
@@ -1369,6 +1380,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, any number of file descriptors from 4 to 39, and a full disk at 16 sizes. It says why it does not start, or it goes on; afterwards the database is good |
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `freeze` | Every way that was found to hold up the server |
+| `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of seven ways |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 
@@ -1391,6 +1403,8 @@ With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every an
 `play`, `admin`, `map` and `signin` run a whole server, check the world after every input (`map` after every eighth), and check what was stored now and then. Such a server never frees exactly what one input allocated, so libFuzzer's own search for leaks is off there; the unit tests look for them. What a crash needs may lie in earlier inputs, so look at the state too.
 
 **Soak.** `make soak` starts a release server in `build/soak` and plays on it: people arrive, make characters, walk, fight, talk, quit, lose their connection and come back. It reports how long lines take to be answered and how much memory the server uses. It fails when somebody is dropped or gets no answer, when 1% of the answers take more than 50 ms, or when the database is not good afterwards. A pause below 500 ms (`--pause`) measures the command rate each player is allowed, not the server. With `--server build/debug/mud` it also finds memory errors and leaks.
+
+**Siege.** `make siege` starts a real server in `build/siege` and wants to bring it down. Hundreds of clients play, type every admin command, send noise, flood, never read, hang up in the middle, claim false addresses, and run scripts that eat memory, time and stack (`tests/soak/siege/`). Meanwhile files of the game and the configuration are damaged and loaded, and the process is stopped and continued. Each round ends in another way: `kill -9` at once or in the middle of saving, SIGTERM with and without a kill after it, `@shutdown`, `@restart`. When the storm is over an admin who took no part has to be able to sign in, repair, reload, check the database and play, and `--check-db` must find nothing. With `--liar build/release/liar.so` the system lies as well: up to one of five calls for memory, files, sockets and threads fails, does half of its work or comes back early, and the clock on the wall jumps by years.
 
 What each area must survive:
 

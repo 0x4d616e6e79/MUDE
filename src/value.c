@@ -7,11 +7,13 @@
 #include "memory.h"
 #include "random.h"
 
-str *str_new(const char *p, size_t n)
+str *str_new(const char *p, size_t n) { return str_in(MEM_WORLD, p, n); }
+
+str *str_in(mem_area area, const char *p, size_t n)
 {
   str *s;
   if (n > UINT32_MAX - 64u) return NULL;
-  s = mem_alloc(MEM_WORLD, offsetof(str, data) + n + 1);
+  s = mem_alloc(area, offsetof(str, data) + n + 1);
   if (!s) return NULL;
   s->refs = 1;
   s->len = (uint32_t)n;

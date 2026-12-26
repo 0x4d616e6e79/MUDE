@@ -304,7 +304,7 @@ static int l_command(lua_State *L)
     need_option(L, lua_type(L, -1) == LUA_TSTRING, "help", "text");
     z = lua_tolstring(L, -1, &len);
     if (len > HELP_MAX) return luaL_error(L, "help can have at most %d bytes", (int)HELP_MAX);
-    c->help = str_new(z, len);
+    c->help = str_in(MEM_GENERAL, z, len);
     if (!c->help) return raise_err(L, ERR_NOMEM, "cannot load the command");
   }
   if (lua_getfield(L, 1, "aliases") == LUA_TNIL) return 0;
@@ -317,7 +317,7 @@ static int l_command(lua_State *L)
     if (lua_geti(L, -1, i) != LUA_TSTRING) return luaL_error(L, "aliases must be a list of words");
     z = lua_tolstring(L, -1, &len);
     if (!command_name_valid(z, len)) return luaL_error(L, "'%s' cannot be an alias", shown(L, -1));
-    a = str_new(z, len);
+    a = str_in(MEM_GENERAL, z, len);
     if (!a) return raise_err(L, ERR_NOMEM, "cannot load the command");
     c->aliases[c->alias_count++] = a;
     lua_pop(L, 1);
@@ -339,7 +339,7 @@ static err note_use(script_file *f, const char *path)
   grown = mem_resize(MEM_GENERAL, f->uses, (f->use_count + 1) * sizeof *grown);
   if (!grown) return ERR_NOMEM;
   f->uses = grown;
-  grown[f->use_count] = str_new(path, n);
+  grown[f->use_count] = str_in(MEM_GENERAL, path, n);
   if (!grown[f->use_count]) return ERR_NOMEM;
   f->use_count++;
   return ERR_OK;
@@ -451,7 +451,7 @@ static int run_file(lua_State *L)
     case FILE_COMMAND: {
       char name[80];
       size_t n = strlen(f->path) - 13;                    /* commands/ .lua */
-      if (!f->cmd.name) f->cmd.name = str_new(f->path + 9, n);
+      if (!f->cmd.name) f->cmd.name = str_in(MEM_GENERAL, f->path + 9, n);
       if (!f->cmd.name) return raise_err(L, ERR_NOMEM, "cannot load the command");
       (void)snprintf(name, sizeof name, "cmd_%.*s", (int)n, f->path + 9);
       f->cmd.fn = find_function(L, env, name, 1);

@@ -92,6 +92,7 @@ Section 7 of [DESIGN.md](DESIGN.md) has the whole API, section 8 more examples.
 | `make test SAN=thread` | Looks for data races |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzzes one part |
 | `make soak` | Plays with many people on a release server and measures it |
+| `make siege MODE=release` | Attacks a release server and kills it in every way |
 
 ## License
 

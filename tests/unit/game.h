@@ -49,6 +49,7 @@ uint64_t total_of(const game *g, const char *object);
 int wait_either(game *g, client *c, const char *a, const char *b);
 /* Until what was changed is stored and nobody rests in memory any more. */
 void settle(game *g);
+void settle_log(game *g);
 session *newest(const game *g);
 int64_t count_rows(game *g, const char *table);
 int64_t ask_db(game *g, const char *sql);

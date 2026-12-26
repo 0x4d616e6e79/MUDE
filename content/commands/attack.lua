@@ -10,5 +10,5 @@ function cmd_attack(pc, args)
   local damage = random(1, weapon and weapon.damage or 2)
   local hp = foe.contents:find_one{ object = "hit_points" }
   pc:tell("You hit the " .. foe.name .. " for " .. damage .. ".")
-  hp.value = hp.value - damage
+  if hp then hp.value = hp.value - damage end
 end

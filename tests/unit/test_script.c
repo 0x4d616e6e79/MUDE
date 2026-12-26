@@ -638,7 +638,7 @@ static void t_finding_commands(void)
   stage_file(&g, "commands/look.lua", "command { aliases = { 'l', 'examine' } } function cmd_look(pc, args) pc:tell('look:' .. args.text) end");
   stage_file(&g, "commands/lock.lua", "function cmd_lock(pc, args) pc:tell('lock') end");
   stage_file(&g, "commands/smite.lua", "command { level = 100, help = 'Boom.' } function cmd_smite(pc) pc:tell('boom') end");
-  stage_file(&g, "commands/n.lua", "command { aliases = { 'north', 's', 'up' } } function cmd_n(pc, args) pc:tell(args.dir) end");
+  stage_file(&g, "commands/n.lua", "command { aliases = { 'southeast', 'north', 'south', 's', 'up' } } function cmd_n(pc, args) pc:tell(args.dir) end");
   stage_must_load(&g);
   CHECK_TEXT(type(&g, "look"), "look:");
   CHECK_TEXT(type(&g, "  LOOK   at  me  "), "look:at  me");
@@ -648,6 +648,10 @@ static void t_finding_commands(void)
   CHECK_TEXT(type(&g, "lo"), "Which one?");
   CHECK_TEXT(type(&g, "s"), "south");
   CHECK_TEXT(type(&g, "n sw"), "southwest");
+  CHECK_TEXT(type(&g, "no"), "north");
+  CHECK_TEXT(type(&g, "SOU"), "south");
+  CHECK_TEXT(type(&g, "southe"), "southeast");
+  CHECK_TEXT(type(&g, "so up"), "up");
   CHECK_TEXT(type(&g, ""), "Unknown command.");
   CHECK_TEXT(type(&g, "smite"), "Unknown command.");
   CHECK_TEXT(type(&g, "@smite"), "Unknown command.");

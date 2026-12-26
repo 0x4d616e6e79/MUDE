@@ -151,7 +151,7 @@ void note_error(script *s, const char *path, const char *what, const char *text,
   s->error_count++;
   if (n > ERROR_TEXT_MAX) n = ERROR_TEXT_MAX;             /* a script chooses it */
   str_unref(e->text);
-  e->text = str_new(text, n);
+  e->text = str_in(MEM_GENERAL, text, n);
   e->at = time_wall_sec();
   (void)snprintf(e->path, sizeof e->path, "%.120s", path ? path : "");
   (void)snprintf(e->what, sizeof e->what, "%.99s", what);

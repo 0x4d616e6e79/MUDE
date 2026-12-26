@@ -16,6 +16,7 @@ and update it in the same commit when the behavior changes.
 | `make test SAN=thread` | ThreadSanitizer, in its own build directory |
 | `make fuzz T=telnet FUZZARGS=-max_total_time=60` | Fuzz one target |
 | `make soak SOAKARGS="--players 100 --minutes 5"` | Load a release server and measure it |
+| `make siege MODE=release SIEGEARGS="--rounds 8"` | Attack a release server and kill it in every way |
 
 Needs clang with its sanitizer runtime (`libclang-rt-dev` on Debian and Ubuntu).
 

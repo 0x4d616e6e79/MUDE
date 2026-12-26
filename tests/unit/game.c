@@ -305,7 +305,13 @@ void settle(game *g)
   if (i == 2000) fprintf(stderr, "  dirty %d, in flight %d, failed %d\n", store_is_dirty(s), s->in_flight, s->failed != NULL);
   CHECK(i < 2000);
   seconds(g, 1);
-  /* Entries of the audit log go their own way. */
+  settle_log(g);
+}
+
+/* Entries of the audit log go their own way, and so does the time of the last visit. */
+void settle_log(game *g)
+{
+  int i;
   for (i = 0; i < 2000 && (server_admin(g->v)->log->next || server_admin(g->v)->log->in_flight); i++) server_round(g->v, 2);
 }
 

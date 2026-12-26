@@ -1034,6 +1034,7 @@ static void t_rush(void)
   expect(&g, &c, PASS, "this can take a minute");
   CHECK(auth_waiting(a) > 0);
   seconds(&g, 300);
+  while (auth_waiting(a) > 0) server_round(g.v, 2);
   CHECK(wait_for(&g, &c, "Welcome back, "));
   client_close(&c);
   /* The time from before the wait still counts after a wrong password. */
@@ -1043,6 +1044,7 @@ static void t_rush(void)
   crowd(&g, &o, 12);
   expect(&g, &c, "not the password", "this can take a minute");
   seconds(&g, 300);
+  while (auth_waiting(a) > 0) server_round(g.v, 2);
   CHECK(wait_for(&g, &c, "Account name"));
   seconds(&g, 13);
   CHECK(!wait_for(&g, &c, "never") && c.eof && client_saw(&c, "The time to sign in is over."));

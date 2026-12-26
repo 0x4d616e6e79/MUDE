@@ -69,7 +69,7 @@ err tell_later(script *s, uint64_t whom, int kind, const char *p, size_t n)
   if (!whom) return ERR_OK;
   s->said += n + 64;
   if (s->said > SAID_MAX) return ERR_LIMIT;
-  if (n) { text = str_new(p, n); if (!text) return ERR_NOMEM; }
+  if (n) { text = str_in(MEM_GENERAL, p, n); if (!text) return ERR_NOMEM; }
   y = world_undo(s->w, &ops, sizeof *y);
   if (!y) { str_unref(text); return ERR_NOMEM; }
   y->s = s;
@@ -866,7 +866,7 @@ static int ask_menu(lua_State *L, int whole)
     }
     if (buf_err(b) == ERR_OK && b->len > TEXT_MAX) return raise_err(L, ERR_LIMIT, "the menu is too long");
     if (buf_err(b) != ERR_OK) return raise_err(L, buf_err(b), "the menu is too long");
-    before = str_new(b->data, b->len);
+    before = str_in(MEM_SESSION, b->data, b->len);
     if (!before) return raise_err(L, ERR_NOMEM, "cannot ask");
   }
   (void)snprintf(prompt, sizeof prompt, "Choose 1-%d: ", (int)n);
@@ -1016,7 +1016,7 @@ static int term_ask_lines(lua_State *L)
   lua_newtable(L);
   if (nobody(L)) return nothing(L);
   if (n > TEXT_MAX) return luaL_error(L, "the question is too long");
-  before = str_new(p, n);
+  before = str_in(MEM_SESSION, p, n);
   if (!before) return raise_err(L, ERR_NOMEM, "cannot ask");
   return ask(L, "> ", 2, before, 0, asked_line);
 }

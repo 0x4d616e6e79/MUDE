@@ -239,7 +239,7 @@ static err read_value(op *o, size_t i, value *v)
   char *end, text[64];
   if (word_is(o, i, "true") || word_is(o, i, "false")) { *v = val_bool(p[0] == 't'); return ERR_OK; }
   if (p[0] == '#') {
-    uint64_t id;
+    uint64_t id = 0;
     err e = word_ref(o, i, &id);
     *v = val_ref(id);
     return e;

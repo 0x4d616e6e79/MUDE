@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "error.h"
+#include "memory.h"
 
 enum { VAL_NIL, VAL_BOOL, VAL_INT, VAL_NUM, VAL_STR, VAL_REF, VAL_TABLE, VAL_KINDS };
 
@@ -42,7 +43,8 @@ struct vtable {
   ventry e[1];           /* integers in order, then strings in byte order */
 };
 
-str *str_new(const char *p, size_t n);        /* NULL when out of memory */
+str *str_new(const char *p, size_t n);        /* for the world, in its share of the memory; NULL when that is used up */
+str *str_in(mem_area area, const char *p, size_t n);      /* for anything else, which must work when the world is full */
 str *str_ref(str *s);
 void str_unref(str *s);                       /* NULL is fine */
 int str_is(const str *s, const char *p, size_t n);

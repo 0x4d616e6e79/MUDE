@@ -101,14 +101,14 @@ void *mem_raw_resize(mem_area area, void *p, size_t old_n, size_t new_n)
     return NULL;
   }
   if (!p) old_n = 0;
-  if (fault_hit(FAULT_ALLOC)) return NULL;
-  if (new_n > old_n && !account(area, new_n - old_n)) return NULL;
-  q = realloc(p, new_n);
-  if (!q) {
-    if (new_n > old_n) (void)atomic_sub(&used[area], new_n - old_n);
-    return NULL;
+  if (p && new_n <= old_n) {           /* cannot fail: Lua relies on it, and a block that stays too large does no harm */
+    q = fault_hit(FAULT_ALLOC) ? NULL : realloc(p, new_n);
+    (void)atomic_sub(&used[area], old_n - new_n);
+    return q ? q : p;
   }
-  if (new_n < old_n) (void)atomic_sub(&used[area], old_n - new_n);
+  if (fault_hit(FAULT_ALLOC) || !account(area, new_n - old_n)) return NULL;
+  q = realloc(p, new_n);
+  if (!q) { (void)atomic_sub(&used[area], new_n - old_n); return NULL; }
   if (!p) (void)atomic_add(&blocks, 1);
   return q;
 }

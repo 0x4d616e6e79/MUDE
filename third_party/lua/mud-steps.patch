@@ -35,7 +35,7 @@
  #include "lobject.h"
  #include "lopcodes.h"
  #include "lstate.h"
-@@ -158,7 +159,7 @@
+@@ -161,7 +162,7 @@
  
  
  LUA_API int lua_getstack (lua_State *L, int level, lua_Debug *ar) {
@@ -44,7 +44,7 @@
    CallInfo *ci;
    if (level < 0) return 0;  /* invalid (negative) level */
    lua_lock(L);
-@@ -169,6 +170,7 @@
+@@ -172,6 +173,7 @@
      ar->i_ci = ci;
    }
    else status = 0;  /* no such level */
@@ -62,7 +62,7 @@
  #include "lobject.h"
  #include "lopcodes.h"
  #include "lparser.h"
-@@ -276,10 +277,13 @@
+@@ -302,10 +303,13 @@
  static int stackinuse (lua_State *L) {
    CallInfo *ci;
    int res;
@@ -76,7 +76,7 @@
    lua_assert(lim <= L->stack_last.p + EXTRA_STACK);
    res = cast_int(lim - L->stack.p) + 1;  /* part of stack in use */
    if (res < LUA_MINSTACK)
-@@ -298,8 +302,10 @@
+@@ -324,8 +328,10 @@
  ** will be reduced to a "regular" size.
  */
  void luaD_shrinkstack (lua_State *L) {
@@ -89,7 +89,7 @@
    /* if thread is currently not handling a stack overflow and its
       size is larger than maximum "reasonable" size, shrink it */
    if (inuse <= LUAI_MAXSTACK && stacksize(L) > max) {
-@@ -753,7 +759,9 @@
+@@ -779,7 +785,9 @@
  */
  static CallInfo *findpcall (lua_State *L) {
    CallInfo *ci;
@@ -233,7 +233,7 @@
    do {
      if (strpbrk(p + upto, SPECIALS))
        return 0;  /* pattern has a special character */
-@@ -780,9 +791,9 @@
+@@ -779,9 +790,9 @@
      return 1;
    }
    /* explicit request or no special characters? */
@@ -245,7 +245,7 @@
      if (s2) {
        lua_pushinteger(L, (s2 - s) + 1);
        lua_pushinteger(L, (s2 - s) + lp);
-@@ -1352,6 +1363,7 @@
+@@ -1351,6 +1362,7 @@
            if (form[2] == '\0')  /* no modifiers? */
              luaL_addvalue(&b);  /* keep entire string */
            else {
@@ -253,7 +253,7 @@
              luaL_argcheck(L, l == strlen(s), arg, "string contains zeros");
              checkformat(L, form, L_FMTFLAGSC, 1);
              if (strchr(form, '.') == NULL && l >= 100) {
-@@ -1489,6 +1501,7 @@
+@@ -1488,6 +1500,7 @@
    /* dummy structure to get native alignment requirements */
    struct cD { char c; union { LUAI_MAXALIGN; } u; };
    int opt = *((*fmt)++);
@@ -400,7 +400,7 @@
  
  
  #define MAXUNICODE	0x10FFFFu
-@@ -104,6 +105,8 @@
+@@ -106,6 +107,8 @@
                     "initial position out of bounds");
    luaL_argcheck(L, --posj < (lua_Integer)len, 3,
                     "final position out of bounds");
@@ -409,7 +409,7 @@
    while (posi <= posj) {
      const char *s1 = utf8_decode(s + posi, NULL, !lax);
      if (s1 == NULL) {  /* conversion error? */
-@@ -138,6 +141,7 @@
+@@ -140,6 +143,7 @@
      return luaL_error(L, "string slice too long");
    n = (int)(pose -  posi) + 1;  /* upper bound for number of returns */
    luaL_checkstack(L, n, "string slice too long");
@@ -417,7 +417,7 @@
    n = 0;  /* count the number of returns */
    se = s + pose;  /* string end */
    for (s += posi - 1; s < se;) {
-@@ -192,6 +196,8 @@
+@@ -194,6 +198,8 @@
    posi = u_posrelat(luaL_optinteger(L, 3, posi), len);
    luaL_argcheck(L, 1 <= posi && --posi <= (lua_Integer)len, 3,
                     "position out of bounds");
@@ -426,7 +426,7 @@
    if (n == 0) {
      /* find beginning of current byte sequence */
      while (posi > 0 && iscontp(s + posi)) posi--;
-@@ -230,7 +236,9 @@
+@@ -232,7 +238,9 @@
    const char *s = luaL_checklstring(L, 1, &len);
    lua_Unsigned n = (lua_Unsigned)lua_tointeger(L, 2);
    if (n < len) {
@@ -446,7 +446,7 @@
  #include "lobject.h"
  #include "lopcodes.h"
  #include "lstate.h"
-@@ -375,27 +376,16 @@
+@@ -383,27 +384,16 @@
  ** of the strings. Note that segments can compare equal but still
  ** have different lengths.
  */
@@ -482,7 +482,7 @@
  }
  
  
-@@ -524,7 +514,7 @@
+@@ -532,7 +522,7 @@
  static int lessthanothers (lua_State *L, const TValue *l, const TValue *r) {
    lua_assert(!ttisnumber(l) || !ttisnumber(r));
    if (ttisstring(l) && ttisstring(r))  /* both are strings? */
@@ -491,7 +491,7 @@
    else
      return luaT_callorderTM(L, l, r, TM_LT);
  }
-@@ -546,7 +536,7 @@
+@@ -554,7 +544,7 @@
  static int lessequalothers (lua_State *L, const TValue *l, const TValue *r) {
    lua_assert(!ttisnumber(l) || !ttisnumber(r));
    if (ttisstring(l) && ttisstring(r))  /* both are strings? */
@@ -500,7 +500,7 @@
    else
      return luaT_callorderTM(L, l, r, TM_LE);
  }
-@@ -589,7 +579,12 @@
+@@ -597,7 +587,12 @@
      case LUA_VLIGHTUSERDATA: return pvalue(t1) == pvalue(t2);
      case LUA_VLCF: return fvalue(t1) == fvalue(t2);
      case LUA_VSHRSTR: return eqshrstr(tsvalue(t1), tsvalue(t2));
@@ -514,7 +514,7 @@
      case LUA_VUSERDATA: {
        if (uvalue(t1) == uvalue(t2)) return 1;
        else if (L == NULL) return 0;
-@@ -1265,6 +1260,8 @@
+@@ -1273,6 +1268,8 @@
          TValue *rb = vRB(i);
          TValue *rc = vRC(i);
          lua_Unsigned n;
@@ -523,7 +523,7 @@
          if (ttisinteger(rc)  /* fast track for integers? */
              ? (cast_void(n = ivalue(rc)), luaV_fastgeti(L, rb, n, slot))
              : luaV_fastget(L, rb, rc, slot, luaH_get)) {
-@@ -1321,6 +1318,8 @@
+@@ -1329,6 +1326,8 @@
          TValue *rb = vRB(i);  /* key (table is in 'ra') */
          TValue *rc = RKC(i);  /* value */
          lua_Unsigned n;

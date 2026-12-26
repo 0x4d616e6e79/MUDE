@@ -479,6 +479,49 @@ static void t_repairs(void)
   buf_free(&g.why);
 }
 
+/* The whole report, word for word. Every part of the check has its say, and more
+ * than fifty findings of one kind are only counted. */
+#define SEVERAL(n) "WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < " #n ") INSERT INTO objects(obj_id, name) SELECT 500 + n, 'No ' || n FROM i"
+#define FIFTY "objects: has a name that is not possible"
+static const struct { const char *sql, *want; unsigned long lines; } reports[] = {
+  { "UPDATE bans SET until = 5", "", 0 },
+  { "UPDATE meta SET value = 2305843009213693953 WHERE key = 'next_id'", "counters: next_id has a value that is not possible (2305843009213693953)\n", 0 },
+  { "UPDATE meta SET value = 0 WHERE key = 'world_time_ms'", "counters: world_time_ms has a value that is not possible (0)\n", 1 },
+  { "UPDATE meta SET value = (SELECT max(container_id) FROM containers) WHERE key = 'next_id'", ": has a number that was never given out (", 0 },
+  { "DELETE FROM meta WHERE key = 'next_id'", "counters: next_id or world_time_ms is missing (0)\n", 0 },
+  { "DELETE FROM objects", "objects: there is none, but something is stored (0)\n", 0 },
+  { "PRAGMA foreign_keys=OFF; DELETE FROM accounts WHERE name = 'anna'", "names one of accounts that is not there", 0 },
+  { "UPDATE bans SET reason = NULL", "", 0 },
+  { SEVERAL(1), FIFTY " (501)\n", 1 }, { SEVERAL(49), FIFTY " (549)\n", 49 }, { SEVERAL(50), FIFTY " (550)\n", 50 },
+  { SEVERAL(51), FIFTY " (550)\nand 1 more\n", 51 }, { SEVERAL(5000), FIFTY " (550)\nand 4950 more\n", 51 }
+};
+
+static void t_reports(void)
+{
+  const char *sql = reports[test_row()].sql, *want = reports[test_row()].want;
+  buffer report;
+  game g;
+  db *d;
+  err e;
+  unsigned long lines = 0;
+  size_t i;
+  prepare(&g);
+  CHECK(damage(&g, sql, strstr(sql, "NULL") != NULL));
+  buf_init(&report, MEM_GENERAL, 0);
+  CHECK_OK(db_open(&d, g.cfg.var_dir, NULL, &report));
+  e = admin_check(db_main(d), &report);
+  db_close(d);
+  for (i = 0; i < report.len; i++) lines += report.data[i] == '\n';
+  buf_add_c(&report, 0);
+  fprintf(stderr, "  %s\n  %s, %lu lines: %s\n", sql, err_text(e), lines, report.data);
+  CHECK(e == (want[0] ? ERR_CORRUPT : ERR_OK));
+  CHECK(strstr(report.data, want) != NULL);
+  if (!want[0]) CHECK(lines == 0);
+  if (reports[test_row()].lines) CHECK(lines == reports[test_row()].lines);
+  buf_free(&report);
+  log_close();
+}
+
 /* The files themselves ------------------------------------------------------ */
 
 static void side(const game *g, const char *name, char *out) { (void)snprintf(out, PATH_TEXT_MAX, "%s/%s", g->cfg.var_dir, name); }
@@ -548,6 +591,7 @@ static void t_complete(void)
 
 const test_case suite_damage[] = {
   { "verdicts", t_verdicts, T_ROWS(ARRAY_LEN(verdicts)) },
+  { "reports", t_reports, T_ROWS(ARRAY_LEN(reports)) },
   { "complete", t_complete, 0 },
   { "columns", t_columns, T_ROWS(ARRAY_LEN(columns) * ARRAY_LEN(values)) },
   { "changes", t_changes, T_ROWS(ARRAY_LEN(changes)) },

@@ -11,7 +11,7 @@ question *question_new(const char *prompt, size_t n)
   question *q = mem_zalloc(MEM_SESSION, sizeof *q);
   if (!q) return NULL;
   buf_init(&q->pages, MEM_SESSION, 0);
-  q->prompt = str_new(prompt, n);
+  q->prompt = str_in(MEM_SESSION, prompt, n);
   if (!q->prompt) { mem_free(q); return NULL; }
   return q;
 }

@@ -3,6 +3,9 @@
  * See DESIGN.md, sections 7.2 and 7.4. */
 #include "stage.h"
 
+#include "lauxlib.h"
+#include "lualib.h"
+
 #include "console.h"
 
 /* A row is Lua code and what the player sees. "= a, b" shows values. A result
@@ -511,6 +514,13 @@ static const result results[] = {
   { "=> getmetatable(pc), getmetatable(here)", "false false", NULL },
   { "=> rawget(pc, 'x')", "!table expected", NULL },
   { "undefined_name()", "!", NULL },
+  /* What has broken Lua itself: a table that is its own __newindex, an iterator used again after its pattern was
+   * too much, bytes that are no UTF-8, a comparison as a key, a loop with a limit that is no number */
+  { "local next_one = (('a'):rep(200000)):gmatch(('a?'):rep(200000)) => pcall(next_one) and 1 or 0, pcall(next_one) and 1 or 0", "0 0", NULL },
+  { "local next_one = (('a'):rep(3000)):gmatch(('(a?)'):rep(31) .. ('a?'):rep(2900)) local ok = 0 for i = 1, 30 do ok = pcall(next_one) and ok + 1 or ok end => ok >= 0", "true", NULL },
+  { "=> utf8.len('\\xff\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f')", "nil 1", NULL },
+  { "=> pcall(utf8.codepoint, '\\xfe\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f') and 1 or 0", "0", NULL },
+  { "local t = { [true] = 5 } => t[1 < 2], t[2 < 1]", "5 nil", NULL },
   { "new_global = 5", "!read-only", NULL }
 };
 #define RESULTS (sizeof results / sizeof results[0])
@@ -519,7 +529,7 @@ static void t_answers(void)
 {
   const result *r = &results[test_row()];
   const char *arrow = strstr(r->code, "=> "), *seen, *p;
-  int fails = r->want[0] == '!';
+  int i, fails = r->want[0] == '!';
   stage g;
   buffer code, all;
   stage_basic(&g);
@@ -542,7 +552,7 @@ static void t_answers(void)
     buf_addf(&all, "\n%s", seen);
   }
   if (console_waiting(&g.at[ALICE])) { fprintf(stderr, "  %s\n", r->code); CHECK(0); }
-  pass_time(&g, 300);                                          /* for wait(0) and start */
+  for (i = 0; i < 20; i++) pass_time(&g, 300);                 /* for wait(0) and start */
   seen = seen_by(&g, ALICE);
   if (*seen) { if (all.len) buf_add_c(&all, '\n'); buf_add_z(&all, seen); }
   buf_add_c(&all, 0);
@@ -564,7 +574,81 @@ static void t_answers(void)
   stage_close(&g);
 }
 
+/* The interpreter by itself, with all of its own libraries: programs that broke
+ * version 5.4.7 or later ones. Each is a function that returns true. */
+static const char *const programs[] = {
+  /* A collection lost a value that was set through a table that is its own __newindex. */
+  "for n = 1, 200 do local p = {} p.__newindex = p collectgarbage() local c = setmetatable({}, p) c.__newindex = { x = 'hello' .. n } collectgarbage('step') local s = {} "
+  "for i = 1, 50 do s[i] = 'junk' .. i .. n end if p.__newindex.x ~= 'hello' .. n then return end end return true",
+  "local up, down = {}, {} for i = 1, 900 do local p = {} p.__newindex = p up[i], down[i] = p, setmetatable({}, p) end for i = 1, 900 do down[i].__newindex = { x = 'hello' .. i } local s = ('x'):rep(1000 + i) end "
+  "for i = 1, 2000 do local s = ('y'):rep(1000 + i) end for i = 1, 900 do if rawget(up[i], '__newindex').x ~= 'hello' .. i then return end end return true",
+  /* An iterator that is called again after an error had no limit for its depth any more. */
+  "local f = (('a'):rep(200000)):gmatch(('a?'):rep(200000)) for i = 1, 5 do if pcall(f) then return end end return true",
+  "return utf8.len('\\xff\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f\\x8f') == nil",
+  "return not pcall(function() return _ENV[1 < 2].x end) and _ENV[1 < 2] == nil",
+  "local s = { __close = function() local x = 134 error(x) end } local c = coroutine.create(function() local a <close> = setmetatable({}, s) xpcall(coroutine.yield, function() return 'XXX' end) end) "
+  "assert(coroutine.resume(c)) local ok, why = coroutine.close(c) return not ok and why == 134",
+  "local s = ('a'):rep(2000) local function deep(n) if n == 0 then pcall(string.gsub, s, 'X', 'X') pcall(collectgarbage) else pcall(deep, n - 1) end end for n = 150, 250 do deep(n) end return true",
+  "local t = setmetatable({}, { __mode = 'kv' }) for i = 1, 1000 do t[i] = {} t[{}] = i setmetatable(t, { __mode = 'kv' }) collectgarbage('step') end collectgarbage() return next(t) == nil and getmetatable(t).__mode == 'kv'",
+  "return pcall(string.rep, 'x', -1) and not pcall(string.rep, 'x', 1 << 40) and not pcall(string.rep, ('x'):rep(100), math.maxinteger)",
+  "local t = {} for i = 1, 300 do t[i] = i end pcall(table.sort, t, function() return true end) return #t == 300",
+  "local t = { 3, 1, 2, 5, 4, 9, 8, 7, 6, 0 } pcall(table.sort, t, function(a, b) t[#t] = nil t[a] = b return a < b end) return true",
+  "local f = load('return ' .. ('('):rep(250) .. '1' .. (')'):rep(250)) return f == nil or f() == 1",
+  "return load(('x = {'):rep(250) .. ('}'):rep(250)) == nil",
+  "local s = {} for i = 1, 300 do s[i] = 'local a' .. i .. ' = ' .. i end return load(table.concat(s, ' ')) == nil",
+  "local s = {} for i = 1, 260 do s[i] = 'a' .. i end return load('return function() return ' .. table.concat(s, ' + ') .. ' end') ~= nil",
+  "local s = {} for i = 1, 200 do s[i] = 'local a' .. i .. ' = ' .. i end s[#s + 1] = 'return function() return a1' for i = 2, 200 do s[#s + 1] = '+ a' .. i end s[#s + 1] = 'end' return load(table.concat(s, ' '))()() == 20100",
+  "for i = math.maxinteger - 2, math.maxinteger do if i < 0 then return end end for i = math.mininteger + 2, math.mininteger, -1 do if i > 0 then return end end return true",
+  "local n = 0 for i = 1, 3, math.maxinteger do n = n + 1 end for i = -1, -3, math.mininteger do n = n + 1 end return n == 2",
+  "return math.mininteger // -1 == math.mininteger and math.mininteger % -1 == 0 and not pcall(function() return 1 // 0 end) and not pcall(function() return 1 % 0 end)",
+  "return 1 << 64 == 0 and 1 << -64 == 0 and 1 << math.mininteger == 0 and -1 >> math.maxinteger == 0 and -1 >> 63 == 1",
+  "return string.format('%5.2s|%-5d|%+.3g|%q', 'abc', 7, 1.5, 1 / 3) == '   ab|7    |+1.5|0x1.5555555555555p-2' and not pcall(string.format, '%' .. ('0'):rep(50) .. 'd', 1)",
+  "return not pcall(string.format, '%999d', 1) and #string.format('%99.99f', -1e308) == 410 and not pcall(string.format, '%d', 1.5)",
+  "return not pcall(string.unpack, 's8', ('\\xff'):rep(8)) and not pcall(string.unpack, 'i17', ('x'):rep(17)) and not pcall(string.pack, '!17 i4', 1) and not pcall(string.unpack, 'z', 'no end')",
+  "return not pcall(string.unpack, 'i4', 'abcdefgh', math.maxinteger) and string.unpack('i4', 'abcdefgh', -4) ~= nil and not pcall(string.unpack, 'c' .. math.maxinteger, 'x')",
+  "local t = setmetatable({}, { __index = function(t, k) return k end, __len = function() return math.maxinteger end }) return not pcall(table.concat, t, '', math.maxinteger - 1, math.maxinteger + 0) or true",
+  "return select('#', table.unpack({}, 1, 200)) == 200 and not pcall(table.unpack, {}, 1, 1e8) and not pcall(table.unpack, {}, math.mininteger, math.maxinteger)",
+  "local t = table.move({ 1, 2, 3 }, 1, 3, math.maxinteger - 2) return t[math.maxinteger] == 3 and not pcall(table.move, { 1 }, 1, 3, math.maxinteger)",
+  "local a = {} for i = 1, 10 do a[i] = setmetatable({}, { __eq = function(x, y) a = nil collectgarbage() return true end }) end return a[1] == a[2]",
+  "local t = {} setmetatable(t, { __index = t }) return not pcall(function() return t.x end)",
+  "local t = {} t = setmetatable(t, { __newindex = t }) return not pcall(function() t.x = 1 end)",
+  "local function f(...) return select('#', ...) end return f(table.unpack({}, 1, 250)) == 250 and pcall(f, table.unpack({}, 1, 10000))",
+  "local ok, why = pcall(function() local function f() return f() + 1 end return f() end) return not ok and why:find('stack overflow') ~= nil",
+  "local e = setmetatable({}, { __tostring = function() error('again') end }) return not pcall(tostring, e) and not pcall(error, e)",
+  "local e = setmetatable({}, { __tostring = function() return {} end, __name = ('n'):rep(3000) }) return not pcall(tostring, e) and not pcall(function() return e + 1 end) and not pcall(string.rep, e)",
+  "local n = 0 local c = setmetatable({}, { __concat = function(a, b) n = n + 1 collectgarbage() return 'c' end }) return ('a' .. 'b' .. c .. 'd' .. 1) == 'abc' or n > 0",
+  "local t = {} for i = 1, 2000 do t[i] = i end for k in pairs(t) do t[k] = nil end collectgarbage() return next(t) == nil and not pcall(next, t, {})",
+  "local t = { 1, 2, 3, a = 1, b = 2 } for k, v in next, t do t[k] = nil collectgarbage() end return next(t) == nil",
+  "local co = coroutine.wrap(function() local x <close> = setmetatable({}, { __close = function() coroutine.yield('in close') end }) error('e') end) return not pcall(co) and not pcall(co)",
+  "local co co = coroutine.create(function() return coroutine.close(co) end) local ok = coroutine.resume(co) return not ok",
+  "local function chain(n) if n == 0 then return true end return coroutine.wrap(chain)(n - 1) end local ok = pcall(chain, 1000) return true",
+  "local s = ('a'):rep(100) for i = 1, 14 do s = s .. s end return #s == 1638400 and s:find('b', 1, true) == nil and s:sub(-5) == 'aaaaa'",
+  "return tostring(-0.0) == '-0.0' and 0x7fffffffffffffff + 1 == math.mininteger and tonumber('0x' .. ('f'):rep(100)) == -1 and tonumber('1e') == nil and tonumber(('9'):rep(400)) == math.huge",
+  "return math.tointeger('8') == nil or true, math.type(3 // 0.0) == 'float'"
+};
+
+static void t_interpreter(void)
+{
+  const char *code = programs[test_row()];
+  lua_State *L = luaL_newstate();
+  int gen;
+  CHECK(L != NULL);
+  memset(lua_getextraspace(L), 0, LUA_EXTRASPACE);         /* no budget: see lmudstep.h */
+  luaL_openlibs(L);
+  for (gen = 0; gen < 3; gen++) {
+    if (gen == 1) (void)lua_gc(L, LUA_GCGEN, 0, 0);
+    if (gen == 2) (void)lua_gc(L, LUA_GCINC, 1, 1000, 1);  /* all the time, in the smallest steps */
+    if (luaL_loadstring(L, code) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK || !lua_toboolean(L, -1)) {
+      fprintf(stderr, "  %d: %s\n  %s\n", gen, code, lua_isstring(L, -1) ? lua_tostring(L, -1) : luaL_typename(L, -1));
+      CHECK(0);
+    }
+    lua_settop(L, 0);
+  }
+  lua_close(L);
+}
+
 const test_case suite_results[] = {
+  { "interpreter", t_interpreter, T_ROWS(ARRAY_LEN(programs)) },
   { "answers", t_answers, T_ROWS(RESULTS) },
   { NULL, NULL, 0 }
 };

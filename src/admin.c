@@ -331,7 +331,7 @@ static void ask(op *o, session *s)
   static const char prompt[] = "Type yes to do it: ";
   question *q = question_new(prompt, sizeof prompt - 1);
   buf_add(&o->out, o->effect.data ? o->effect.data : "", o->effect.len);
-  if (q && buf_err(&o->out) == ERR_OK) q->before = str_new(o->out.data ? o->out.data : "", o->out.len);
+  if (q && buf_err(&o->out) == ERR_OK) q->before = str_in(MEM_SESSION, o->out.data ? o->out.data : "", o->out.len);
   if (!q || !q->before) { question_free(q); op_end(o, ERR_NOMEM); return; }
   q->deadline_ms = time_mono_ms() + ANSWER_MS;
   q->done = on_answer;

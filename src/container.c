@@ -318,6 +318,14 @@ static err set_spawn(world *w, ref *r, uint32_t spawned, uint64_t by, uint64_t c
   return ERR_OK;
 }
 
+/* The last part of the world's memory is for those who enter and for places that
+ * load. Whoever fills the world with things does not keep the others out. */
+static int crowded(void)
+{
+  uint64_t limit = mem_limit(MEM_WORLD);
+  return limit && mem_used(MEM_WORLD) > limit - limit / 16;
+}
+
 /* A copy with nothing in it yet. It is counted in the object's total. */
 static err make_ref(world *w, container *in, object *o, vtable *mods, uint32_t count, ref *after, int at_end, ref **out)
 {
@@ -325,6 +333,7 @@ static err make_ref(world *w, container *in, object *o, vtable *mods, uint32_t c
   undo_ref *u;
   ref *r;
   if (in->refs >= (uint32_t)w->cfg->v[CFG_OBJ_REFS_MAX]) return ERR_FULL;
+  if (crowded()) return ERR_NOMEM;
   r = mem_zalloc(MEM_WORLD, sizeof *r);
   if (!r) return ERR_NOMEM;
   u = undo_push(&w->log, &ops, sizeof *u);
@@ -675,6 +684,8 @@ err ref_set(world *w, ref **rp, str *key, const value *v)
   if (under && val_same(under, v)) v = &nil;
   if (v->kind != VAL_NIL && !vtable_get((*rp)->mods, key->data, key->len) && (*rp)->mods &&
       (*rp)->mods->count >= (uint32_t)w->cfg->v[CFG_OBJ_MODS_MAX]) return ERR_LIMIT;
+  /* Counting goes on in a crowded world, storing more does not. */
+  if ((v->kind == VAL_STR || v->kind == VAL_TABLE || !old) && v->kind != VAL_NIL && crowded()) return ERR_NOMEM;
   e = single(w, rp);
   if (e != ERR_OK) return e;
   r = *rp;

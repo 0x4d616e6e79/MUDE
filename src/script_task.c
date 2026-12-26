@@ -76,7 +76,7 @@ void answered(void *ctx, uint64_t tag, session *se, ask_outcome how, const char 
   }
   if (l == &s->tasks || t->state != WAIT_ANSWER) return;
   t->state = WAIT_NONE;
-  if (how == ASK_ANSWERED) t->answer = str_new(p, n);
+  if (how == ASK_ANSWERED) t->answer = str_in(MEM_SESSION, p, n);
   if (how == ASK_CLOSED || (how == ASK_ANSWERED && !t->answer)) { drop_task(s, t); return; }
   make_ready(s, t);
 }
@@ -109,7 +109,20 @@ static script_file *find_command_file(script *s, const char *p, size_t n, int64_
   return best;
 }
 
-typedef struct preparing { script *s; task *t; const script_file *f; const char *p; size_t n; size_t verb; } preparing;
+/* "sou" is south, although it could become southeast. */
+static int verb_direction(const command *c, const char *p, size_t n)
+{
+  const str *best = NULL;
+  unsigned k;
+  if (dir_parse(p, n) != DIR_NONE) return dir_parse(p, n);
+  for (k = 0; k <= c->alias_count; k++) {
+    const str *a = k ? c->aliases[k - 1] : c->name;
+    if (begins(a, p, n) && dir_parse(a->data, a->len) != DIR_NONE && (!best || a->len < best->len)) best = a;
+  }
+  return best ? dir_parse(best->data, best->len) : DIR_NONE;
+}
+
+typedef struct preparing { script *s; task *t; const script_file *f; const char *p; size_t n; size_t verb; const char *small; /* the verb in small letters */ } preparing;
 
 /* Leaves function, character and arguments in the task's coroutine. */
 static int prepare_command(lua_State *L)
@@ -143,7 +156,7 @@ static int prepare_command(lua_State *L)
     while (i < a->n && a->p[i] == ' ') i++;
   }
   lua_setfield(L, args, "words");
-  if (dir == DIR_NONE) dir = dir_parse(a->p, a->verb);
+  if (dir == DIR_NONE) dir = verb_direction(&a->f->cmd, a->small, a->verb);
   if (dir != DIR_NONE) { lua_pushstring(L, dir_name(dir)); lua_setfield(L, args, "dir"); }
   lua_xmove(L, t->co, 3);
   t->nargs = 2;
@@ -204,6 +217,7 @@ static err command_of(script *s, task *t, const char *line, size_t n, int *known
   a.p = line;
   a.n = n;
   a.verb = len;
+  a.small = verb;
   limits_begin(s);
   {
     int top = lua_gettop(s->L);
@@ -901,7 +915,7 @@ static int char_run(lua_State *L)
   if (n == 0) { lua_settop(L, 1); return 1; }
   if (*z == '@') return luaL_error(L, "scripts cannot run administration commands");
   if (n > (size_t)script_of(L)->cfg->v[CFG_INPUT_LINE_MAX]) return luaL_error(L, "the line is too long");
-  line = str_new(z, n);
+  line = str_in(MEM_GENERAL, z, n);
   if (!line) return raise_err(L, ERR_NOMEM, "cannot run it");
   (void)later(L, TASK_LINE, c->by_id.id, term_of(c), LUA_NOREF, line);
   lua_settop(L, 1);

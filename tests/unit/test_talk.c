@@ -215,6 +215,9 @@ static void type_line(game *g, client *a, buffer *all, const char *line, size_t 
     if (line[i] == '$' && strchr(KINDS, line[i + 1])) { k += (size_t)sprintf(text + k, "#%lu", UL(ids[strchr(KINDS, line[++i]) - KINDS])); continue; }
     text[k++] = line[i];
   }
+  settle_log(g);                                           /* nobody types a password faster than that */
+  client_read(a);
+  buf_add(all, a->in.data, a->in.len);
   buf_clear(&a->in);
   client_send(a, text, k);
   SEND(a, "\r\n");
@@ -227,6 +230,7 @@ static void type_line(game *g, client *a, buffer *all, const char *line, size_t 
   }
   buf_add(all, a->in.data, a->in.len);
   buf_add_c(all, '\n');
+  buf_clear(&a->in);
   if (turn == 3000) { fprintf(stderr, "  no end after %.*s: %.*s\n", (int)n, line, (int)all->len, all->data); CHECK(0); }
 }
 
@@ -250,7 +254,17 @@ static void happens(game *g, client *a, client *b, const char *step)
     return;
   }
   if ((v = after(step, "!wait ")) != NULL) { seconds(g, (unsigned)atoi(v)); return; }
-  if ((v = after(step, "!bob ")) != NULL) { client_send(b, v, strlen(v)); SEND(b, "\r\n"); SETTLE(b); rounds(g, 20); return; }
+  if ((v = after(step, "!bob ")) != NULL) {
+    int turn;
+    client_read(b);
+    buf_clear(&b->in);
+    client_send(b, v, strlen(v));
+    SEND(b, "\r\n");
+    SETTLE(b);
+    for (turn = 0; turn < 300 && !client_saw(b, "> "); turn++) { server_round(g->v, 1); client_read(b); }      /* none while Bob is held */
+    rounds(g, 20);                                         /* whoever watches Bob has it as well */
+    return;
+  }
   if ((v = after(step, "!gone ")) != NULL) { (void)sprintf(text, "content/%s", v); CHECK_OK(file_remove(test_path(text))); return; }
   if ((v = after(step, "!file ")) != NULL) { strcpy(text, v); *strchr(text, '=') = 0; write_file(g, text, strchr(v, '=') + 1); return; }
   if ((v = after(step, "!conf ")) != NULL) {
@@ -320,6 +334,8 @@ static void talks(const talk *t, int visitor)
   a.plain = 1;
   for (i = 0; i < 4; i++) ids[i] = meant(&g, KINDS[i]);
   if (visitor) arrive(&g, &x);
+  client_read(who);
+  buf_clear(&who->in);
   buf_init(&all, MEM_GENERAL, 0);
   for (p = t->lines;; p++) {
     char step[500];

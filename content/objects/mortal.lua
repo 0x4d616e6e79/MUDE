@@ -8,7 +8,7 @@ function on_death(self, event)
   local who = self.container
   if who.is_pc then
     who:tell("{red}You have died.{reset}")
-    who:find_one{ object = "hit_points" }.value = 1
+    who:set("hit_points", 1)
     who:move_to(world.location(100, 40, 0))
   else
     for _, item in ipairs(who:find{ tag = "item" }) do

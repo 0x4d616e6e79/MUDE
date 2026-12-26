@@ -64,8 +64,13 @@ $(B)/mudtest: $(CORE) $(TOBJ) $(REPLAY) | $(B)/mud
 $(B)/fuzz_%: tests/fuzz/fuzz_%.c $(CORE) $(FUZZOBJ)
 	$(CC) $(CFLAGS) -fsanitize=fuzzer $(filter %.c %.o,$^) $(LDLIBS) -o $@
 
-$(B)/soak: $(B)/tests/soak/soak.o $(CORE)
+$(B)/soak $(B)/siege: $(B)/%: $(B)/tests/soak/%.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+# Not C90 and only for Linux: it takes the place of functions of the C library.
+$(B)/liar.so: tests/soak/liar.c Makefile
+	@mkdir -p $(@D)
+	$(CC) -std=gnu99 -O2 -g -Wall -Wextra -Werror -fPIC -shared $< -ldl -o $@
 
 $(V)/%.o: third_party/%.c Makefile
 	@mkdir -p $(@D)
@@ -82,7 +87,7 @@ $(B)/%.o: %.c Makefile
 # The fuzzer needs coverage from the core too, so it gets its own build of it.
 FUZZSAN := address,undefined,fuzzer-no-link
 
-.PHONY: test fuzz soak clean
+.PHONY: test fuzz soak siege clean
 .PRECIOUS: $(V)/%.o $(B)/%.o
 test: $(B)/mudtest
 	$< $(ARGS)
@@ -93,6 +98,8 @@ fuzz:
 soak:
 	$(MAKE) MODE=release build/release/mud build/release/soak
 	build/release/soak $(SOAKARGS)
+siege: $(B)/mud $(B)/siege
+	$(B)/siege --server $(B)/mud $(SIEGEARGS)
 clean:
 	rm -rf build
 

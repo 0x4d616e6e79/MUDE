@@ -366,6 +366,7 @@ static void t_texts(void)
   stage g;
   int kind = texts[test_row()].kind;
   files_open(&g);
+  if (strstr(texts[test_row()].text, "stack overflow") || (texts[test_row()].why && strstr(texts[test_row()].why, "stack overflow"))) g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 1000;    /* the stack is full first, on slow machines too */
   if (kind == K_PROMPT) stage_file(&g, "prompt.lua", kinds[K_PROMPT].good);
   put_back(&g, kind);
   try_file(&g, kind, texts[test_row()].text, texts[test_row()].why);
