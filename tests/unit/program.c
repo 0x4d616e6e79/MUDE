@@ -168,6 +168,7 @@ void program_try(stage *g, buffer *code, unsigned lines, int cut, int at_end, in
   const int64_t usual = g->cfg.v[CFG_SCRIPT_COMMAND_INSTR], handler = g->cfg.v[CFG_SCRIPT_HANDLER_INSTR];
   const char *said;
   uint64_t began;
+  int wrong, pages;
   buf_init(&before, MEM_GENERAL, 0);
   buf_init(&after, MEM_GENERAL, 0);
   buf_clear(code);
@@ -181,16 +182,21 @@ void program_try(stage *g, buffer *code, unsigned lines, int cut, int at_end, in
   g->cfg.v[CFG_SCRIPT_HANDLER_INSTR] = g->cfg.v[CFG_SCRIPT_COMMAND_INSTR] / 4 + 1;
   began = time_mono_ms();
   said = stage_run(g, code->data);
-  if (strstr(said, "Enter for more")) said = type(g, "q");
+  wrong = strstr(said, "wrong") != NULL;
+  for (pages = 0; strstr(said, "Enter for more"); pages++) {        /* the answer may be on the last page */
+    is_text(said, code->data);
+    said = type(g, pages < 300 ? "" : "q");
+    if (strstr(said, "wrong")) wrong = 1;
+  }
   if (time_mono_ms() - began > 5000) { fprintf(stderr, "%s\n  took %lu ms\n", code->data, UL(time_mono_ms() - began)); CHECK(0); }
   if (strstr(said, "commands/go.lua:")) { fprintf(stderr, "%s\n  %s\n", code->data, said); CHECK(0); }     /* it does not load */
   is_text(said, code->data);
-  if (strstr(said, "wrong")) {
+  if (wrong) {
     if (!tasks) {
       world_dump(&g->w, 1, &after);
       if (!same_dump(&before, &after)) { fprintf(stderr, "%s\n  after a failure\n", code->data); script_said(); CHECK(0); }
     }
-  } else if (at_end && !tasks) { fprintf(stderr, "%s\n  did not fail: %s\n", code->data, said); CHECK(0); }
+  } else if (at_end && !tasks && pages <= 300) { fprintf(stderr, "%s\n  did not fail: %s\n", code->data, said); CHECK(0); }
   check_whole(&g->w, code->data);
   ticks(g, 1 + (unsigned)chosen(10));
   is_text(seen_by(g, ALICE), code->data);

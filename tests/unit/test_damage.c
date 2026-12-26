@@ -295,6 +295,82 @@ static void t_changes(void)
   survive(&g, changes[test_row()].sql, changes[test_row()].berta_plays);
 }
 
+/* Exactly where good ends and bad begins. Without a name the server must not
+ * start and has to say want. With one, that player signs in and goes on as the
+ * character, and sees want. */
+#define NOTHING_SET "INSERT OR REPLACE INTO settings VALUES"
+#define NO_SETTINGS "the settings of the server cannot be read: corrupt data\nput a backup in its place, or repair the tables settings and bans with the sqlite3 program\n"
+#define NO_COUNTERS "the counters of the world cannot be read: corrupt data\nput a backup in its place, or repair next_id and world_time_ms in the table meta with the sqlite3 program\n"
+#define NO_OBJECTS "the list of objects cannot be read: corrupt data\nput a backup in its place, or repair the table objects with the sqlite3 program\n"
+#define NO_BODY "This character, or the place where it is, cannot be read at the moment."
+#define A_BAN(range) "UPDATE bans SET range = '" range "'"
+static const struct { const char *sql, *who, *want; } verdicts[] = {
+  { NOTHING_SET "('motd', printf('%.1000c', 'x'))", "berta", "xxx" }, { NOTHING_SET "('motd', printf('%.1001c', 'x'))", NULL, NO_SETTINGS }, { NOTHING_SET "('motd', zeroblob(1001))", NULL, NO_SETTINGS },
+  { NOTHING_SET "('motd', '')", "berta", "> " }, { NOTHING_SET "('maintenance', printf('%.1000c', 'x'))", "berta", "> " }, { NOTHING_SET "('maintenance', printf('%.1001c', 'x'))", NULL, NO_SETTINGS },
+  { NOTHING_SET "('motto', printf('%.1001c', 'x'))", "berta", "> " },
+  { A_BAN(""), NULL, NO_SETTINGS }, { A_BAN("x"), NULL, NO_SETTINGS }, { A_BAN("1.2.3"), NULL, NO_SETTINGS }, { A_BAN("1.2.3.4/33"), NULL, NO_SETTINGS }, { A_BAN("1.2.3.4/32"), "berta", "> " },
+  { A_BAN("1.2.3.4/-1"), NULL, NO_SETTINGS }, { A_BAN("1.2.3.256"), NULL, NO_SETTINGS }, { A_BAN("::1/129"), NULL, NO_SETTINGS }, { A_BAN("::1/128"), "berta", "> " }, { A_BAN("1.2.3.4 "), NULL, NO_SETTINGS },
+  { "UPDATE bans SET range = CAST(x'312e322e332e3400' AS TEXT)", NULL, NO_SETTINGS }, { "UPDATE bans SET reason = printf('%.5000c', 'x'), created_by = printf('%.5000c', 'x')", "berta", "> " },
+  { "UPDATE meta SET value = 999 WHERE key = 'next_id'", NULL, NO_COUNTERS }, { "UPDATE meta SET value = 1000 WHERE key = 'next_id'", NULL, NO_COUNTERS },
+  { "UPDATE meta SET value = 2305843009213693952 WHERE key = 'next_id'", "berta", "> " }, { "UPDATE meta SET value = 2305843009213693953 WHERE key = 'next_id'", NULL, NO_COUNTERS },
+  { "UPDATE meta SET value = (SELECT max(container_id) FROM containers) WHERE key = 'next_id'", NULL, NO_COUNTERS }, { "UPDATE meta SET value = (SELECT max(container_id) + 100 FROM containers) WHERE key = 'next_id'", "berta", "> " },
+  { "UPDATE meta SET value = 0 WHERE key = 'world_time_ms'", NULL, NO_COUNTERS }, { "UPDATE meta SET value = 1 WHERE key = 'world_time_ms'", "berta", "> " },
+  { "UPDATE meta SET value = 2305843009213693952 WHERE key = 'world_time_ms'", "berta", "> " }, { "UPDATE meta SET value = 2305843009213693953 WHERE key = 'world_time_ms'", NULL, NO_COUNTERS },
+  { "DELETE FROM meta WHERE key = 'next_id'", NULL, NO_COUNTERS }, { "DELETE FROM meta WHERE key = 'world_time_ms'", NULL, NO_COUNTERS },
+  { "UPDATE meta SET key = 'next_ie' WHERE key = 'next_id'", NULL, NO_COUNTERS }, { "UPDATE meta SET key = 'world_time_mt' WHERE key = 'world_time_ms'", NULL, NO_COUNTERS },
+  { "UPDATE objects SET obj_id = 0 WHERE name = 'coin'", NULL, NO_OBJECTS }, { "UPDATE objects SET obj_id = -1 WHERE name = 'coin'", NULL, NO_OBJECTS }, { "UPDATE objects SET obj_id = 4294967295 WHERE name = 'coin'", NULL, NO_OBJECTS },
+  { "INSERT INTO objects(obj_id, name) VALUES(4294967294, 'last')", "berta", "> " }, { "INSERT INTO objects(obj_id, name) VALUES(4294967295, 'last')", NULL, NO_OBJECTS },
+  { "UPDATE objects SET ref_total = -1 WHERE name = 'coin'", NULL, NO_OBJECTS }, { "INSERT INTO objects(obj_id, name) VALUES(500, '')", NULL, NO_OBJECTS }, { "INSERT INTO objects(obj_id, name) VALUES(500, 'A thing')", NULL, NO_OBJECTS },
+  { "UPDATE objects SET name = 'other' WHERE obj_id = 1", NULL, NO_OBJECTS }, { "UPDATE objects SET obj_id = 500 WHERE obj_id = 1", NULL, NO_OBJECTS }, { "DELETE FROM objects WHERE obj_id = 1", "berta", "> " },
+  { "DELETE FROM objects", NULL, NO_OBJECTS },
+  { "DELETE FROM meta WHERE key = 'schema_version'", NULL, "the database does not say which version it is\n" }, { "UPDATE meta SET value = 0 WHERE key = 'schema_version'", NULL, "the database does not say which version it is\n" },
+  { "UPDATE meta SET value = value + 1 WHERE key = 'schema_version'", NULL, "newer" }, { "PRAGMA application_id = 5", NULL, "mud.db" },
+  { "UPDATE containers SET data = NULL WHERE " BODY, NULL, "the database is damaged: NULL value in containers.data\nput a backup in the place of " }, { "UPDATE containers SET data = x'00' WHERE " BODY, "anna", NO_BODY }, { "UPDATE containers SET kind = 2 WHERE " BODY, "anna", NO_BODY },
+  { "UPDATE containers SET kind = 0 WHERE " BODY, "anna", NO_BODY }, { "UPDATE containers SET owner_ref = 5 WHERE " BODY, "anna", NO_BODY }, { "DELETE FROM containers WHERE " BODY, "anna", NO_BODY },
+  { "UPDATE containers SET data = (SELECT data FROM containers WHERE container_id = 1) WHERE " BODY, "anna", NO_BODY }, { "UPDATE containers SET data = (SELECT data FROM containers WHERE container_id = 1) WHERE " BODY, "berta", "> " },
+  { "UPDATE characters SET x = 8388608 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET x = -8388609 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET x = 8388607 WHERE " ANNA, "anna", "> " }, { "UPDATE characters SET x = -8388608 WHERE " ANNA, "anna", "> " },
+  { "UPDATE characters SET y = 8388608 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET y = -8388608 WHERE " ANNA, "anna", "> " }, { "UPDATE characters SET z = 8192 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET z = 8191 WHERE " ANNA, "anna", "> " },
+  { "UPDATE characters SET z = -8193 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET z = -8192 WHERE " ANNA, "anna", "> " }, { "UPDATE characters SET y = 4294967296 WHERE " ANNA, "anna", NO_BODY }, { "UPDATE characters SET container_id = 0 WHERE " ANNA, "anna", NO_BODY },
+  { "UPDATE chunks SET data = x'00' WHERE cx = 0", "anna", NO_BODY }, { "UPDATE chunks SET data = x'00' WHERE cx = 0", "berta", "> " }, { "UPDATE chunks SET data = (SELECT data FROM chunks ORDER BY cx DESC LIMIT 1) WHERE cx = 0", "anna", NO_BODY },
+  { "UPDATE accounts SET pass_hash = 'x' WHERE " ANNA, "anna", "That does not work at the moment. Please try again later." }
+};
+
+static void t_verdicts(void)
+{
+  const char *sql = verdicts[test_row()].sql, *who = verdicts[test_row()].who, *want = verdicts[test_row()].want;
+  game g;
+  client c;
+  err e;
+  prepare(&g);
+  fprintf(stderr, "  %s\n", sql);
+  if (!damage(&g, sql, strstr(sql, "NULL") != NULL) && strncmp(sql, "PRAGMA", 6) != 0) { fprintf(stderr, "  it changed nothing\n"); CHECK(0); }
+  g.v = NULL;
+  buf_init(&g.why, MEM_GENERAL, 0);
+  e = game_open(&g);
+  buf_add_c(&g.why, 0);
+  if (!who) {
+    fprintf(stderr, "  %s: %s\n", err_text(e), g.why.data);
+    CHECK(e != ERR_OK);
+    CHECK(strstr(g.why.data, want) != NULL);
+  } else {
+    if (e != ERR_OK) fprintf(stderr, "  %s: %s\n", err_text(e), g.why.data);
+    CHECK_OK(e);
+    if (want[0] == 'T' && want[2] == 'a') {
+      arrive(&g, &c);
+      expect(&g, &c, who, "Password: ");
+      expect(&g, &c, PASS, want);
+    } else {
+      sign_in(&g, &c, who);
+      if (want[0] == 'x') CHECK(client_saw(&c, want)); else expect(&g, &c, "1", want);
+    }
+    client_close(&c);
+    settle(&g);
+    server_close(g.v);
+  }
+  log_close();
+  buf_free(&g.why);
+}
+
 /* The files themselves ------------------------------------------------------ */
 
 static void side(const game *g, const char *name, char *out) { (void)snprintf(out, PATH_TEXT_MAX, "%s/%s", g->cfg.var_dir, name); }
@@ -363,6 +439,7 @@ static void t_complete(void)
 }
 
 const test_case suite_damage[] = {
+  { "verdicts", t_verdicts, T_ROWS(ARRAY_LEN(verdicts)) },
   { "complete", t_complete, 0 },
   { "columns", t_columns, T_ROWS(ARRAY_LEN(columns) * ARRAY_LEN(values)) },
   { "changes", t_changes, T_ROWS(ARRAY_LEN(changes)) },
