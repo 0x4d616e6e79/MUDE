@@ -1,16 +1,68 @@
 # Running the server
 
-1. `make -j MODE=release`, then copy `build/release/mud` and `content/` to a directory of
-   its own, such as `/srv/mud`. The server writes only to `var/` below it. Whoever gives the
-   program to others gives them `LICENSE`, `third_party/lua/LICENSE` and the source as well.
-2. Settings go in `mud.conf.lua` beside them; the one in the top directory shows all of
-   them. Without the file, all have their defaults.
-   `mud --check-config` and `mud --check-content` tell what is wrong with either. The
-   second loads every script and tries every map.
-3. `mud --make-admin <name>` makes the first admin and prints a password for one sign-in.
-   Run it as the user the server runs as, while the server is stopped.
-4. Start it with `mud.service` (systemd) or `mud.plist` (launchd). Both start it again after
-   a crash and after `@restart`, but not after `@shutdown`.
+The server needs one directory of its own, here `/srv/mud`, and a user of its own, here `mud`.
+It writes only to `var/` in that directory.
+
+## Installing it on Linux
+
+Build it where the source is:
+
+```sh
+make -j MODE=release
+```
+
+Then, as root and still in that directory:
+
+```sh
+useradd --system --home-dir /srv/mud --shell /usr/sbin/nologin mud
+mkdir -p /srv/mud
+cp -r build/release/mud mud.conf.lua content /srv/mud/
+install -d -o mud -g mud -m 700 /srv/mud/var
+cd /srv/mud
+./mud --check-config
+./mud --check-content
+```
+
+The last two tell what is wrong with the settings and with the game. The second loads every
+script and tries every map. `mud.conf.lua` shows all settings with their defaults.
+
+Make the first admin while the server does not run. This prints a password for one sign-in:
+
+```sh
+runuser -u mud -- ./mud --make-admin yourname
+```
+
+Copy `setup/mud.service` to `/etc/systemd/system/`, and start it:
+
+```sh
+systemctl daemon-reload
+systemctl enable --now mud
+systemctl status mud
+```
+
+It starts again after a crash and after `@restart`, but not after `@shutdown`. What it has to
+say is in `var/log` and in `journalctl -u mud`. On macOS, `mud.plist` does the same for
+launchd; how to load it stands at its top.
+
+Now `telnet localhost 4000` on that machine shows the game. Sign in with the name and the
+password from above.
+
+Whoever gives the program to others gives them `LICENSE`, `third_party/lua/LICENSE` and the
+source as well.
+
+## TLS
+
+Install stunnel (`apt-get install stunnel4` on Debian and Ubuntu) and get a certificate for
+the name of the machine, from Let's Encrypt for example. Copy `setup/stunnel.conf` to
+`/etc/stunnel/mud.conf`, write the paths of the certificate and its key into it, and start it:
+
+```sh
+systemctl enable --now stunnel@mud
+openssl s_client -quiet -connect localhost:4002
+```
+
+The second shows the game if everything is right. `systemctl restart stunnel@mud` after each
+new certificate; players who came through it are disconnected and can sign in again.
 
 ## Ports
 
