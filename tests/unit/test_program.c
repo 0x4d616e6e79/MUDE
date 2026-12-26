@@ -91,6 +91,7 @@ static int says(run *r, const char *z)
   return strstr(r->said.data, z) != NULL;
 }
 
+/* What was read before the end may lack the last words, so it is read again. */
 static int has_ended(run *r)
 {
   int status = 0;
@@ -98,6 +99,7 @@ static int has_ended(run *r)
   if (waitpid(r->pid, &status, WNOHANG) != r->pid) return 0;
   r->ended = 1;
   r->code = WIFEXITED(status) ? WEXITSTATUS(status) : 1000 + WTERMSIG(status);
+  (void)says(r, "");
   return 1;
 }
 
