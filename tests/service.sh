@@ -17,7 +17,7 @@ case $(uname) in
     begin() { systemctl start mud; }
     halt() { systemctl stop mud; }
     as_mud() { runuser -u mud -- "$@"; }
-    more() { systemctl status mud; journalctl -u mud --no-pager | tail -40; } ;;
+    more() { systemctl status mud; journalctl -u mud -u "stunnel@mud" --no-pager | tail -60; } ;;
   Darwin)
     title="## Installing it on macOS" dir=/usr/local/mud
     pid() { launchctl print system/mud 2>/dev/null | awk '/^[ \t]*pid = /{ print $3; n = 1 } END { if (!n) print 0 }'; }
@@ -101,6 +101,8 @@ if [ "$(uname)" = Linux ]; then
   sed -e 's|^cert = .*|cert = /etc/stunnel/mud.crt|' -e 's|^key = .*|key = /etc/stunnel/mud.key|' setup/stunnel.conf > /etc/stunnel/mud.conf
   [ -e /proc/net/if_inet6 ] || sed -i 's|^accept = .*|accept = 4002|' /etc/stunnel/mud.conf
   systemctl enable --now stunnel@mud
+  i=0
+  until nc -z localhost 4002 2>/dev/null; do i=$((i + 1)); [ "$i" -lt 30 ] || fail "stunnel does not listen"; sleep 1; done
   client="openssl s_client -quiet -connect localhost:4002"
   play yourname "$secret" 1 @who
   saw "Yourname *Hero *playing *127.0.0.1" "TLS"
