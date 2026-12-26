@@ -46,6 +46,11 @@ static void t_readme(void)
   buf_clear(&b.in);
   expect(&g, &a, "hug rat", "You hug the rat.");
   CHECK(!client_saw(&a, "Boss hugs") && wait_for(&g, &b, "Boss hugs the rat."));
+  expect(&g, &a, "hug ANNA", "You hug Anna.");
+  CHECK(wait_for(&g, &b, "Boss hugs Anna."));
+  expect(&g, &a, "hug boss", "There is nobody like that here.");
+  expect(&g, &a, "hug", "There is nobody like that here.");
+  expect(&g, &a, "hug {red}", "There is nobody like that here.");
   buf_clear(&b.in);
   seconds(&g, 61);
   CHECK(wait_for(&g, &b, "The lantern flickers."));

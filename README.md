@@ -46,13 +46,20 @@ lists what admins can do. How to run it for others, with TLS, a supervisor and b
 
 ```lua
 -- content/commands/hug.lua
-command { help = "Hug somebody" }
+command { help = "Hug somebody near you: hug innkeeper" }
 
 function cmd_hug(pc, args)
-  local who = pc.location:find_one{ tag = "creature", name = args.text }
-  if not who then pc:tell("{dim}There is nobody like that here.{/}") return end
-  pc:tell("You hug the {bold}" .. who.name .. "{/}.")
-  pc.location:tell(pc.name .. " hugs the " .. who.name .. ".", pc)
+  for _, place in ipairs(world.locations_in_range(pc, 1)) do
+    for _, who in ipairs(place:characters()) do
+      if who ~= pc and who.name:lower() == args.text:lower() then
+        local name = who.is_pc and who.name or "the " .. who.name
+        pc:tell("You hug {bold}" .. name .. "{/}.")
+        place:tell(pc.name .. " hugs " .. name .. ".", pc)
+        return
+      end
+    end
+  end
+  pc:tell("{dim}There is nobody like that here.{/}")
 end
 ```
 
