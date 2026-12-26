@@ -1839,7 +1839,7 @@ static void t_sweep_server(void)
 static void t_sweep_world(void)
 {
   static const char *const lines[][2] = {
-    { "@spawn purse here", "Done." }, { "@look", "purse" }, { "@goto 1 0 0", "Done." }, { "@terrain set floor", "Done." }, { "@map import m", "Type yes" }, { "yes", "terrain changed: 0" }, { "@object show bag", "holds" },
+    { "@spawn purse here", "Done." }, { "@look", "purse" }, { "@goto 1 0 0", "Done." }, { "@object clear purse", "Type yes" }, { "yes", "none is left" }, { "@spawn purse here", "Done." }, { "@terrain set floor", "Done." }, { "@map import m", "Type yes" }, { "yes", "terrain changed: 0" }, { "@object show bag", "holds" },
     { "@object find coin", "In the whole world" }, { "@chunk show", "Fullest" }, { "@script reload all", "The new version" }, { "@script check commands/look.lua", "No problems" },
     { "@script disable commands/more.lua", "Type yes" }, { "yes", "Done." }, { "@script enable commands/more.lua", "Type yes" }, { "yes", "Done." }, { "@script trace me 5", "you see every" }
   };
@@ -1854,7 +1854,7 @@ static void t_saving_fails(void)
     "@account create gus", "@account lock anna 1h", "@account unlock carl", "@account mute anna 1h", "@account password anna", "@account level anna admin",
     "@account rename anna eve", "@account delete anna", "@account note anna Something", "@char rename anna eve", "@char move anna 1 0 0", "@char give anna coin 5",
     "@char delete anna", "@ban add 192.0.2.0/24 1h", "@maintenance on", "@motd set Hello", "@motd clear", "@spawn coin 5", "@terrain set floor", "@region set coin",
-    "@goto 1 0 0", "@map import m", "@script reload all"
+    "@goto 1 0 0", "@map import m", "@script reload all", "@object clear purse"
   };
   static const char *const work[][2] = {
     { "@status", "saving fails" }, { "@save", "" }, { "@who", "Anna" }, { "@account list", "Anna" }, { "@account show anna", "Anna" }, { "@char show anna", "coin" }, { "@config get db.save_ms", "db.save_ms" },
@@ -1872,6 +1872,7 @@ static void t_saving_fails(void)
   plays(&g, &b, "anna");
   boss_plays(&g, &a, "boss");
   say_yes(&g, &a, "@account lock carl forever", "Carl", "Done");
+  expect(&g, &a, "@spawn purse here", "Done.");
   settle(&g);
   (void)ask_db(&g, "CREATE TRIGGER no_save BEFORE UPDATE ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
   (void)ask_db(&g, "CREATE TRIGGER no_save_2 BEFORE INSERT ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
