@@ -9,5 +9,5 @@ local things = use("lib/things")
 function cmd_north(pc, args)
   local allowed = pc:act{ action = "move", distance = 1, direction = args.dir, filter = { "door" } }
   if not allowed then return end
-  if pc:step(args.dir) then things.look(pc) else pc:tell("You cannot go that way.") end
+  if things.step(pc, args.dir) then things.look(pc) else pc:tell("You cannot go that way.") end
 end

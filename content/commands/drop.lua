@@ -9,6 +9,7 @@ local function drop(pc, item)
   item.wielded = nil
   item:move_to(pc.location)
   pc:tell("You drop " .. what .. ".")
+  things.shown(pc, "drops " .. what .. ".")
 end
 
 function cmd_drop(pc, args)

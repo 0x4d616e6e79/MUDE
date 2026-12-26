@@ -10,6 +10,7 @@ function cmd_open(pc, args)
     if not pc:act{ action = "open", target = it } then return end
     it.closed = false
     pc:tell("You open the " .. it.name .. ". Inside: " .. (things.names(it.contents) or "nothing") .. ".")
+    if it.container == pc.location then things.shown(pc, "opens the " .. it.name .. ".") end
   elseif args.dir then
     if things.door(pc, args.dir) then pc:act{ action = "open", distance = 1, direction = args.dir, filter = { "door" } } end
   else

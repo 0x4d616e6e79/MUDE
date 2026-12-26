@@ -10,6 +10,7 @@ local function take(pc, item, box)
   local what = things.some(item)
   item:move_to(pc)
   pc:tell("You take " .. what .. ".")
+  things.shown(pc, "takes " .. what .. ".")
 end
 
 function cmd_get(pc, args)

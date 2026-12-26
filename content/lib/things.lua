@@ -67,6 +67,20 @@ function aloud(place, words, except)
   end
 end
 
+-- Tells those who stand at the same place what somebody does.
+function shown(pc, words)
+  pc.location:tell("{bright_cyan}" .. pc.name .. "{/} " .. words, pc)
+end
+
+-- A step, and everybody at both ends of it sees it. False if something is in the way.
+function step(pc, dir)
+  local here = pc.location
+  if not pc:step(dir) then return false end
+  here:tell("{bright_cyan}" .. pc.name .. "{/} goes " .. dir .. ".", pc)
+  shown(pc, "arrives.")
+  return true
+end
+
 -- Whether there is a door next to somebody. If not, that is said.
 function door(pc, dir)
   local place = pc.location:neighbor(dir)

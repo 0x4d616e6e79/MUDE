@@ -571,11 +571,13 @@ end
 -- commands/move.lua
 command { aliases = { "go", "walk" }, help = "Take one step without looking around: go north" }
 
+local things = use("lib/things")
+
 function cmd_move(pc, args)
   if not args.dir then pc:tell("Which way?") return end
   if pc:act{ action = "move", distance = 1,
              direction = args.dir, filter = { "door" } } then
-    pc:step(args.dir)
+    things.step(pc, args.dir)            -- pc:step(), and whoever stands there sees it
   end
 end
 ```
@@ -643,6 +645,7 @@ function cmd_attack(pc, args)
   local damage = random(1, weapon and weapon.damage or 2)
   local hp = foe.contents:find_one{ object = "hit_points" }
   pc:tell("You hit the " .. foe.name .. " for " .. damage .. ".")
+  pc.location:tell(pc.name .. " hits the " .. foe.name .. ".", pc)
   if hp then hp.value = hp.value - damage end
 end
 ```
