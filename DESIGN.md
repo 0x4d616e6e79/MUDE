@@ -551,7 +551,7 @@ end
 
 ```lua
 -- objects/secret_door.lua
-object { id = "secret_door", name = "brick wall", tags = { "wall" }, glyph = "#",
+object { id = "secret_door", name = "brick wall", tags = { "wall" }, glyph = "#", color = "#a05040",
          blocks_move = true, blocks_actions = true, difficulty = 12 }
 
 listen { activity = "search", actor = "pc", handler = "on_search" }

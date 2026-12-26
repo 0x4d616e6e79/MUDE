@@ -395,6 +395,26 @@ static void t_trade(void)
   game_close(&g);
 }
 
+/* A door that nobody has found looks like the wall around it, on any terminal and
+ * to those who have the map read to them. */
+static void t_secret(void)
+{
+  static const char *const keys[] = { "name", "glyph", "color", "blocks_move", "blocks_actions" };
+  game g;
+  size_t i;
+  const object *wall, *door;
+  real_game(&g, 0);
+  CHECK_OK(game_open(&g));
+  wall = object_find(server_world(g.v), "brick_wall", 10);
+  door = object_find(server_world(g.v), "secret_door", 11);
+  CHECK(wall && door && wall->def.tags == door->def.tags);
+  for (i = 0; i < ARRAY_LEN(keys); i++) {
+    const value *a = vtable_get(wall->def.base, keys[i], strlen(keys[i])), *b = vtable_get(door->def.base, keys[i], strlen(keys[i]));
+    if (!a || !b || !val_equal(a, b)) { fprintf(stderr, "  %s\n", keys[i]); CHECK(0); }
+  }
+  game_close(&g);
+}
+
 /* BUILDING.md: the files that it shows, and what is typed there and answered. */
 static void t_guide(void)
 {
@@ -470,6 +490,7 @@ static void t_guide(void)
 const test_case suite_real[] = {
   { "story", t_story, T_PLAIN },
   { "trade", t_trade, T_ROWS(12) },
+  { "secret", t_secret, T_PLAIN },
   { "guide", t_guide, T_PLAIN },
   { "crowded", t_crowded, T_ROWS(ARRAY_LEN(fills)) },
   { "words", t_words, T_ROWS(ARRAY_LEN(after)) },
