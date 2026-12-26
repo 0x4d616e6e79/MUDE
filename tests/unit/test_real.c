@@ -487,7 +487,69 @@ static void t_guide(void)
   game_close(&g);
 }
 
+/* What people in the same place see of each other, and nobody else. */
+static void t_company(void)
+{
+  static const char *const deeds[][3] = {                  /* what one types, what the other one sees, and what must not be seen */
+    { "drop 2 coins", "Anna drops 2 silver coins.", "You drop" }, { "get coins", "Anna takes", "You take" }, { "take 99 coins", "Anna takes", "99" }, { "drop nothing", "", "Anna drops" }, { "get dragon", "", "Anna takes" },
+    { "drop -1 coins", "", "Anna drops" }, { "drop {red}", "", "Anna" }, { "south", "", "Anna goes north" }, { "look", "", "Anna" }, { "inventory", "", "Anna" }
+  };
+  static const char *const helps[][2] = {
+    { "help take", "Or type: " }, { "help kill", "attack" }, { "help n", "north" }, { "help ATTACK", "attack" }, { "help shut", "close" }, { "help commands", "help" }, { "help dragon", "There is no such command" },
+    { "help %s%n", "There is no such command" }, { "help {red}", "There is no such command" }, { "help [", "There is no such command" }, { "help get drop", "There is no such command" }
+  };
+  static const char *const ways[] = { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" };
+  game g;
+  client a, b;
+  size_t i;
+  int moved = 0;
+  real_game(&g, 0);
+  CHECK_OK(game_open(&g));
+  join(&g, &a, "1", "anna");
+  join(&g, &b, "2", "bert");
+  for (i = 0; i < ARRAY_LEN(helps); i++) { expect(&g, &a, helps[i][0], helps[i][1]); CHECK(!client_saw(&a, OOPS)); seconds(&g, 1); }
+  for (i = 0; i < ARRAY_LEN(deeds); i++) {
+    if (strcmp(deeds[i][0], "south") == 0) continue;
+    client_read(&b);
+    buf_clear(&b.in);
+    types(&g, &a, deeds[i][0]);
+    seconds(&g, 1);
+    client_read(&b);
+    if (!client_saw(&b, deeds[i][1]) || client_saw(&b, deeds[i][2])) { fprintf(stderr, "  %s: %.*s\n", deeds[i][0], (int)b.in.len, b.in.data); CHECK(0); }
+  }
+  /* There and back, whatever is in the way. */
+  for (i = 0; i < ARRAY_LEN(ways); i++) {
+    location from = player(&g, "anna")->at, to;
+    char want[80];
+    client_read(&b);
+    buf_clear(&b.in);
+    types(&g, &a, ways[i]);
+    seconds(&g, 1);
+    client_read(&b);
+    to = player(&g, "anna")->at;
+    (void)sprintf(want, "Anna goes %s.", ways[i]);
+    if (from.x == to.x && from.y == to.y && from.z == to.z) { CHECK(!client_saw(&b, "Anna goes") && !client_saw(&b, "arrives")); continue; }
+    CHECK(client_saw(&b, want) && !client_saw(&b, "Anna arrives."));
+    buf_clear(&b.in);
+    types(&g, &a, "drop 1 coin");
+    seconds(&g, 1);
+    client_read(&b);
+    CHECK(!client_saw(&b, "Anna"));                        /* that is another place */
+    types(&g, &a, "get coin");
+    types(&g, &a, ways[(i + 4) % 8]);
+    seconds(&g, 1);
+    client_read(&b);
+    CHECK(client_saw(&b, "Anna arrives."));
+    moved++;
+  }
+  CHECK(moved > 0);
+  client_close(&a);
+  client_close(&b);
+  game_close(&g);
+}
+
 const test_case suite_real[] = {
+  { "company", t_company, T_PLAIN },
   { "story", t_story, T_PLAIN },
   { "trade", t_trade, T_ROWS(12) },
   { "secret", t_secret, T_PLAIN },

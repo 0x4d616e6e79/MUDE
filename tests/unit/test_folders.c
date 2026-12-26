@@ -498,7 +498,7 @@ static void t_folder_goes(void)
   stage_file(&g, paths_in[place], good_text(place, paths_in[place]));
   CHECK_OK(load_all(&g, place));
   (void)snprintf(folder, sizeof folder, "%s/a", places[place]);
-  (void)snprintf(away, sizeof away, "%s", at("away"));
+  (void)snprintf(away, sizeof away, "%s", test_path("away"));
   CHECK(rename(at(folder), away) == 0);
   switch (kind) {
     case 0: break;
@@ -515,6 +515,79 @@ static void t_folder_goes(void)
   CHECK_OK(load_all(&g, place));
   found(&g, place, "a/x.lua", 1);
   stage_close(&g);
+}
+
+/* What nothing loads is most likely a mistake, and a silent one. */
+static const struct { const char *path; int named; } strays[] = {
+  { "help.lua", 1 }, { "charge.lua", 1 }, { "Chargen.lua", 1 }, { "prompt2.lua", 1 }, { "coin.lua", 1 }, { "command/x.lua", 1 }, { "object/x.lua", 1 }, { "Objects2/a/b/c/x.lua", 1 }, { "map/x.lua", 1 },
+  { "scripts/x.lua", 1 }, { "a b/x.lua", 1 }, { "%s%n/x.lua", 1 }, { "{red}/x.lua", 1 }, { "objects.lua/x.lua", 1 }, { "chargen/chargen.lua", 1 }, { "maps2/prompt.lua", 1 }, { LONG_64 ".lua", 1 }, { LONG_64 "/" LONG_64 "/x.lua", 1 },
+  { "notes.txt", 0 }, { "notes.lua.txt", 0 }, { "docs/readme.md", 0 }, { "docs/a/b/plan.txt", 0 }, { ".git/x.lua", 0 }, { ".x.lua", 0 }, { ".lua", 0 }, { "docs/.x.lua", 0 }, { "docs/.git/x.lua", 0 }, { "x.lua/notes.txt", 0 }, { "maps/readme.txt", 0 }
+};
+
+static void t_strays(void)
+{
+  const char *path = strays[test_row()].path;
+  game g;
+  err e;
+  char *z;
+  bag_content(&g);
+  {
+    char full[300];
+    (void)snprintf(full, sizeof full, "content/%s", path);
+    leave(full);
+    CHECK(file_exists(test_path(full)));
+  }
+  e = game_open(&g);
+  if (!strays[test_row()].named) { CHECK_OK(e); game_close(&g); return; }
+  CHECK(e != ERR_OK);
+  buf_add_c(&g.why, 0);
+  for (z = g.why.data; *z; z++) CHECK((unsigned char)*z >= 32 || *z == '\n');
+  CHECK_SEES(g.why.data, path);
+  CHECK_SEES(g.why.data, "nothing loads this file");
+  buf_free(&g.why);
+}
+
+/* So many of them, and folders that never end or cannot be read. */
+static void t_stray_storm(void)
+{
+  game g;
+  int i;
+  char path[80];
+  bag_content(&g);
+  switch (test_row()) {
+    case 0: for (i = 0; i < 3000; i++) { (void)sprintf(path, "content/x%d.lua", i); leave(path); } break;
+    case 1: for (i = 0; i < 300; i++) { (void)sprintf(path, "content/f%d/x.lua", i); leave(path); } break;
+    case 2: CHECK_OK(dir_make(at("docs"))); CHECK(symlink(".", at("docs/again")) == 0); break;
+    case 3: CHECK_OK(dir_make(at("docs"))); CHECK(symlink("..", at("docs/up")) == 0); break;
+    case 4: CHECK(mkfifo(at("pipe.lua"), 0600) == 0); CHECK_OK(dir_make(at("docs"))); CHECK(mkfifo(at("docs/pipe.lua"), 0600) == 0); break;
+    case 5: CHECK(symlink("nowhere.lua", at("gone.lua")) == 0); CHECK(symlink("nowhere", at("docs")) == 0); break;
+    case 6: CHECK_OK(dir_make(at("maps"))); CHECK(symlink("maps", at("karten")) == 0); break;
+    default: CHECK(symlink("objects", at("things")) == 0); break;
+  }
+  if (game_open(&g) == ERR_OK) { CHECK(test_row() == 4 || test_row() == 5); game_close(&g); return; }
+  CHECK(test_row() < 4 || test_row() > 5);
+  CHECK(g.why.len > 0 && g.why.len < 10000);
+  buf_free(&g.why);
+}
+
+/* They are found when everything is loaded again, too, and what runs goes on. */
+static void t_stray_later(void)
+{
+  game g;
+  client a;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  leave("content/command/fly.lua");
+  expect(&g, &a, "@script reload all", "command/fly.lua");
+  CHECK(client_saw(&a, "nothing loads this file"));
+  expect(&g, &a, "count", "coins 3");
+  expect(&g, &a, "@script reload commands/count.lua", "is running");
+  hide("command/fly.lua");
+  expect(&g, &a, "@script reload all", "is running");
+  expect(&g, &a, "count", "coins 3");
+  client_close(&a);
+  game_close(&g);
 }
 
 static void t_load_sweep(void)
@@ -1028,6 +1101,9 @@ const test_case suite_folders[] = {
   { "moved_lib", t_moved_lib, 0 },
   { "attacks", t_attacks, T_ROWS(ARRAY_LEN(attacks) * 2) },
   { "folder_goes", t_folder_goes, T_ROWS(3 * 5) },
+  { "strays", t_strays, T_ROWS(ARRAY_LEN(strays)) },
+  { "stray_storm", t_stray_storm, T_ROWS(8) },
+  { "stray_later", t_stray_later, 0 },
   { "load_sweep", t_load_sweep, T_SWEEP },
   { "try", t_try, T_ROWS(ARRAY_LEN(maps)) },
   { "try_many", t_try_many, 0 },

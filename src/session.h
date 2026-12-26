@@ -51,7 +51,7 @@ typedef struct session {
   buffer out;
 
   term_caps caps;                  /* what the client reported, then the player's choices */
-  int set_colors, set_utf8, set_reader, set_map, set_width;   /* -1 = as reported */
+  int set_colors, set_utf8, set_reader, set_map, set_width, set_height;   /* -1 = as reported */
 
   int at_prompt;                   /* the cursor stands after a prompt */
   int midline;                     /* the last output did not end its line */
@@ -66,6 +66,8 @@ typedef struct session {
   uint64_t connected_ms, input_ms; /* input_ms: the last whole line */
   unsigned dropped, dropped_warned;
   uint64_t dropped_ms;
+  uint64_t letters_ms;             /* when the player was last told that letters were left out */
+  int lines_lost;                  /* and that lines were, until none is waiting */
 
   uint64_t window_ms;              /* start of the time budget window */
   uint64_t window_us, total_us;    /* time used in it, and ever */
@@ -73,6 +75,8 @@ typedef struct session {
   uint64_t hold_until_ms, last_hold_ms;
 
   struct question *asking;         /* console.h */
+  int leaving;                     /* on the way out of the game: what is typed now is for the menu */
+  uint64_t answering;              /* the script that has an answer and did not go on yet: it may ask again */
   struct session *watcher;         /* an admin who sees what this player sees */
   int busy;                        /* its lines wait until an admin command is over */
   void *user;                      /* belongs to the layer above */

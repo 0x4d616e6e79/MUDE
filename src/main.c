@@ -114,9 +114,12 @@ int main(int argc, char **argv)
   config_defaults(&cfg);
   if (!file && file_exists("mud.conf.lua")) file = "mud.conf.lua";
   if (file && config_read_file(&cfg, file, &why) != ERR_OK) return say("the configuration has problems:", &why);
-  if (check_cfg) { puts("the configuration is good"); return said(); }
-  if (check_scripts) return check_content(&cfg);
-  if (check_db || admin) return with_database(&cfg, admin);
+  /* All that was asked for, up to the first that is not good. */
+  if (check_cfg) puts("the configuration is good");
+  if (check_scripts && (code = check_content(&cfg)) != 0) return code;
+  if (check_db && (code = with_database(&cfg, NULL)) != 0) return code;
+  if (admin) return with_database(&cfg, admin);
+  if (check_cfg || check_scripts || check_db) return said();
   log_echo(1);
   config_path(&cfg, cfg.var_dir, "log", dir, sizeof dir);
   e = log_open(dir, (uint64_t)cfg.v[CFG_LOG_BYTES_MAX], (unsigned)cfg.v[CFG_LOG_KEEP]);

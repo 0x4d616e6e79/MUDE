@@ -142,6 +142,25 @@ static void on_guard(void *ctx, int on)
 
 /* Errors ------------------------------------------------------------------- */
 
+/* On one line, so that nothing in it can look like another entry. */
+static void log_error_text(const char *where, int line, const char *text, size_t n)
+{
+  buffer one;
+  size_t i, from = 0;
+  buf_init(&one, MEM_GENERAL, 0);
+  for (i = 0; i < n; i++) {
+    if (text[i] != '\n') continue;
+    buf_add(&one, text + from, i - from);
+    buf_add_z(&one, " | ");
+    while (i + 1 < n && text[i + 1] == '\t') i++;
+    from = i + 1;
+  }
+  if (from < n) buf_add(&one, text + from, n - from);
+  if (buf_err(&one) == ERR_OK && one.len) log_script(LOG_ERROR, where, line, one.data, one.len);
+  else log_script(LOG_ERROR, where, line, text, n);
+  buf_free(&one);
+}
+
 void note_error(script *s, const char *path, const char *what, const char *text, size_t n)
 {
   script_error *e = &s->errors[s->error_next];
@@ -161,9 +180,9 @@ void note_error(script *s, const char *path, const char *what, const char *text,
     memcpy(where, text, len);
     where[len] = 0;
     line = atoi(colon + 1);
-    if (line > 0) { log_script(LOG_ERROR, where, line, text, n); return; }
+    if (line > 0) { log_error_text(where, line, text, n); return; }
   }
-  log_script(LOG_ERROR, path ? path : "?", 0, text, n);
+  log_error_text(path ? path : "?", 0, text, n);
 }
 
 #define TRACE_LEVELS 20
@@ -758,7 +777,7 @@ err script_disable(script *s, const char *path, int off)
 
 void script_errors(const script *s, const char *path, buffer *out)
 {
-  size_t i;
+  size_t i, from, end;
   for (i = 0; i < ERRORS_KEPT; i++) {
     const script_error *e = &s->errors[(s->error_next + i) % ERRORS_KEPT];
     char when[TIME_TEXT_MAX];
@@ -767,8 +786,13 @@ void script_errors(const script *s, const char *path, buffer *out)
     buf_addf(out, "%s  %s  during ", when, e->path);
     log_escape(out, e->what, strlen(e->what));
     buf_add_c(out, '\n');
-    log_escape(out, e->text->data, e->text->len);
-    buf_add_c(out, '\n');
+    for (from = 0; from < e->text->len; from = end + 1) {
+      const char *stop = memchr(e->text->data + from, '\n', e->text->len - from);
+      end = stop ? (size_t)(stop - e->text->data) : e->text->len;
+      while (from < end && e->text->data[from] == '\t') { buf_add_z(out, "    "); from++; }
+      log_escape(out, e->text->data + from, end - from);
+      buf_add_c(out, '\n');
+    }
   }
 }
 

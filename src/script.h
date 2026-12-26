@@ -30,7 +30,8 @@ void script_close(script *s);
 err script_load(script *s, const char *which, int commit, buffer *problems);
 
 /* Runs the command in a line for a character (its container's ID). *known is
- * 0 if there is no such command. */
+ * 0 if there is no such command, 1 if it ran, 2 if it could be several. */
+#define WHICH_COMMAND "Which command do you mean? Please type more of it."
 err script_command(script *s, uint64_t who, const char *line, size_t n, int *known);
 /* The prompt line, with markup. */
 err script_prompt(script *s, uint64_t who, buffer *out);

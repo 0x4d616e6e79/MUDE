@@ -155,7 +155,7 @@ static err prepare_audit(op *o)
     else if (!what[1]->p) *what[1] = o->word[i];
     else return op_say(o, ERR_ARG, "Usage: @audit [account] [action] [since], for example @audit * sign-in 7d");
   }
-  if (what[0]->n == 1 && what[0]->p[0] == '*') what[0]->n = 0;
+  for (i = 0; i < 2; i++) if (what[i]->n == 1 && what[i]->p[0] == '*') what[i]->n = 0;
   return ERR_OK;
 }
 
@@ -213,6 +213,6 @@ const admin_command script_commands[] = {
   { "script", "trace", A_ANYWAY, 2, 2, "<char|ref> <seconds>", "Shows what happens around one, and which listeners hear it.", "@script trace Bob 30", prepare_trace, run_trace },
   { "log", "server", A_VIEW | A_REST, 0, 2, "[lines] [part of a line]", "The latest lines of the server log.", "@log server 20 saved", NULL, show_log },
   { "log", "script", A_VIEW | A_REST, 0, 2, "[lines] [part of a line]", "The latest lines of the script log.", "@log script 20 goblin", NULL, show_log },
-  { "audit", NULL, A_ANYWAY, 0, 3, "[account] [action] [since]", "Searches the audit log. * is any account.", "@audit * sign-in 7d", prepare_audit, run_audit },
+  { "audit", NULL, A_ANYWAY, 0, 3, "[account] [action] [since]", "Searches the audit log. * is any account or action.", "@audit * sign-in 7d", prepare_audit, run_audit },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 };

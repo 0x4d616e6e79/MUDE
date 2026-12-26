@@ -222,7 +222,7 @@ static void run_status(op *o)
   add_age(&b, time_since(now, a->started_ms) / 1000u);
   buf_addf(&b, "\nConnected\t%lu, signed in %d\n", UL(a->net->count), people_online(a));
   buf_add_z(&b, "Last save\t");
-  add_since(&b, a->st->stored_at);
+  if (a->st->stored_at) add_since(&b, a->st->stored_at); else buf_add_z(&b, "none since the start");
   if (a->st->failed) buf_add_z(&b, " {bold red}saving fails, see @log server{/}");
   buf_add_z(&b, "\nLast backup\t");
   if (a->backing_up) buf_add_z(&b, "being made now"); else add_since(&b, a->backup_at);

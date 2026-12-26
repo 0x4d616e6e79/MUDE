@@ -235,7 +235,7 @@ The core has no built-in effects. `act` returns whether the request was allowed,
 | `target` | Optional: one reference or character. Replaces distance, direction and filter |
 | `data` | Optional: any value (section 5.3). Listeners read it as `event.data` |
 
-Area actions spread by symmetric shadowcasting out to `distance`. The distance between two locations is Euclidean, rounded to a whole number, so all eight neighbors are at distance 1. A direction limits this to a cone of `act.cone_degrees`. A location that blocks actions is itself reached, but nothing behind it is. A directional action does not reach the character's own location. `up` and `down` reach only the location directly above or below.
+Area actions spread by symmetric shadowcasting out to `distance`. The distance between two locations is Euclidean, rounded to a whole number, so all eight neighbors are at distance 1. A direction limits this to a cone of `act.cone_degrees`; without a `distance` it means the next location. A location that blocks actions is itself reached, but nothing behind it is. A directional action does not reach the character's own location. `up` and `down` reach only the location directly above or below.
 
 Area actions reach references in locations. They do not reach carried items. A targeted action reaches the target and, if the target is or owns a character container, the references inside it, so armor can react to an attack.
 
@@ -289,7 +289,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 | `chargen.lua` | Character generation, `migrate(char, from_version)`, and `version`, a number (1 if left out) |
 | `prompt.lua` | Returns the prompt line |
 
-**Folders are only for order.** `objects/`, `commands/`, `lib/` and `maps/` may hold folders, up to eight inside each other: `objects/forest/oak.lua` is the object `oak`, and `maps/north/docks.lua` the map `docks`. A name may therefore stand in one folder only; the same name twice is a problem that tells both paths. Moving a file changes nothing in the world, but the scripts must then be loaded with `all`, because a single file cannot take the name of one that is still loaded. Only a library is called by its whole path, `use("lib/forest/paths")`. The names of folders follow the rule for files: small letters, digits and `_`, no digit at the start. Everything that ends in `.lua` is loaded or reported, never left out in silence, except what starts with a dot.
+**Folders are only for order.** `objects/`, `commands/`, `lib/` and `maps/` may hold folders, up to eight inside each other: `objects/forest/oak.lua` is the object `oak`, and `maps/north/docks.lua` the map `docks`. A name may therefore stand in one folder only; the same name twice is a problem that tells both paths. Moving a file changes nothing in the world, but the scripts must then be loaded with `all`, because a single file cannot take the name of one that is still loaded. Only a library is called by its whole path, `use("lib/forest/paths")`. The names of folders follow the rule for files: small letters, digits and `_`, no digit at the start. Everything that ends in `.lua` is loaded or reported, never left out in silence, except what starts with a dot. That goes for all of `content/`: a script beside `chargen.lua`, or in a folder called `object`, is a problem which says that nothing loads it.
 
 The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does; `sou` is `south`). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
 
@@ -314,7 +314,7 @@ Anything done with a character, location or reference returns it, so calls can b
 | `emit(name, distance, data)` | Emit a fact here |
 | `tell(text, except)` | Write to every player here |
 
-`find` takes `tag`, `object` or `ref`. `match` compares words with the start of each word in the name, as a player would type them (`match = "br sw"` finds a broad sword, and so does `"broad swords"`). `where` is a function that decides, and `limit` stops early. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
+`find` takes `tag`, `object` or `ref`. `match` compares words with the start of each word in the name, as a player would type them (`match = "br sw"` finds a broad sword, and so does `"broad swords"`). `where` is a function that decides, and `limit` stops after so many that were let through. Any other key is compared with the reference's value: `find{ tag = "weapon", wielded = true }`. It returns a snapshot, so a loop may move or delete what it finds.
 
 **Locations** add:
 
@@ -334,15 +334,15 @@ Anything done with a character, location or reference returns it, so calls can b
 | `name`, `is_pc`, `is_muted`, `level`, `idle`, `online` | Read-only facts |
 | `owner`, `location` | The NPC's reference; where it stands |
 | `act{ }`, `step(dir)`, `move_to(location)` | Section 6.1; section 9; teleport. `act("name", { })` is the same as `act{ action = "name" }` |
-| `run(line)` | Queue a command as if the player had typed it. Never an `@` command |
-| `leave_game()` | Return to the account menu |
+| `run(line)` | Queue a command as if the player had typed it: a single line, and never an `@` command |
+| `leave_game()` | Return to the account menu, as soon as the command is over. What the player has typed ahead is for the menu |
 | Terminal members | Section 7.4. On an NPC they do nothing, so a script need not check |
 
 **References** have any value by name, and:
 
 | Member | Does |
 | --- | --- |
-| `id`, `object`, `count`, `base`, `spawned` | The ID as text, the object's name, the size of the stack, the shared values, live copies it spawned |
+| `id`, `object`, `count`, `copies`, `base`, `spawned` | The ID as text, the object's name, the size of the stack, how many copies of the object are in memory, the shared values, live copies it spawned |
 | `container`, `contents`, `location`, `holder` | What it is in; the container it owns; the location it is ultimately in; the character carrying it, or nil |
 | `has_tag(tag)`, `tags()`, `values()` | Look at it. `values` is a table of everything, own and shared |
 | `split(n)`, `move_to(container)`, `replace(object, mods)`, `delete()`, `set{ }` | Change it. `set` stores several values at once, either all of them or none. `replace` keeps what is inside when both objects own the same kind of container |
@@ -350,7 +350,7 @@ Anything done with a character, location or reference returns it, so calls can b
 | `emit(name, distance, data)` | Emit a fact about this reference |
 | `spawn(object, mods)` | Create beside it and count it in `spawned` |
 
-These names cannot be used for values, on objects or as modifiers; the loader and the assignment say so. The name of a value has at most 64 bytes. Nothing can be stored in a character, location or event, only in references.
+These names cannot be used for values, on objects or as modifiers; the loader and the assignment say so. The name of a value has at most 64 bytes, and an object at most 1,000 values. Nothing can be stored in a character, location or event, only in references.
 
 **World**
 
@@ -361,7 +361,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 | `ref(id)` | The reference with that ID, or nil |
 | `pcs()`, `find_pc(name)`, `pcs_in_range(location, distance)` | Players in the world |
 | `locations_in_range(location, distance)`, `can_see(a, b)` | The same spreading rules as actions, so walls stop speech |
-| `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil |
+| `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil. Between two levels all three are nil |
 | `tell_all(text, except)` | Write to every player |
 | `time()`, `date()` | World seconds; the real date and time as a table |
 | `commands(pc)` | The commands this player may use, each with `name`, `aliases`, `help` and `level` |
@@ -375,7 +375,7 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 | --- | --- |
 | `random(low, high)`, `chance(percent)`, `pick(list)`, `pick_weighted{ gold = 1, silver = 5 }`, `shuffle(list)`, `dice("2d6+1")` | Chance. `pick` returns the item and its number, `shuffle` a new list |
 | `clamp(n, low, high)`, `round(n, digits)` | Numbers. `digits` is 0 by default, and at most 15 either way: `round(1234, -2)` is 1200. Halves go up: `round(-2.5)` is -2 |
-| `use(path)`, `log(text)`, `print(...)`, `warn(...)` | A shared library; a line in the script log, or a warning there |
+| `use(path)`, `log(text)`, `print(...)`, `warn(...)` | A shared library; a line in the script log, or a warning there. After 4,096 bytes it is cut |
 | `start(fn, ...)`, `wait(seconds)` | Section 7.5 |
 | `text` | Building text, section 7.4 |
 
@@ -453,7 +453,7 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `page(text)` | Long text, one screen at a time |
 | `clear()`, `bell()` | Clear the screen; ring the bell |
 | `screen` | `width`, `height`, `colors`, `utf8`, `reader`, `map`, for the few scripts that care |
-| `set_screen{ }` | Let a player override what their client reported |
+| `set_screen{ colors, utf8, reader, map, width, height }` | Let a player override what their client reported. `"auto"` goes back to that |
 
 **Elements.** A script says what they show. The core draws them for the screen at hand: with blocks and lines, with `#` and `+` where the client has no UTF-8, never wider than the screen, and in words for a screen reader.
 
@@ -461,7 +461,7 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | --- | --- |
 | `bar(value, max, { width, color, label, colors, show, glyphs })` | `HP [######....] 12/20`. `colors` is a list from empty to full which is divided evenly: `{ "red", "yellow", "green" }`. `show` is `value`, `percent` or `none`. `glyphs = { "*", "." }` draws with these two instead |
 | `bars(list, { width, color, colors, show, glyphs, title, border })` | One bar below the other, lined up. Each is `{ label, value, max, color = "red" }`; without `max` they are compared with the largest |
-| `progress(label, seconds, { width, color, stop })` | A bar that fills while the script waits (section 7.5). Returns true at the end. `stop` is a function that is asked twice a second; when it returns true, the bar ends there and the answer is false. It is also false when the character is gone |
+| `progress(label, seconds, { width, color, stop })` | A bar that fills while the script waits (section 7.5). Returns true at the end. `stop` is a function that is asked twice a second; when it returns true, the bar ends there and the answer is false. It is also false when the character is gone. At most 3,600 seconds |
 | `spark(values, { color, min, max, width })` | A list of numbers as one small line: `▁▃▂▅█` |
 | `graph(values, { height, width, min, max, color, title, border })` | The same as columns with a scale beside them, which begins at 0 unless a value is below |
 | `grid(rows, { legend, marks, key, labels, wide, x, y, width, height, alt, title, border, color })` | A picture made of characters: a board, a floor plan, a screen of a game. See below |
@@ -472,7 +472,7 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `tree(list, { width })` | Branches: a text, or `{ text, branch, branch }`, at most 16 deep |
 | `checklist(list, { width })` | `[x]` and `[ ]`. Each is a text or `{ text, done }` |
 
-The rows of a `grid` are texts, or lists of characters in which `false` is an empty cell. `legend` says how a character looks: `["#"] = "gray"`, or `{ glyph, color, name }`. `marks` are put on top: `{ { x = 3, y = 1, glyph = "@", color, name } }`, where 1, 1 is the top left. `wide = true` gives each cell two columns, so that squares are square. `key = true` lists the names below. `labels = true` writes letters above and numbers beside it, or `{ columns, rows }` gives other ones. `width`, `height`, `x` and `y` show a part, with x, y in its middle. A screen reader gets `alt`; without it, what has a name and where that is.
+The rows of a `grid` are texts, or lists of characters in which `false` is an empty cell. `legend` says how a character looks: `["#"] = "gray"`, or `{ glyph = "+", color = "gray", name = "a door" }`. `marks` are put on top: `{ { x = 3, y = 1, glyph = "@", color, name } }`, where 1, 1 is the top left. `wide = true` gives each cell two columns, so that squares are square. `key = true` lists the names below. `labels = true` writes letters above and numbers beside it, or `{ columns, rows }` gives other ones. `width`, `height`, `x` and `y` show a part, with x, y in its middle. A screen reader gets `alt`; without it, what has a name and where that is.
 
 `text` has all of these too, and so has `pc.text` (below), except `progress`, which needs somebody to wait for.
 
@@ -496,9 +496,9 @@ A `color` is what may stand in braces: `"gold"`, `"#ff8800"`, `"bold white on_re
 | `ask(prompt, { default, max, timeout, secret })` | The line typed, or nil after `timeout` seconds. A line of more than `max` characters is asked for again. `secret` hides typing |
 | `ask_number(prompt, { min, max, default, timeout, secret })` | A number; asks again until it is one |
 | `confirm(prompt, default)` | true or false. The player types `yes`, `no` or the start of it |
-| `menu(title, choices, { cancel, timeout })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` that is an extra line at the end, which returns nil, and so does an empty line |
+| `menu(title, choices, { cancel, timeout })` | The choice and its number. A choice is text, or `{ label, value }`. The player types the number or the start of the text. With `cancel = "Nothing"` that is an extra line at the end, which returns nil, and so does an empty line. At most 500 choices |
 | `ask_name(prompt)` | A name that is valid and free (character generation only checks it for real when the character is made) |
-| `ask_lines(prompt, { max })` | Several lines, ended by a line with a single dot |
+| `ask_lines(prompt, { max })` | Several lines as one text, ended by a line with a single dot. Without `max` at most 100, and never more than 1,000 |
 | `pause(prompt)` | Nothing; waits for Enter |
 
 The options are looked at before the question is asked: `min` above `max`, or a `timeout` of 0, is an error at once and not a question without an answer. The choices of a menu are read once, so a script may change its list meanwhile.
@@ -521,9 +521,9 @@ Text typed by a player reaches scripts already escaped, so it can be shown as it
 
 ### 7.5 Waiting and tasks
 
-A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`. Each wait is a commit point. What the command did so far is final, and the rest runs later as a new command with its own limits. So a script that waited must check again anything that could have changed.
+A command may stop to wait: for an answer (section 7.4) or with `wait(seconds)`, for a day at most. Each wait is a commit point. What the command did so far is final, and the rest runs later as a new command with its own limits. So a script that waited must check again anything that could have changed.
 
-1. While a question is open, the player's next line is the answer. Other commands run normally during a `wait`. Lines starting with `@` go to section 12, except while typing is hidden and while a character is being made, when nobody plays yet.
+1. While a question is open, the player's next line is the answer. A client may send many lines at once: each is the answer to the next question as long as the script goes on asking, and what is left over is commands. Other commands run normally during a `wait`. Lines starting with `@` go to section 12, except while typing is hidden and while a character is being made, when nobody plays yet.
 2. Handlers, the prompt and code called from them cannot wait, because their caller needs a result now. They use `start(fn, ...)`, which runs `fn` as a task as soon as the current command has committed. If the command is rolled back, the task never starts.
 3. A task may do everything a command may. Its time is charged to the player whose command started it.
 4. Two scripts asking one player at once take turns.
@@ -588,6 +588,7 @@ object { id = "locked_door", name = "oak door", tags = { "door" }, glyph = "+",
          blocks_move = true, blocks_actions = true }
 
 listen { activity = "move", handler = "on_move" }
+listen { activity = "open", handler = "on_move" }
 
 function on_move(self, event)
   event.actor:tell("The door is locked.")
@@ -761,7 +762,7 @@ map {
 
 `origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the location alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before. Terrain that is the same object is laid anew when it lacks a value that the map gives it; other values it got in play stay.
 
-- A file may contain several `map { }` blocks, for example one per floor. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
+- A file may contain several `map { }` blocks, for example one per floor: at most 256, with 4,096 rows each. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
 - Everything is checked first: unknown objects, symbols missing from the legend and locations outside the world are reported with their row and column, and nothing changes. An object that is missing is reported once, where its symbol stands first.
 - The import is one command, with more time and room for events than a player's. Its undo log has room for a map of about 300,000 locations; a larger one is refused, and must become several files. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
 - When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once. One bad map stops the start. All of it is one batch, unless world memory gets three quarters full: then what is done is saved and unloaded, and the import goes on. The key `first_import` in the table `meta` says so until all of it is done, and a server that was interrupted ends the import when it starts again.
@@ -796,10 +797,12 @@ All client input is hostile. No amount of it may grow any buffer.
 | Everything else | Dropped and counted; too many in a minute earns a warning, then a disconnect |
 
 4. A line longer than `input.line_max` is dropped whole and the player is told. It is never cut short, because a shortened line could be a different, valid command.
+5. A line with letters that were dropped, such as `é`, counts as far as it is left, and the player is told so once a minute at most. Outside the game and while typing is hidden it is refused instead: a name or a password that lacks a letter is not the one that was meant.
+6. What was typed ahead waits for the question it is meant for: between two questions of the same script, while a character is being made, and while a player is on the way out of the game.
 
 ### 10.3 Rate limits and the time budget
 
-- **Commands:** a token bucket with a burst and a steady rate. Early lines wait in a short queue; past `rate.cmd_queue` lines, or 1 MiB of them, they are discarded.
+- **Commands:** a token bucket with a burst and a steady rate. Early lines wait in a short queue; past `rate.cmd_queue` lines, or 1 MiB of them, they are discarded, and the player is told so, once until the queue is empty again.
 - **Bytes:** a second bucket, applied by not reading the socket.
 - **Time:** the server measures the time each command takes, including all the Lua it causes, and charges it to that session, once, whether it was typed, waited for something or is a character being made. A timer is charged to the player whose command set it, if they are online; otherwise to the world.
 - **Hold:** a session over its time budget runs no commands for a while and is told so: "You are moving too quickly. Please wait 10 seconds." Each further hold within 10 minutes is longer, and too many disconnect the player.
@@ -882,6 +885,8 @@ While typing is hidden, a line that starts with `@` is a password and never a co
 
 ```lua
 -- chargen.lua
+version = 1
+
 function chargen(session)
   local race = session:menu("Choose your people:", { "Human", "Dwarf", "Elf" })
   local name = session:ask_name("What is your name? ")
@@ -889,7 +894,7 @@ function chargen(session)
   return {
     name = name,
     start = { x = 100, y = 40, z = 0 },
-    version = 1,
+    version = version,
     carries = {
       { "strength", { value = race == "Dwarf" and 16 or 12 } },
       { "perception", { value = race == "Elf" and 16 or 12 } },
@@ -903,7 +908,7 @@ function chargen(session)
 end
 ```
 
-The name may be in capital or small letters: the core writes it as `ask_name` does. It checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the script's, `migrate(char, from_version)` runs as they enter play. If it fails, nothing of it stays and the character is not let in: with an old version in play, scripts might spoil it for good.
+The name may be in capital or small letters: the core writes it as `ask_name` does. It checks the name again and that every object exists. A disconnect before that leaves nothing behind. When a character's version is older than the `version` of the file, `migrate(char, from_version)` runs as they enter play. If it fails, nothing of it stays and the character is not let in: with an old version in play, scripts might spoil it for good.
 
 ## 12. Administration
 
@@ -1030,7 +1035,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | Command | Does | |
 | --- | --- | --- |
 | `@log server [n] [filter]` / `@log script [n] [filter]` | Recent log lines, out of the last 1,000 since the start | |
-| `@audit [account] [action] [since]` | Search the audit log: `*` is any account, the action may be a part of it, and `7d` means the last seven days | |
+| `@audit [account] [action] [since]` | Search the audit log: `*` is any account or any action, the action may be a part of it, and `7d` means the last seven days | |
 
 World changes made by these commands use the same operations as scripts: they emit the same facts, can be rolled back, and are saved the same way.
 
@@ -1038,7 +1043,8 @@ World changes made by these commands use the same operations as scripts: they em
 
 - Every admin command except plain viewing writes an entry: time, admin, address, command with its arguments, what it affected, and whether it succeeded, failed or was refused. `@session watch`, `@char show` and `@audit` are recorded although they only view.
 - Passwords are never included.
-- The entry is saved before the command runs, with the outcome `started`. If that fails, nothing happens. The outcome is then saved in one transaction with the change, so an entry never claims more or less than what was stored. One that still says `started` belongs to a command that a crash interrupted.
+- The entry is saved before the command runs, with the outcome `started`. If that fails, nothing happens, and the admin is told. The outcome is then saved in one transaction with the change, so an entry never claims more or less than what was stored. One that still says `started` belongs to a command that a crash interrupted.
+- Commands that store nothing themselves, such as `@shutdown`, `@session kick` and `@config set`, work even then, because an admin has to be able to look after a server whose disk is full. The server log has who gave them, from where, at once; their entry is kept and saved as soon as that works again.
 - What was mistyped, a name that does not exist included, or not confirmed, leaves no entry: nothing was attempted.
 - No command edits or deletes audit entries, and the server never removes them by itself.
 - New accounts, sign-ins, failed sign-ins, changed passwords, deleted characters, level changes and refused `@` commands are recorded for every account.
@@ -1178,6 +1184,8 @@ CREATE TABLE audit (
   target   TEXT,
   outcome  TEXT NOT NULL
 );
+CREATE INDEX characters_account ON characters (account_id);
+CREATE INDEX characters_container ON characters (container_id);
 CREATE INDEX audit_at ON audit (at);
 CREATE INDEX audit_account ON audit (account, at);
 ```
@@ -1212,7 +1220,7 @@ Logs: the server log and the script log are separate files with time, level, sou
 1. Take a seed for random numbers and for hashing from the system, then read and check configuration.
 2. Start logging.
 3. Open the database, take the lock, check it, migrate.
-4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script. A new database gets its world from the map files, and only then; when that cannot be saved, the server does not start.
+4. Load every script; give new objects permanent IDs. Any script error stops startup, and so does a content directory without a single script, or a script where nothing loads it (section 7.1). A new database gets its world from the map files, and only then; when that cannot be saved, the server does not start.
 5. Start helper threads, open ports, enter the loop.
 
 **Script reload** loads the new version into a fresh environment, checks all of it, then switches between commands. If anything is wrong, the old version keeps running.
@@ -1223,7 +1231,7 @@ Logs: the server log and the script log are separate files with time, level, sou
 
 `--make-admin` and `--check-db` take the same lock as the server, so they refuse while it runs.
 
-Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`, `--check-content`, `--check-db`, `--version`.
+Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`, `--check-content`, `--check-db`, `--version`. Several checks run one after the other, up to the first that fails.
 
 `--check-content` loads every script and then imports every map into a world that it throws away, with the limits of the configuration. What it calls good, a server with an empty database starts with.
 
@@ -1428,7 +1436,8 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `admin.in_the_way` | A pipe that nobody writes to, a directory, a link to itself or a device without an end, in the place of each file that an admin's command reads. There is an answer at once, and the version from before goes on working |
 | `talk` | Some 690 short talks with the exact answers: what an admin reads after each command and what a visitor reads after each question, mostly after mistakes, and while something else happens. Somebody loses their connection, another admin is faster, time runs out, a script goes away, the configuration file is wrong |
 | `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
-| `folders` | Files in folders: deep, looping and unreadable ones, the same name twice, files that move while the server runs, and every way to import all maps: with bad ones among them, larger than memory, with a full disk, killed halfway |
+| `folders` | Files in folders: deep, looping and unreadable ones, the same name twice, files that move while the server runs, and every way to import all maps: with bad ones among them, larger than memory, with a full disk, killed halfway. And files that nothing loads, wherever they lie |
+| `typed` | Lines that arrive together: answers to several questions, commands behind them, everything from the account name to the first steps in one packet. Letters that do not exist here, and more lines than fit |
 | `bounds` | Every setting just under, at and over its limits and as some other kind of value, in the file and after `@config set`; and a whole server with each setting as low and as high as it goes, where people can play and nothing stored is lost |
 | `wire` | Each of the 256 telnet options: every way to say up to five things about it, broken subnegotiations, clients that answer everything in the same way forever, and random streams compared with a second, simpler parser |
 | `damage` | Every column of the database with every kind of wrong value, rows and tables that are gone or changed, and files that are cut off or have wrong bytes. The server says why it does not start, or it runs and whoever is not touched by the damage plays on. Afterwards nothing is worse than before |
@@ -1439,7 +1448,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `elements` | What a screen reader says for each element, lines that grow while others write, ask, clear the screen or leave, any width of screen, and memory that runs out at every place in every element |
 | `freeze` | Every way that was found to hold up the server |
-| `real` | The real game: a story from the first word to the innkeeper to the open chest, everything that `BUILDING.md` shows, every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
+| `real` | The real game: a story from the first word to the innkeeper to the open chest, what two people in one place see of each other, everything that `BUILDING.md` shows, every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 

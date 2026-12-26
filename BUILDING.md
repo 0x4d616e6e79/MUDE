@@ -34,7 +34,8 @@ maps, section 12 the admin commands. The game in `content/` shows most of it at 
 | `chargen.lua`, `prompt.lua` | How a new character is made; the line before the cursor |
 
 Folders inside of these are only for order. This guide puts everything into folders called
-`mill`, so you can delete it again at once.
+`mill`, so you can delete it again at once. A script anywhere else in `content/` is a mistake
+that the server tells you about, because nothing would load it.
 
 ## The way you work
 
@@ -387,7 +388,7 @@ object { id = "mana", name = "mana", tags = { "stat" }, value = 5, max = 5 }
 
 ```lua
 -- content/lib/mill/newer.lua
--- In chargen.lua: version = 2, and
+-- In chargen.lua: version = 2 instead of the 1 at the top, and
 --   function migrate(char, from_version) use("lib/mill/newer").give(char) end
 function give(char)
   if not char:find_one{ object = "mana" } then char:create("mana") end

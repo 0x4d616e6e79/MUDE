@@ -134,7 +134,7 @@ static session *new_session(network *n, int fd, uint64_t now)
   if (!s->raw || !s->line.buf || !sub || !s->pending) { free_session(n, s); return NULL; }
   s->id = ++n->next_id;
   s->fd = fd;
-  s->set_colors = s->set_utf8 = s->set_reader = s->set_map = s->set_width = -1;
+  s->set_colors = s->set_utf8 = s->set_reader = s->set_map = s->set_width = s->set_height = -1;
   s->connected_ms = s->input_ms = s->state_ms = s->window_ms = now;
   session_refresh_caps(s);
   return s;
@@ -210,7 +210,22 @@ static void add_line(network *n, session *s, uint64_t now)
   s->input_ms = now;
   s->at_prompt = 0;                    /* the player pressed Enter */
   if (s->growing) { s->growing = 0; s->midline = 0; }
-  if (s->pending_lines >= queue_lines(n, s) || s->pending_len + len + 2 > s->pending_cap) return;
+  if (s->line.odd) {
+    /* Half a name or password would be another one, and nobody would know. */
+    int refused = s->state != SESS_PLAYING || s->tn.echo;
+    if (refused) session_tell_z(s, "Only the letters A to Z, digits and plain signs can be used here, so that was ignored.");
+    else if (!s->letters_ms || time_since(now, s->letters_ms) >= 60000u) {
+      s->letters_ms = now;
+      session_tell_z(s, "Only the letters A to Z, digits and plain signs can be used here. The others were left out.");
+    }
+    if (refused) return;
+  }
+  if (s->pending_lines == 0) s->lines_lost = 0;
+  if (s->pending_lines >= queue_lines(n, s) || s->pending_len + len + 2 > s->pending_cap) {
+    if (!s->lines_lost) session_tell_z(s, "You are typing too quickly, so some of your lines are lost.");
+    s->lines_lost = 1;
+    return;
+  }
   s->pending[s->pending_len] = (char)(unsigned char)(len & 255u);
   s->pending[s->pending_len + 1] = (char)(unsigned char)(len >> 8);
   memcpy(s->pending + s->pending_len + 2, s->line.buf, len);
@@ -345,6 +360,8 @@ static int may_run(const network *n, session *s, uint64_t now)
 {
   if (s->dead || s->pending_lines == 0 || s->state == SESS_CLOSING || s->state <= SESS_NEGOTIATE) return 0;
   if (s->state == SESS_WAIT || s->busy || session_held(s, now)) return 0;
+  /* What was typed ahead is meant for the questions that are still to come. */
+  if (s->answering || s->leaving || (s->state == SESS_CHARGEN && !s->asking)) return 0;
   return bucket_left(&s->cmd_rate, (double)cfg_of(n, CFG_RATE_CMD_PER_SEC) * s->factor,
                      (double)cfg_of(n, CFG_RATE_CMD_BURST) * s->factor, now) >= 1;
 }

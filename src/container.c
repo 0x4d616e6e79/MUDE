@@ -651,25 +651,28 @@ err ref_move(world *w, ref *r, container *to)
   return e == ERR_OK ? crossing(w, ACT_ENTER, r, to, from) : e;
 }
 
-err ref_split(world *w, ref *r, uint64_t n, ref **out)
+static err split(world *w, ref *r, uint64_t n, ref *after, ref **out)
 {
   err e = usable(r->in);
   *out = NULL;
   if (e != ERR_OK) return e;
   if (n == 0 || n >= r->count) return ERR_ARG;
   /* The total does not change: one count goes down as the other goes up. */
-  e = make_ref(w, r->in, r->obj, r->mods, (uint32_t)n, r, 0, out);
+  e = make_ref(w, r->in, r->obj, r->mods, (uint32_t)n, after, 0, out);
   if (e == ERR_OK) e = set_count(w, r, r->count - (uint32_t)n);
   return e;
 }
 
-/* A stack cannot differ from itself: take one copy off before changing it. */
+err ref_split(world *w, ref *r, uint64_t n, ref **out) { return split(w, r, n, r, out); }
+
+/* A stack cannot differ from itself: take one copy off before changing it. It
+ * comes before the others, so the first of them is the one that was changed. */
 static err single(world *w, ref **r)
 {
   ref *one;
   err e;
   if ((*r)->count == 1) return ERR_OK;
-  e = ref_split(w, *r, 1, &one);
+  e = split(w, *r, 1, (*r)->prev, &one);
   if (e == ERR_OK) *r = one;
   return e;
 }

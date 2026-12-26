@@ -42,7 +42,7 @@ int telnet_settled(const telnet *t);   /* every question was answered */
 typedef struct line_editor {
   char *buf;                         /* max bytes, owned by the caller */
   size_t len, max;
-  uint8_t last_cr, too_long;
+  uint8_t last_cr, too_long, odd;    /* odd: a letter was left out */
 } line_editor;
 
 typedef enum line_event { LINE_MORE, LINE_READY, LINE_TOO_LONG, LINE_DROPPED } line_event;

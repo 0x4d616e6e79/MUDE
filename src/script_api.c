@@ -700,7 +700,8 @@ static int fits_ref(script *s, const filter *f, ref *r)
   return fits(s, f, &v);
 }
 
-/* Leaves a list of what fits at the top. */
+/* Leaves a list of what fits at the top. With a function to decide, limit has to
+ * wait for apply_where(). */
 static int collect(lua_State *L, int64_t limit)
 {
   script *s = script_of(L);
@@ -715,7 +716,8 @@ static int collect(lua_State *L, int64_t limit)
     need_option(L, lua_isfunction(L, -1), "where", "a function");
     where = lua_gettop(L);
   }
-  read_filter(L, 2, &f, where ? I64_MAX : limit);
+  read_filter(L, 2, &f, limit);
+  f.limit = where ? I64_MAX : limit;
   lua_newtable(L);
   if (!c || f.impossible) return where;
   container_masks(s->w, c);
@@ -758,16 +760,23 @@ static lua_Integer asked_limit(lua_State *L)
   return n;
 }
 
-static int cont_find(lua_State *L)
+/* Leaves the list that a script asked for at the top. */
+static void search(lua_State *L, lua_Integer most)
 {
   lua_Integer limit = asked_limit(L);
-  apply_where(L, collect(L, I64_MAX), limit);
+  if (limit > most) limit = most;
+  apply_where(L, collect(L, limit), limit);
+}
+
+static int cont_find(lua_State *L)
+{
+  search(L, (lua_Integer)I64_MAX);
   return 1;
 }
 
 static int cont_find_one(lua_State *L)
 {
-  apply_where(L, collect(L, 1), 1);
+  search(L, 1);
   lua_rawgeti(L, -1, 1);
   return 1;
 }
@@ -776,7 +785,7 @@ static int cont_count(lua_State *L)
 {
   world *w = need_world(L);
   lua_Integer i, n, sum = 0;
-  apply_where(L, collect(L, I64_MAX), (lua_Integer)I64_MAX);
+  search(L, (lua_Integer)I64_MAX);
   n = (lua_Integer)lua_rawlen(L, -1);
   for (i = 1; i <= n; i++) {
     const ref *r;
@@ -805,7 +814,7 @@ static int next_each(lua_State *L)
 
 static int cont_each(lua_State *L)
 {
-  apply_where(L, collect(L, I64_MAX), (lua_Integer)I64_MAX);
+  search(L, (lua_Integer)I64_MAX);
   lua_pushinteger(L, 0);
   lua_pushcclosure(L, next_each, 2);
   return 1;
@@ -1682,12 +1691,13 @@ static int char_leave_game(lua_State *L)
   static const undo_ops ops = { NULL, leave_now };
   const container *c = check_character(L, 1);
   leaving *l;
-  if (!c->player) return 0;
+  lua_settop(L, 1);
+  if (!c->player) return 1;
   l = world_undo(need_world(L), &ops, sizeof *l);
   if (!l) return raise_err(L, ERR_NOMEM, "cannot leave");
   l->s = script_of(L);
   l->who = c->by_id.id;
-  return 0;
+  return 1;
 }
 
 /* Events ------------------------------------------------------------------- */

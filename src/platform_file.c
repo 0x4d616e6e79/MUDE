@@ -146,8 +146,10 @@ static err keep_name(names *l, const char *name)
   return ERR_OK;
 }
 
+enum { NO_FOLDERS = -1, ONLY_FOLDERS = -2 };
+
 /* below is the way from path to this directory, or empty. levels: how many may
- * still follow; -1 leaves directories alone. */
+ * still follow, or one of the two above. */
 static err gather(names *l, const char *path, const char *below, const char *suffix, int levels)
 {
   char full[PATH_TEXT_MAX], name[PATH_TEXT_MAX];
@@ -171,9 +173,10 @@ static err gather(names *l, const char *path, const char *below, const char *suf
     }
     if (stat(full, &st) != 0) continue;
     if (S_ISDIR(st.st_mode)) {
+      if (levels == ONLY_FOLDERS) e = keep_name(l, name);
       if (levels >= 0) e = levels == 0 ? ERR_LIMIT : gather(l, path, name, suffix, levels - 1);
       if (e == ERR_NOT_FOUND) e = ERR_OK;                 /* gone in this moment */
-    } else if (S_ISREG(st.st_mode) && n > slen && strcmp(ent->d_name + n - slen, suffix) == 0) e = keep_name(l, name);
+    } else if (levels != ONLY_FOLDERS && S_ISREG(st.st_mode) && n > slen && strcmp(ent->d_name + n - slen, suffix) == 0) e = keep_name(l, name);
   }
   (void)closedir(d);
   return e;
@@ -195,8 +198,9 @@ static err each_name(const char *path, const char *suffix, int levels, dir_fn fn
   return e;
 }
 
-err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx) { return each_name(path, suffix, -1, fn, ctx); }
+err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx) { return each_name(path, suffix, NO_FOLDERS, fn, ctx); }
 err dir_tree(const char *path, const char *suffix, dir_fn fn, void *ctx) { return each_name(path, suffix, DIR_LEVELS, fn, ctx); }
+err dir_folders(const char *path, dir_fn fn, void *ctx) { return each_name(path, "", ONLY_FOLDERS, fn, ctx); }
 
 err file_lock(const char *path, int *fd)
 {

@@ -667,9 +667,14 @@ static void t_no_audit(void)
   static const char *const lines[] = {
     "@account mute anna 1h", "@account note anna Something", "@account rename anna eve", "@account lock anna 1h", "@account level anna admin", "@account create gus",
     "@motd set Hello", "@maintenance on", "@ban add 192.0.2.0/24 1h", "@char move anna 1 0 0", "@char give anna coin", "@char rename anna eve", "@char delete anna",
-    "@terrain set coin 0 0 0", "@spawn coin 5 0 0 0", "@goto 1 0 0", "@say Hello", "@session kick anna", "@script reload all", "@config set rate.cmd_per_sec 3", "@char show anna",
-    "@save", "@backup now", "@shutdown 0", "@account delete anna", "@session watch anna"
+    "@terrain set coin 0 0 0", "@spawn coin 5 0 0 0", "@goto 1 0 0", "@script reload all", "@account delete anna", "@region set coin", "@account password anna"
   };
+  /* These store nothing, and without them nobody could look after it. */
+  static const char *const work[][2] = {
+    { "@say Hello", "Hello" }, { "@config set rate.cmd_per_sec 500", "Type yes" }, { "yes", "Done" }, { "@char show anna", "coin" }, { "@save", "saved" }, { "@shutdown 5", "Type yes" }, { "yes", "" },
+    { "@shutdown cancel", "cancel" }, { "@session watch anna", "You see what" }, { "@session stop", "Done" }, { "@session hold anna 1m", "Done" }, { "@session release anna", "Done" }, { "@audit Boss", "" }
+  };
+  static const char *const later[] = { "@say", "@config set", "@char show", "@save", "@shutdown", "@shutdown cancel", "@session watch", "@session stop", "@session hold", "@session release", "@audit" };
   game g;
   client a, b;
   size_t i;
@@ -686,7 +691,12 @@ static void t_no_audit(void)
     if (which == 0) (void)ask_db(&g, "CREATE TRIGGER no_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'full'); END");
     else {
       (void)ask_db(&g, "DROP TRIGGER no_audit");
+      time_test_advance_ms(70000);                         /* it is tried again after a minute at the latest */
       settle(&g);
+      settle_log(&g);
+      /* What was done without an entry has one now. */
+      for (i = 0; i < ARRAY_LEN(later); i++) if (audited(&g, later[i], "succeeded") != 1) { fprintf(stderr, "  %s is on record %ld times, %ld entries\n", later[i], (long)audited(&g, later[i], "%"), (long)count_rows(&g, "audit")); CHECK(0); }
+      CHECK(audited(&g, "@account%", "succeeded") == 0 && audited(&g, "@spawn", "succeeded") == 0 && audited(&g, "@%", "started") == 0);
       (void)ask_db(&g, "CREATE TRIGGER no_audit BEFORE UPDATE ON audit WHEN NEW.outcome = 'succeeded' BEGIN SELECT RAISE(ABORT, 'full'); END");
     }
     for (i = 0; i < ARRAY_LEN(lines); i++) {
@@ -696,10 +706,17 @@ static void t_no_audit(void)
       buf_clear(&a.in);
       client_send(&a, lines[i], strlen(lines[i]));
       SEND(&a, "\r\n");
-      CHECK(wait_either(&g, &a, "Type yes to do it: ", which ? "Nothing was changed" : "so nothing was done"));
+      if (!wait_either(&g, &a, "Type yes to do it: ", which ? "Nothing was changed" : "so nothing was done")) { fprintf(stderr, "  %s: %.*s\n", lines[i], (int)a.in.len, a.in.data); CHECK(0); }
       if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", which ? "Nothing was changed" : "so nothing was done");
       finish(&g);
       CHECK(!client_saw(&a, "sign-in:"));
+    }
+    for (i = 0; which == 0 && i < ARRAY_LEN(work); i++) {
+      time_test_advance_ms(1000);
+      visitor_of(of(&g, "boss"))->proven_ms = time_mono_ms();
+      expect(&g, &a, work[i][0], work[i][1]);
+      if (!client_saw(&a, "Type yes")) finish(&g);
+      if (client_saw(&a, "nothing was done")) { fprintf(stderr, "  refused: %s\n", work[i][0]); CHECK(0); }
     }
     CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE muted_until <> 0 OR locked_until <> 0 OR must_change <> 0 OR name NOT IN ('Anna', 'Boss')"), 0);
     CHECK(ask_db(&g, "SELECT count(*) FROM accounts WHERE level > 0") == 1 && count_rows(&g, "accounts") == accounts && count_rows(&g, "account_notes") == 0 && count_rows(&g, "bans") == 0);
@@ -1876,6 +1893,7 @@ static void t_saving_fails(void)
   settle(&g);
   (void)ask_db(&g, "CREATE TRIGGER no_save BEFORE UPDATE ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
   (void)ask_db(&g, "CREATE TRIGGER no_save_2 BEFORE INSERT ON containers BEGIN SELECT RAISE(ABORT, 'full'); END");
+  if (test_row()) (void)ask_db(&g, "CREATE TRIGGER no_save_3 BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'full'); END");      /* nothing at all */
   expect(&g, &b, "more", "Now 2");
   store_hurry(server_store(g.v));
   for (i = 0; i < 500 && !server_store(g.v)->failed; i++) server_round(g.v, 2);
@@ -1895,6 +1913,8 @@ static void t_saving_fails(void)
   CHECK(player(&g, "anna") && player(&g, "anna")->at.x == 0 && stops == 0);
   (void)ask_db(&g, "DROP TRIGGER no_save");
   (void)ask_db(&g, "DROP TRIGGER no_save_2");
+  if (test_row()) (void)ask_db(&g, "DROP TRIGGER no_save_3");
+  time_test_advance_ms(70000);
   settle(&g);
   expect(&g, &a, "@motd set Hello", "Everybody who signs in sees");
   expect(&g, &a, "@spawn coin 5", "Done.");
@@ -1976,7 +1996,7 @@ static void t_what_failed(void)
   (void)snprintf(want, sizeof want, "commands/begin.lua  during a task of #%lu", UL(player(&g, "boss")->by_id.id));
   expect(&g, &a, "@script errors commands/begin.lua", want);
   expect(&g, &a, "@script errors objects/purse.lua", "during fact boom of #");
-  CHECK(client_saw(&a, "during fact timer of #") && client_saw(&a, "during request poke of #"));
+  CHECK(client_saw(&a, "during fact timer of #") && client_saw(&a, "during request poke by #"));
   expect(&g, &a, "@script errors prompt.lua", "during the prompt");
   client_close(&a);
   game_close(&g);
@@ -2201,7 +2221,8 @@ static void t_menu(void)
 
 /* What @script trace shows about each way an activity can end. */
 static const char *const traced[][3] = {
-  { "say('x')", "ring", "request ring of #" }, { "say('x')", "ring", "ear #$ heard it at distance 0, depth 1, and is done" }, { "event:cancel()", "ring", "and is done; it is cancelled" }, { "error('no')", "ring", "depth 1, and failed" },
+  { "say('x')", "ring", "request ring by #" }, { "say('x')", "ring", "ear #$ heard it at distance 0, depth 1, and did 1 thing" }, { "event:cancel()", "ring", "and did nothing; it is cancelled" },
+  { "local b = self.location for i = 1, 3 do b:create('coin') end", "ring", "and did 3 things" }, { "", "ring", "depth 1, and did nothing" }, { "error('no')", "ring", "depth 1, and failed" },
   { "say('x')", "hum", "fact ring of #" }, { "error('no')", "hum", "depth 1, and failed" }, { "say('x')", "quiet", "nobody listens" }, { "self:emit('ring')", "hum", "depth 5" }, { "say(('x'):rep(9000))", "ring", "heard it" }
 };
 
@@ -2241,6 +2262,87 @@ static void t_trace(void)
   CHECK(a.in.len < 300000);
   client_close(&a);
   client_close(&b);
+  game_close(&g);
+}
+
+/* What an error says is shown as it was, line by line, and can neither take over
+ * the screen nor look like another entry of the log. */
+static void t_error_text(void)
+{
+  static const char *const raised[][3] = {                 /* what is raised, what is shown, what must not be */
+    { "error('one\\ntwo\\nthree')", "one\r\ntwo\r\nthree\r\n", "\\x0a" }, { "error('a\\n\\tb')", "a\r\n    b\r\n", "\\x09" }, { "error('\\27[2Jgone')", "\\x1b[2Jgone", "\033[2J" },
+    { "error('x\\r\\n2026-12-26 21:34:38 ERROR faked')", "x\\x0d\r\n2026", "\\x0a" }, { "error('{red}x{/}')", "{red}x{/}", "\033" }, { "error('\\n\\n\\n')", "during a command", "\\x0a" }, { "error(('\\n'):rep(100000))", "during a command", "\\x0a" },
+    { "error('')", "during a command", "\\x0a" }, { "error()", "during a command", "\\x0a" }, { "error({})", "during a command", "\\x0a" }, { "error('\\0null')", "during a command", "\\x0a" }, { "error('\\xff\\xfe')", "\\xff\\xfe", "\\x0a" },
+    { "local t = nil t.x = 1", "attempt to index a nil value", "\\x0a" }
+  };
+  const char *const *r = raised[test_row()];
+  game g;
+  client a;
+  char *text, *p;
+  size_t len, lines = 0;
+  bag_content(&g);
+  {
+    char file[300];
+    (void)snprintf(file, sizeof file, "command {} function cmd_bad(pc) %s end", r[0]);
+    write_file(&g, "commands/bad.lua", file);
+  }
+  CHECK_OK(log_open(test_path("var/log"), 1000000, 1));
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "bad", "Something went wrong");
+  expect(&g, &a, "@script errors", r[1]);
+  while (client_saw(&a, "for more")) { buf_clear(&a.in); SEND(&a, "q\r\n"); CHECK(wait_for(&g, &a, "> ")); }
+  if (client_saw(&a, r[2])) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  client_close(&a);
+  game_close(&g);
+  log_close();
+  CHECK_OK(file_read_all(test_path("var/log/script.log"), 1u << 24, &text, &len));
+  for (p = text; p < text + len; p++) {
+    if (p == text || p[-1] == '\n') { lines++; CHECK(len - (size_t)(p - text) > 26 && memcmp(p, "20", 2) == 0 && p[4] == '-'); }
+    CHECK(*p == '\n' || (unsigned char)*p >= 32);
+  }
+  free(text);
+  CHECK_U(lines, 1);
+}
+
+/* * is any account, and any action. */
+static void t_audit_any(void)
+{
+  static const struct { const char *line, *seen, *not_seen; } asks[] = {
+    { "@audit * *", "@char give", NULL }, { "@audit * * 1h", "@char give", NULL }, { "@audit boss *", "@char give", "Anna" }, { "@audit anna *", "new account", "@char give" }, { "@audit * *give", "", "@char give" },
+    { "@audit * give", "@char give", "new account" }, { "@audit ** *", "", "@char give" }, { "@audit * **", "", "@char give" }, { "@audit * * *", "", "@char give" }, { "@audit * * 1h 2h", "", "@char give" }, { "@audit nobody *", "", "@char give" },
+    { "@audit * %", "", "@char give" }, { "@audit * _", "", "@char give" }, { "@audit % *", "", "@char give" }, { "@audit *", "@char give", NULL }, { "@audit", "@char give", NULL }
+  };
+  game g;
+  client a, b;
+  size_t i;
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  plays(&g, &b, "anna");
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@char give anna coin", "Done.");
+  settle(&g);
+  settle_log(&g);
+  expect(&g, &a, "@save", "");
+  settle(&g);
+  expect(&g, &a, "@status", "Last save");
+  CHECK(!client_saw(&a, "none since"));
+  for (i = 0; i < ARRAY_LEN(asks); i++) {
+    time_test_advance_ms(1000);
+    expect(&g, &a, asks[i].line, *asks[i].seen ? asks[i].seen : "\r\n");
+    rounds(&g, 20);
+    client_read(&a);
+    if (asks[i].not_seen && client_saw(&a, asks[i].not_seen)) { fprintf(stderr, "  %s: %.*s\n", asks[i].line, (int)a.in.len, a.in.data); CHECK(0); }
+    if (client_saw(&a, "for more")) { buf_clear(&a.in); SEND(&a, "q\r\n"); CHECK(wait_for(&g, &a, "> ")); }
+  }
+  client_close(&a);
+  client_close(&b);
+  server_close(g.v);
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &a, "boss");
+  expect(&g, &a, "1", "> ");
+  expect(&g, &a, "@status", "none since the start");
+  client_close(&a);
   game_close(&g);
 }
 
@@ -2555,6 +2657,8 @@ const test_case suite_admin[] = {
   { "too_late", t_too_late, T_ROWS(4) },
   { "menu", t_menu, T_PLAIN },
   { "long_note", t_long_note, T_ROWS(12) },
+  { "error_text", t_error_text, T_ROWS(13) },
+  { "audit_any", t_audit_any, T_PLAIN },
   { "trace", t_trace, T_ROWS(ARRAY_LEN(traced)) },
   { "endless", t_endless, T_ROWS(8) },
   { "answers", t_answers, T_ROWS(ARRAY_LEN(answers)) },
@@ -2588,7 +2692,7 @@ const test_case suite_admin[] = {
   { "orders", t_orders, T_ROWS(ORDERS * ARRAY_LEN(hostile_words)) },
   { "gone", t_gone, T_PLAIN },
   { "changed_meanwhile", t_changed_meanwhile, T_PLAIN },
-  { "saving_fails", t_saving_fails, T_PLAIN },
+  { "saving_fails", t_saving_fails, T_ROWS(2) },
   { "spawn_forms", t_spawn_forms, T_PLAIN },
   { "what_failed", t_what_failed, T_PLAIN },
   { "log_names", t_log_names, T_PLAIN },

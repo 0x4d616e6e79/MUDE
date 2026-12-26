@@ -198,6 +198,7 @@ void session_set_state(session *s, session_state st, uint64_t now_ms)
 {
   if (s->state == SESS_CLOSING) return;
   s->state = st;
+  s->leaving = 0;
   s->state_ms = now_ms;
 }
 
@@ -217,6 +218,7 @@ void session_refresh_caps(session *s)
   if (s->set_utf8 >= 0) s->caps.utf8 = s->set_utf8 != 0;
   if (s->set_reader >= 0) s->caps.reader = s->set_reader != 0;
   if (s->set_width > 0) s->caps.width = (uint16_t)s->set_width;
+  if (s->set_height > 0) s->caps.height = (uint16_t)s->set_height;
   s->caps.no_map = s->set_map == 0;
 }
 

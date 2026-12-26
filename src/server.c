@@ -59,7 +59,7 @@ static void run_line(server *v, session *s, const char *p, size_t n)
   if (known == 1) admin_ran(&v->adm, p, n, who, time_mono_us() - t);
   if (e != ERR_OK) return;                                /* the player was told */
   if (known == 0) session_tell_z(s, "Unknown command.");
-  if (known == 2) session_tell_z(s, "Which command do you mean? Please type more of it.");
+  if (known == 2) session_tell_z(s, WHICH_COMMAND);
 }
 
 static void look(server *v, const character *c)
@@ -226,7 +226,11 @@ static void hook_leave(void *ctx, uint64_t char_id)
 {
   server *v = ctx;
   pc *p = world_pc(&v->w, char_id);
-  if (p) character_of(p)->leaving = 1;
+  session *s;
+  if (!p) return;
+  character_of(p)->leaving = 1;
+  s = p->user;
+  if (s) s->leaving = 1;
 }
 
 static session *player_session(server *v, uint64_t char_id)

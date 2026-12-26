@@ -155,7 +155,7 @@ static void ride_put(void *ctx, db_job *j)
 static void ride_done(void *ctx, err e)
 {
   op *o = ctx;
-  o->noted = 1;                                           /* in the same batch, now or when it works again */
+  o->noted = o->entry != 0;                               /* in the same batch, now or when it works again */
   if (o->after && (e == ERR_OK || (o->cmd->flags & A_VIEW))) { o->after(o); return; }
   if (e != ERR_OK) (void)op_say(o, e, "{yellow}It is done, but it cannot be stored at the moment (%s). The server keeps trying.{/}", err_text(e));
   op_end(o, o->result);
@@ -185,7 +185,7 @@ static int committed(void *ctx, db_job *j)
 {
   op *o = ctx;
   err e = j->result;
-  if (e == ERR_OK) { o->noted = o->last; o->after(o); return 0; }
+  if (e == ERR_OK) { o->noted = o->last && o->entry; o->after(o); return 0; }
   if (e == ERR_NOT_FOUND && o->refusal) { (void)op_say(o, ERR_DENIED, "%s", o->refusal); op_end(o, ERR_DENIED); return 0; }
   log_error("an admin command cannot be stored: %s (%s)", err_text(e), j->why);
   if (o->out.len == 0) (void)op_say(o, e, "Nothing was changed: %s.", err_text(e));
@@ -358,10 +358,28 @@ static void run(op *o)
   o->cmd->run(o);
 }
 
+/* While nothing can be stored, an admin still has to be able to look after it
+ * or to stop the server. The log has it then, and the entry follows. */
+static int goes_unnoted(const op *o)
+{
+  char action[48];
+  buffer target;
+  audit_entry entry;
+  if (!(o->cmd->flags & A_ANYWAY)) return 0;
+  entry_of(o, "", action, &target, &entry);
+  log_warn("%s from %s: %s %.*s (not in the audit log yet)", o->who, o->from, action, (int)(target.len < 400 ? target.len : 400), target.data ? target.data : "");
+  buf_free(&target);
+  return 1;
+}
+
 /* The entry is stored before anything happens. */
 static int noted(void *ctx, db_job *j)
 {
   op *o = ctx;
+  if (j->result != ERR_OK && goes_unnoted(o)) {
+    if (refresh(o, 1)) run(o);
+    return 0;
+  }
   if (j->result != ERR_OK) {
     log_error("the audit log cannot be written: %s (%s)", err_text(j->result), j->why);
     (void)op_say(o, j->result, "The audit log cannot be written, so nothing was done.");

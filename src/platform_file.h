@@ -34,6 +34,9 @@ err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx);
 #define DIR_LEVELS 8
 err dir_tree(const char *path, const char *suffix, dir_fn fn, void *ctx);
 
+/* The folders directly in path, sorted. */
+err dir_folders(const char *path, dir_fn fn, void *ctx);
+
 /* An exclusive lock held until file_unlock or the process ends. ERR_BUSY if
  * another process has it. */
 err file_lock(const char *path, int *fd);

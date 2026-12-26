@@ -120,7 +120,8 @@ int term_screen(lua_State *L)
   return 1;
 }
 
-typedef struct screen_change { script *s; uint64_t whom; int v[5]; } screen_change;
+enum { SET_COLORS, SET_UTF8, SET_READER, SET_MAP, SET_WIDTH, SET_HEIGHT, SET_MAX };
+typedef struct screen_change { script *s; uint64_t whom; int v[SET_MAX]; } screen_change;
 #define SAME (-2)
 
 static void change_screen(void *ctx, void *payload)
@@ -129,18 +130,19 @@ static void change_screen(void *ctx, void *payload)
   session *se = term_session(c->s, c->whom);
   (void)ctx;
   if (!se) return;
-  if (c->v[0] != SAME) se->set_colors = c->v[0];
-  if (c->v[1] != SAME) se->set_utf8 = c->v[1];
-  if (c->v[2] != SAME) se->set_reader = c->v[2];
-  if (c->v[3] != SAME) se->set_map = c->v[3];
-  if (c->v[4] != SAME) se->set_width = c->v[4];
+  if (c->v[SET_COLORS] != SAME) se->set_colors = c->v[SET_COLORS];
+  if (c->v[SET_UTF8] != SAME) se->set_utf8 = c->v[SET_UTF8];
+  if (c->v[SET_READER] != SAME) se->set_reader = c->v[SET_READER];
+  if (c->v[SET_MAP] != SAME) se->set_map = c->v[SET_MAP];
+  if (c->v[SET_WIDTH] != SAME) se->set_width = c->v[SET_WIDTH];
+  if (c->v[SET_HEIGHT] != SAME) se->set_height = c->v[SET_HEIGHT];
   session_refresh_caps(se);
 }
 
-/* set_screen{ colors = 256, utf8 = true, width = 100, map = "auto" } */
+/* set_screen{ colors = 256, utf8 = true, width = 100, height = 40, map = "auto" } */
 static int term_set_screen(lua_State *L)
 {
-  static const char *const names[] = { "colors", "utf8", "reader", "map", "width", NULL };
+  static const char *const names[] = { "colors", "utf8", "reader", "map", "width", "height", NULL };
   static const undo_ops ops = { NULL, change_screen };
   uint64_t whom = check_term(L, 1);
   screen_change c, *kept;
@@ -148,19 +150,19 @@ static int term_set_screen(lua_State *L)
   luaL_checktype(L, 2, LUA_TTABLE);
   only_options(L, 2, names, "set_screen");
   lua_settop(L, 2);
-  for (i = 0; i < 5; i++) {
+  for (i = 0; i < SET_MAX; i++) {
     int t = lua_getfield(L, 2, names[i]);
     c.v[i] = SAME;
     if (t == LUA_TSTRING && strcmp(lua_tostring(L, -1), "auto") == 0) c.v[i] = -1;
-    else if (i == 0 && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1) ? 16777216 : 0;
-    else if (i == 0 && t == LUA_TNUMBER) {
+    else if (i == SET_COLORS && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1) ? 16777216 : 0;
+    else if (i == SET_COLORS && t == LUA_TNUMBER) {
       lua_Number v = lua_tonumber(L, -1);
       c.v[i] = v >= 16777216 ? 16777216 : v >= 256 ? 256 : v >= 16 ? 16 : 0;
-    } else if (i == 4 && t == LUA_TNUMBER) {
+    } else if (i >= SET_WIDTH && t == LUA_TNUMBER) {
       lua_Number v = lua_tonumber(L, -1);
       c.v[i] = v >= 1000 ? 1000 : v >= 10 ? (int)v : 10;
-    } else if (i > 0 && i < 4 && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1);
-    else if (t != LUA_TNIL) need_option(L, 0, names[i], i == 0 ? "a number, true, false or \"auto\"" : i == 4 ? "a number or \"auto\"" : "true, false or \"auto\"");
+    } else if (i > SET_COLORS && i < SET_WIDTH && t == LUA_TBOOLEAN) c.v[i] = lua_toboolean(L, -1);
+    else if (t != LUA_TNIL) need_option(L, 0, names[i], i == SET_COLORS ? "a number, true, false or \"auto\"" : i >= SET_WIDTH ? "a number or \"auto\"" : "true, false or \"auto\"");
   }
   lua_settop(L, 1);
   if (!whom) return 1;

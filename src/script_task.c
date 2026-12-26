@@ -14,11 +14,10 @@
 
 void drop_task(script *s, task *t)
 {
+  session *se = t->asked ? term_session(s, t->asked) : NULL;
   if (t == s->task) { t->dead = 1; return; }              /* it is running: later */
-  if (t->state == WAIT_ANSWER) {
-    session *se = term_session(s, t->asked);
-    if (se) console_forget(se, s, t->id);
-  }
+  if (se && se->answering == t->id) se->answering = 0;
+  if (t->state == WAIT_ANSWER && se) console_forget(se, s, t->id);
   luaL_unref(s->cur, LUA_REGISTRYINDEX, t->co_ref);
   link_remove(&t->all);
   link_remove(&t->ready);
@@ -69,7 +68,6 @@ void answered(void *ctx, uint64_t tag, session *se, ask_outcome how, const char 
   script *s = ctx;
   link *l;
   task *t = NULL;
-  (void)se;
   for (l = s->tasks.next; l != &s->tasks; l = l->next) {
     t = LINK_OWNER(task, all, l);
     if (t->id == tag) break;
@@ -78,6 +76,7 @@ void answered(void *ctx, uint64_t tag, session *se, ask_outcome how, const char 
   t->state = WAIT_NONE;
   if (how == ASK_ANSWERED) t->answer = str_in(MEM_SESSION, p, n);
   if (how == ASK_CLOSED || (how == ASK_ANSWERED && !t->answer)) { drop_task(s, t); return; }
+  if (how == ASK_ANSWERED) se->answering = t->id;
   make_ready(s, t);
 }
 
@@ -183,7 +182,9 @@ static const char *task_what(const task *t, char out[WHAT_MAX])
 static const char *event_what(const script *s, const event *e, char out[WHAT_MAX])
 {
   const str *a = activity_name(s->w, e->activity);
-  (void)snprintf(out, WHAT_MAX, "%s %.*s of #%lu", e->request ? "request" : "fact", a ? (int)(a->len < 60 ? a->len : 60) : 10, a ? a->data : "of no name", UL(e->subject));
+  int n = sprintf(out, "%s %.*s", e->request ? "request" : "fact", a ? (int)(a->len < 40 ? a->len : 40) : 10, a ? a->data : "of no name");
+  if (e->subject) n += sprintf(out + n, " of #%lu", UL(e->subject));
+  if (e->actor && e->actor != e->subject) (void)sprintf(out + n, " by #%lu", UL(e->actor));
   return out;
 }
 
@@ -490,7 +491,7 @@ static void go_on(script *s, task *t)
     if (e == ERR_OK && known == 1) { (void)run_task(s, t); return; }
     if (e == ERR_OK) {
       session *se = term_session(s, t->actor);
-      if (se) session_tell_z(se, "Unknown command.");
+      if (se) session_tell_z(se, known == 2 ? WHICH_COMMAND : "Unknown command.");
     }
     drop_task(s, t);
     return;
@@ -498,6 +499,8 @@ static void go_on(script *s, task *t)
   if (t->asked) {
     int top = lua_gettop(s->L);
     str *a = t->answer;
+    session *se = term_session(s, t->asked);
+    if (se && se->answering == t->id) se->answering = 0;
     t->answer = NULL;
     t->asked = 0;
     if (a) {
@@ -545,6 +548,9 @@ unsigned script_run_ready(script *s, uint64_t slice_us)
     link_remove(&t->ready);
     /* Those started from now on wait for the next round. */
     if (t->id >= newest || on_hold(s, t)) {
+      /* Somebody else who answered it need not wait for the one it belongs to. */
+      session *se = t->asked && t->asked != t->owner && t->kind != TASK_CHARGEN ? term_session(s, t->asked) : NULL;
+      if (se && se->answering == t->id) se->answering = 0;
       link_add(&held, &t->ready);
       continue;
     }
@@ -664,9 +670,8 @@ static int traces(script *s, const event *e, uint64_t self)
 
 static void trace(script *s, const event *e, const char *fate)
 {
-  char line[400];
-  const str *a = activity_name(s->w, e->activity);
-  (void)snprintf(line, sizeof line, "%s %.*s of #%lu: %.300s", e->request ? "request" : "fact", a ? (int)a->len : 10, a ? a->data : "of no name", UL(e->subject), fate);
+  char line[400], what[WHAT_MAX];
+  (void)snprintf(line, sizeof line, "%s: %.290s", event_what(s, e, what), fate);
   s->trace_fn(s->trace_ctx, line, strlen(line));
 }
 
@@ -675,12 +680,14 @@ void trace_unheard(void *ctx, const event *e)
   if (traces(ctx, e, 0)) trace(ctx, e, "nobody listens");
 }
 
-static void trace_heard(script *s, const object *o, uint64_t self, const event *e, err r)
+/* did: how many changes, messages and new events came from it. */
+static void trace_heard(script *s, const object *o, uint64_t self, const event *e, err r, size_t did)
 {
-  char fate[260];
+  char fate[260], deeds[40];
   if (!traces(s, e, self)) return;
+  if (did) (void)sprintf(deeds, "did %lu thing%s", UL(did), did == 1 ? "" : "s"); else strcpy(deeds, "did nothing");
   (void)snprintf(fate, sizeof fate, "%.*s #%lu heard it at distance %u, depth %u, and %s%s", (int)o->name->len, o->name->data, UL(self), e->distance, e->depth,
-                 r == ERR_OK ? "is done" : "failed", e->cancelled ? "; it is cancelled" : "");
+                 r == ERR_OK ? deeds : "failed", e->cancelled ? "; it is cancelled" : "");
   trace(s, e, fate);
 }
 
@@ -694,6 +701,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   live_event live;
   handling h;
   uint64_t from;
+  size_t done;
   char what[WHAT_MAX];
   err r;
   if (!f || f->disabled) return ERR_OK;
@@ -707,6 +715,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   h.l = l;
   h.self = self;
   h.serial = live.serial;
+  done = s->w->log.count;
   s->handler_depth++;
   s->left_handler = (long)s->cfg->v[CFG_SCRIPT_HANDLER_INSTR];
   r = script_protected(s, L, handle, &h);
@@ -720,7 +729,7 @@ err run_handler(void *ctx, object *o, const listener *l, uint64_t self, event *e
   }
   f->runs++;
   f->used_us += time_mono_us() - from;
-  trace_heard(s, o, self, e, r);
+  trace_heard(s, o, self, e, r, s->w->log.count > done ? s->w->log.count - done : 0);
   return r;
 }
 
@@ -914,6 +923,7 @@ static int char_run(lua_State *L)
   while (n > 0 && z[n - 1] == ' ') n--;
   if (n == 0) { lua_settop(L, 1); return 1; }
   if (*z == '@') return luaL_error(L, "scripts cannot run administration commands");
+  if (memchr(z, '\n', n) || memchr(z, '\r', n)) return luaL_error(L, "run needs a single line");
   if (n > (size_t)script_of(L)->cfg->v[CFG_INPUT_LINE_MAX]) return luaL_error(L, "the line is too long");
   line = str_in(MEM_GENERAL, z, n);
   if (!line) return raise_err(L, ERR_NOMEM, "cannot run it");

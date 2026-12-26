@@ -234,7 +234,7 @@ void line_init(line_editor *l, char *buf, size_t max)
   l->max = max;
 }
 
-void line_reset(line_editor *l) { l->len = 0; l->too_long = 0; }
+void line_reset(line_editor *l) { l->len = 0; l->too_long = l->odd = 0; }
 
 line_event line_feed(line_editor *l, int c)
 {
@@ -260,6 +260,7 @@ line_event line_feed(line_editor *l, int c)
       l->buf[l->len++] = kind == K_TAB ? ' ' : (char)c;
       return LINE_MORE;
     default:
+      if (c >= 0x80) l->odd = 1;
       return LINE_DROPPED;
   }
 }

@@ -595,6 +595,56 @@ static const struct { const char *dir; int kind; } folders[] = {
   { "lib", FILE_LIB }, { "objects", FILE_OBJECT }, { "commands", FILE_COMMAND }
 };
 
+/* Files that nothing loads: most likely a folder with a mistyped name. */
+
+#define STRAY_BYTES 4000u              /* so much about them is enough */
+
+typedef struct straying { script *s; const char *folder; int found; } straying;
+
+static err stray_file(void *ctx, const char *name)
+{
+  straying *g = ctx;
+  char path[200];
+  if (!g->folder && (strcmp(name, "chargen.lua") == 0 || strcmp(name, "prompt.lua") == 0)) return ERR_OK;
+  (void)snprintf(path, sizeof path, "%.90s%s%.100s", g->folder ? g->folder : "", g->folder ? "/" : "", name);
+  add_problem(g->s, path, "nothing loads this file: it belongs into objects, commands, lib or maps");
+  g->found = 1;
+  return g->s->problems && g->s->problems->len > STRAY_BYTES ? ERR_ARG : ERR_OK;
+}
+
+static err stray_folder(void *ctx, const char *name)
+{
+  straying *g = ctx;
+  char full[PATH_TEXT_MAX * 2 + 40];
+  size_t i;
+  err e;
+  for (i = 0; i < ARRAY_LEN(folders); i++) if (strcmp(name, folders[i].dir) == 0) return ERR_OK;
+  if (strcmp(name, "maps") == 0) return ERR_OK;
+  config_path(g->s->cfg, g->s->cfg->content_dir, name, full, sizeof full);
+  g->folder = name;
+  e = dir_tree(full, ".lua", stray_file, g);
+  g->folder = NULL;
+  if (e == ERR_OK || e == ERR_NOT_FOUND || e == ERR_NOMEM || e == ERR_ARG) return e == ERR_NOT_FOUND ? ERR_OK : e;
+  add_problem(g->s, name, e == ERR_LIMIT ? FOLDERS_PROBLEM : err_text(e));
+  g->found = 1;
+  return ERR_OK;
+}
+
+static err find_strays(script *s)
+{
+  char full[PATH_TEXT_MAX * 2 + 40];
+  straying g;
+  err e;
+  g.s = s;
+  g.folder = NULL;
+  g.found = 0;
+  config_path(s->cfg, s->cfg->content_dir, NULL, full, sizeof full);
+  e = dir_each(full, ".lua", stray_file, &g);
+  if (e == ERR_OK) e = dir_folders(full, stray_folder, &g);
+  if (e != ERR_OK && !g.found) add_problem(s, full, err_text(e));
+  return e == ERR_OK && g.found ? ERR_ARG : e;
+}
+
 static err load_everything(script *s)
 {
   listing l;
@@ -626,7 +676,8 @@ static err load_everything(script *s)
     add_problem(s, full, "there is not one script here; is dir.content right?");
     return ERR_NOT_FOUND;
   }
-  return l.first;
+  e = find_strays(s);
+  return l.first == ERR_OK || e == ERR_NOMEM ? e : l.first;
 }
 
 /* Checks between files ----------------------------------------------------- */
