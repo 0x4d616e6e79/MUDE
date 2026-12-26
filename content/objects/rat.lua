@@ -25,7 +25,10 @@ function on_timer(self, event)
   if #prey > 0 and chance(self.bites) then
     bite(self, { actor = pick(prey) })
   elseif #prey == 0 then
-    local ways = self.location:exits()
+    local ways = {}
+    for _, dir in ipairs(self.location:exits()) do
+      if dir ~= "up" and dir ~= "down" then ways[#ways + 1] = dir end      -- or the inn would be full of them
+    end
     if #ways > 0 then self.contents:step(pick(ways)) end
   end
   rest(self)
