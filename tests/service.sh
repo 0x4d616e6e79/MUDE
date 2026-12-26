@@ -105,7 +105,7 @@ if [ "$(uname)" = Linux ]; then
   until nc -z localhost 4002 2>/dev/null; do i=$((i + 1)); [ "$i" -lt 30 ] || fail "stunnel does not listen"; sleep 1; done
   client="openssl s_client -quiet -connect localhost:4002"
   play yourname "$secret" 1 @who
-  saw "Yourname *Hero *playing *127.0.0.1" "TLS"
+  saw "Yourname *Hero *playing *[:1][:2]" "TLS"          # 127.0.0.1 or ::1
   echo "ok    an admin plays through the TLS proxy"
 fi
 halt
