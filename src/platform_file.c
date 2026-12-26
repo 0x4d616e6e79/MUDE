@@ -264,7 +264,8 @@ err process_init(void)
   memset(&sa, 0, sizeof sa);
   sigemptyset(&sa.sa_mask);
   sa.sa_handler = SIG_IGN;                                 /* the call that failed says so */
-  return sigaction(SIGPIPE, &sa, NULL) == 0 && sigaction(SIGXFSZ, &sa, NULL) == 0 ? ERR_OK : ERR_IO;
+  if (sigaction(SIGPIPE, &sa, NULL) != 0 || sigaction(SIGXFSZ, &sa, NULL) != 0) return ERR_IO;
+  return sigaction(SIGTTOU, &sa, NULL) == 0 ? ERR_OK : ERR_IO;      /* or "stty tostop" stops a server in the background */
 }
 
 err signals_install(wake_pipe *w)

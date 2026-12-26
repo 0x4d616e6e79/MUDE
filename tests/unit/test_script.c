@@ -885,7 +885,7 @@ static void t_limits(void)
   /* What a chunk may hold, over all of its cells. Within it things still move; what somebody carries does not count. */
   g.cfg.v[CFG_OBJ_CHUNK_MAX] = 30;
   CHECK_TEXT(run(&g, "for r in pc.location:each() do r:delete() end pc:tell('ok')"), "ok");
-  CHECK_U(most(&g, "for i = 1, %ld do world.location(i % 32, i % 7, 0):create('thing', { k = i }) end pc:tell('ok') for x = 0, 31 do for y = 0, 6 do for r in world.location(x, y, 0):each() do r:delete() end end end", 90), 30);
+  CHECK_U(most(&g, "for i = 1, %ld do world.location(i %% 32, i %% 7, 0):create('thing', { k = i }) end pc:tell('ok') for x = 0, 31 do for y = 0, 6 do for r in world.location(x, y, 0):each() do r:delete() end end end", 90), 30);
   CHECK_TEXT(run(&g, "for i = 1, 30 do world.location(i % 32, i % 7, 0):create('thing', { k = i }) end world.location(1, 1, 0):find_one{}:move_to(world.location(9, 9, 0)) pc:tell('ok')"), "ok");
   CHECK_TEXT(run(&g, "for i = 1, 40 do pc:create('thing', { k = i }) end pc:tell(tostring(pcall(function() pc:find_one{}:move_to(world.location(9, 9, 0)) end)))"), "false");
   CHECK_TEXT(run(&g, "local r = world.location(40, 0, 0):create('thing', { k = 1 }) pc:tell(tostring(pcall(function() r:move_to(world.location(9, 9, 0)) end))) r:delete()"), "false");

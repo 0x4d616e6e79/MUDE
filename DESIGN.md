@@ -1152,7 +1152,7 @@ CREATE INDEX audit_account ON audit (account, at);
 - Other users of the machine may read nothing the server writes, whatever the mode mask it is started with: the database has password hashes, and logs have addresses.
 - Ignore `SIGPIPE` and `SIGXFSZ`: the call that failed says so. `SIGTERM`, `SIGINT` and `SIGHUP` start a clean shutdown; `SIGHUP` not when it was ignored before, as under `nohup`.
 - When stdin, stdout or stderr is closed at the start, `/dev/null` takes its place. A log or a connection in the place of stderr would receive what is meant for the terminal.
-- Nobody waits for the reader of stderr. When a pipe is full or somebody pressed Ctrl-S in the terminal, the lines are only in the log file, and the next one that gets through says how many were left out.
+- Nobody waits for the reader of stderr. When a pipe is full or somebody pressed Ctrl-S in the terminal, the lines are only in the log file, and the next one that gets through says how many were left out. `stty tostop` does not stop a server in the background either.
 
 Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size. A file that cannot be opened again is tried once a second, and the first line that can be written says how many are missing before it. No file, a log or any other, is opened or written in a way that could wait: a pipe in its place is an error like any other.
 

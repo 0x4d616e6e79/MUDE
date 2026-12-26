@@ -37,8 +37,9 @@ void file_unlock(int fd);
 err sys_random(void *out, size_t n);
 void sys_wipe(void *p, size_t n);             /* never optimized away */
 
-/* First of all: there is a stdin, a stdout and a stderr, and writing to a closed
- * connection or past the limit for files fails instead of ending the process. */
+/* First of all: there is a stdin, a stdout and a stderr, writing to a closed
+ * connection or past the limit for files fails instead of ending the process,
+ * and writing to the terminal from the background does not stop it. */
 err process_init(void);
 
 /* To stderr, or not at all: whoever reads it may have stopped, and nobody waits for them. */

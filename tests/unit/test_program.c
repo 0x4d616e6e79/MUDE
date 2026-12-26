@@ -656,6 +656,57 @@ static void t_nobody_reads(void)
   (void)close(ends_of[1]);
 }
 
+/* "stty tostop", and then "mud &": the system stops whoever writes to the
+ * terminal from the background, unless they do not care. */
+static void t_background(void)
+{
+  int master, up[2], fd, i, status = 0;
+  pid_t between, it = 0;
+  uint16_t port = 0;
+  client a;
+  char *log;
+  size_t n;
+  content();
+  CHECK((master = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && grantpt(master) == 0 && unlockpt(master) == 0 && pipe(up) == 0);
+  (void)fflush(stderr);
+  between = fork();
+  CHECK(between >= 0);
+  if (between == 0) {                                      /* the shell */
+    struct termios how;
+    if (setsid() < 0 || (fd = open(ptsname(master), O_RDWR)) < 0 || tcgetattr(fd, &how) != 0) _exit(120);
+    how.c_lflag |= TOSTOP;
+    if (tcsetattr(fd, TCSANOW, &how) != 0) _exit(120);
+    it = fork();
+    if (it == 0) {
+      if (setpgid(0, 0) != 0 || chdir(test_path(".")) != 0 || dup2(fd, 2) != 2) _exit(120);
+      for (fd = 3; fd < 1024; fd++) (void)close(fd);
+      (void)execl(test_program(), "mud", (char *)NULL);
+      _exit(121);
+    }
+    if (write(up[1], &it, sizeof it) != (ssize_t)sizeof it) _exit(120);
+    if (waitpid(it, &status, WUNTRACED) != it) _exit(120);
+    if (WIFSTOPPED(status)) { (void)kill(it, SIGKILL); _exit(99); }
+    _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 98);
+  }
+  CHECK(read(up[0], &it, sizeof it) == (ssize_t)sizeof it);
+  for (i = 0; i < 20000 && port == 0; i++) {
+    CHECK(waitpid(between, &status, WNOHANG) == 0);        /* 99: it was stopped */
+    if (file_read_all(test_path("var/log/server.log"), 1000000, &log, &n) == ERR_OK) {
+      const char *at = strstr(log, "listening on port ");
+      if (at && strchr(at, '\n')) port = (uint16_t)atoi(at + 18);
+      free(log);
+    }
+    time_sleep_ms(2);
+  }
+  visit(&a, port, "Anna", 1);
+  answer(&a, "count", "coins 3 purse 1 bag 7.");
+  client_close(&a);
+  CHECK(kill(it, SIGTERM) == 0);
+  CHECK(waitpid(between, &status, 0) == between && WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+  (void)close(master);
+}
+
 /* No file may grow past this, as on a full disk. It does not start, or it goes
  * on and says that it cannot save. */
 static void t_full(void)
@@ -883,6 +934,7 @@ const test_case suite_program[] = {
   { "no_log", t_no_log, T_WAITS | T_ROWS(21) },
   { "twice", t_twice, T_ROWS(4) },
   { "closed", t_closed, T_PLAIN },
+  { "background", t_background, T_WAITS },
   { "nobody_reads", t_nobody_reads, T_WAITS | T_ROWS(6) },
   { "full", t_full, T_LONG | T_WAITS | T_ROWS(32) },
   { "few_files", t_few_files, T_WAITS | T_ROWS(36) },
