@@ -199,6 +199,7 @@ void session_set_state(session *s, session_state st, uint64_t now_ms)
   if (s->state == SESS_CLOSING) return;
   s->state = st;
   s->leaving = 0;
+  s->answering = 0;                    /* whatever happens to that script, nobody waits for it here */
   s->state_ms = now_ms;
 }
 
