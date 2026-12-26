@@ -17,6 +17,7 @@ typedef struct stage {
   int open;
   buffer problems, seen;
   unsigned left;                  /* players who asked to leave */
+  unsigned paid[2];               /* how often each was charged for a timer or a task */
 } stage;
 
 #define ALICE 0

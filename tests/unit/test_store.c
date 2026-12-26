@@ -563,6 +563,90 @@ static void fix_checksum(buffer *b)
   for (i = 0; i < 4; i++) b->data[8 + i] = (char)(unsigned char)(crc >> (8 * i));
 }
 
+/* Data whose checksum is right and whose contents are not, one lie at a time. */
+#define KIND(k, n) ((uint64_t)(k) << 62 | (n))
+#define A_CELL KIND(ID_TERRAIN, 5)
+enum { M_COUNT = 1, M_SPAWNED = 2, M_OWNS = 4, M_SPAWNER = 8, M_TIMER = 16, M_MODS = 32, M_TERRAIN = 64 };
+typedef struct made { int on_map; unsigned has; uint64_t id; unsigned obj, count; uint64_t owns, due; int mods, good; } made;
+static const made mades[] = {
+  { 0, 0, 5, 7, 0, 0, 0, 0, 1 }, { 0, 0, 0, 7, 0, 0, 0, 0, 0 }, { 0, 0, 5, 0, 0, 0, 0, 0, 0 }, { 0, 128, 5, 7, 0, 0, 0, 0, 0 }, { 1, 0, 5, 7, 0, 0, 0, 0, 1 }, { 1, 128, 5, 7, 0, 0, 0, 0, 0 },
+  { 0, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, A_CELL, 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, A_CELL, 7, 0, 0, 0, 0, 0 },
+  { 0, M_COUNT, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_COUNT, 5, 7, 1, 0, 0, 0, 1 }, { 0, M_COUNT, 5, 7, 2, 0, 0, 0, 1 }, { 0, M_COUNT, 5, 7, 0xffffffffu, 0, 0, 0, 1 },
+  { 0, M_SPAWNED, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_SPAWNER, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 9, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_CELL, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_REGION, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_TERRAIN, 9), 0, 0, 0 },
+  { 0, M_TIMER, 5, 7, 0, 0, 1, 0, 1 }, { 0, M_TIMER, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_MODS, 5, 7, 0, 0, 0, 1, 1 }, { 0, M_MODS, 5, 7, 0, 0, 0, 2, 0 }, { 0, M_MODS, 5, 7, 0, 0, 0, 0, 1 },
+  { 0, M_COUNT | M_OWNS, 5, 7, 2, 9, 0, 0, 0 }, { 0, M_COUNT | M_OWNS, 5, 7, 1, 9, 0, 0, 1 }, { 0, M_COUNT | M_TIMER, 5, 7, 2, 0, 1, 0, 0 }, { 0, M_COUNT | M_TIMER, 5, 7, 1, 0, 1, 0, 1 }, { 0, M_COUNT | M_SPAWNER, 5, 7, 2, 0, 0, 0, 0 }, { 0, M_COUNT | M_SPAWNER, 5, 7, 1, 0, 0, 0, 1 },
+  { 0, M_COUNT | M_SPAWNED, 5, 7, 2, 0, 0, 0, 0 }, { 0, M_COUNT | M_SPAWNED, 5, 7, 1, 0, 0, 0, 1 }, { 0, M_COUNT | M_MODS, 5, 7, 2, 0, 0, 1, 1 }, { 0, M_COUNT | M_MODS, 5, 7, 2, 0, 0, 2, 0 },
+  { 0, M_TERRAIN, A_CELL, 7, 0, 0, 0, 0, 0 }, { 0, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, A_CELL, 7, 0, 0, 0, 0, 1 }, { 1, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 },
+  { 1, M_TERRAIN | M_COUNT, A_CELL, 7, 2, 0, 0, 0, 0 }, { 1, M_TERRAIN | M_COUNT, A_CELL, 7, 1, 0, 0, 0, 1 }, { 1, M_TERRAIN | M_OWNS, A_CELL, 7, 0, 9, 0, 0, 0 }, { 1, M_TERRAIN | M_MODS, A_CELL, 7, 0, 0, 0, 1, 1 }, { 1, M_TERRAIN | M_TIMER, A_CELL, 7, 0, 0, 1, 0, 1 },
+  { 1, M_COUNT | M_SPAWNED | M_OWNS | M_SPAWNER | M_TIMER | M_MODS, 5, 7, 1, 9, 1, 1, 1 }
+};
+
+static void make_ref(enc *e, const made *m)
+{
+  vtable *t = NULL;
+  buf_add_u8(&e->body, m->has);
+  buf_add_u64(&e->body, m->id);
+  buf_add_u32(&e->body, m->obj);
+  if (m->has & M_COUNT) buf_add_u32(&e->body, m->count);
+  if (m->has & M_SPAWNED) buf_add_u32(&e->body, 3);
+  if (m->has & M_OWNS) buf_add_u64(&e->body, m->owns);
+  if (m->has & M_SPAWNER) { buf_add_u64(&e->body, 11); buf_add_u64(&e->body, KIND(ID_CELL, 1)); }
+  if (m->has & M_TIMER) { buf_add_u64(&e->body, m->due); buf_add_u64(&e->body, 0); }
+  if (!(m->has & M_MODS)) return;
+  if (m->mods) {
+    t = vtable_new(1);
+    CHECK(t != NULL);
+    t->e[0].key = m->mods == 1 ? val_str(str_new("key", 3)) : val_int(1);
+    t->e[0].val = val_int(5);
+    CHECK_OK(vtable_seal(t));
+  }
+  enc_table(e, t);
+  vtable_unref(t);
+}
+
+/* What a chunk or a container around the references says: right, or how it is wrong. */
+enum { AS_IT_IS, TOO_MANY, TOO_FEW, MORE_BEHIND, TWICE, CELL_AGAIN, CELL_BEFORE, CELL_OUTSIDE, NO_RUN, LONG_RUN, SHORT_RUNS, OTHER_PLACE, OTHER_KIND, WAYS };
+
+static void t_handmade(void)
+{
+  static uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
+  const made *m = &mades[test_row()];
+  int how;
+  for (how = AS_IT_IS; how < WAYS; how++) {
+    enc e;
+    buffer b;
+    unsigned refs = 0, n = how == TOO_MANY ? 2 : how == TOO_FEW ? 0 : how == TWICE ? 2 : 1, i;
+    uint64_t left = 0;
+    err got;
+    int good = m->good && (how == AS_IT_IS || (how == TWICE && !(m->has & M_TERRAIN)));
+    if (!m->on_map && how >= CELL_AGAIN && how <= SHORT_RUNS) continue;
+    enc_init(&e);
+    if (m->on_map) {
+      buf_add_u32(&e.body, how == OTHER_PLACE ? 1u : 0u);
+      buf_add_u32(&e.body, 0);
+      buf_add_u32(&e.body, 0);
+      for (i = 0; i < 2; i++) {                            /* terrain, region */
+        if (how == NO_RUN && i) { buf_add_u16(&e.body, 0); buf_add_u32(&e.body, 0); }
+        buf_add_u16(&e.body, how == LONG_RUN && i ? CHUNK_CELLS + 1u : how == SHORT_RUNS && i ? CHUNK_CELLS - 1u : CHUNK_CELLS);
+        buf_add_u32(&e.body, 0);
+      }
+      buf_add_u16(&e.body, how == CELL_AGAIN || how == CELL_BEFORE ? 2 : 1);
+      buf_add_u16(&e.body, how == CELL_OUTSIDE ? CHUNK_CELLS : 5);
+    } else { buf_add_u64(&e.body, how == OTHER_PLACE ? 100u : 99u); buf_add_u64(&e.body, 0); }
+    buf_add_u32(&e.body, n);
+    make_ref(&e, m);
+    if (how == TWICE) make_ref(&e, m);
+    if (how == CELL_AGAIN || how == CELL_BEFORE) { buf_add_u16(&e.body, how == CELL_AGAIN ? 5 : 4); buf_add_u32(&e.body, 1); make_ref(&e, m); }
+    if (how == MORE_BEHIND) buf_add_u8(&e.body, 0);
+    buf_init(&b, MEM_GENERAL, 0);
+    CHECK_OK(enc_finish(&e, (uint16_t)((m->on_map ? 2 : 1) ^ (how == OTHER_KIND ? 3 : 0)), &b));
+    got = m->on_map ? blob_get_chunk(b.data, b.len, 0, 0, 0, terrain, region, ignore_ref, &refs) : blob_get_container(b.data, b.len, 99, &left, ignore_ref, &refs);
+    if (got != (good ? ERR_OK : ERR_CORRUPT)) { fprintf(stderr, "  way %d: %s\n", how, err_text(got)); CHECK(0); }
+    buf_free(&b);
+    enc_free(&e);
+  }
+}
+
 /* A chunk and a chest, bent in every way: an answer, never a crash. */
 static void t_blobs(void)
 {
@@ -967,6 +1051,7 @@ static void t_kill_3(void) { kill_often(250); }
 static void t_kill_4(void) { kill_often(250); }
 
 const test_case suite_store[] = {
+  { "handmade", t_handmade, T_ROWS(ARRAY_LEN(mades)) },
   { "round_trip", t_round_trip, 0 },
   { "unload", t_unload, 0 },
   { "keep", t_keep, 0 },

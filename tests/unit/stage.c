@@ -9,6 +9,14 @@
 static session *no_session(void *ctx, uint64_t id) { stage *g = ctx; return id == 1 ? &g->at[ALICE] : NULL; }
 static void leaves(void *ctx, uint64_t who) { stage *g = ctx; g->left++; script_player_left(g->s, who); }
 
+static void pays(void *ctx, uint64_t who, uint64_t us)
+{
+  stage *g = ctx;
+  int i;
+  (void)us;
+  for (i = 0; i < 2; i++) if (g->who[i].by_id.id == who) g->paid[i]++;
+}
+
 err stage_open(stage *g)
 {
   script_hooks h;
@@ -40,6 +48,7 @@ err stage_open(stage *g)
   h.ctx = g;
   h.session = no_session;
   h.leave_game = leaves;
+  h.charge = pays;
   return script_open(&g->s, &g->w, &g->cfg, &h);
 }
 

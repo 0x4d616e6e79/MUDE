@@ -1202,7 +1202,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `obj.mods_max` | 32 | Modifiers per reference |
 | `obj.refs_max` | 1000 | References per container |
 | `obj.nest_max` | 8 | Containers inside containers |
-| `value.bytes_max` / `value.depth_max` | 4096 / 8 | Size and depth of one value |
+| `value.bytes_max` / `value.depth_max` | 4096 / 8 | Size and depth of one value. A number or a reference counts as 9 bytes, `true` and `false` as 1, text as its length and 5 more, a table as 5 and everything in it, names too |
 | `script.handler_instr` | 200000 | Instructions per handler |
 | `script.command_instr` | 2000000 | Instructions per command, everything included |
 | `script.command_ms` | 100 | Deadline per command |

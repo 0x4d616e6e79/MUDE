@@ -181,6 +181,72 @@ static void t_heard(void)
   stage_close(&g);
 }
 
+/* Who is charged for what happens later: the player whose command led to it.
+ * tick and ring: the handlers of a clock. Then what Alice types, what Bob
+ * types, and how often each of them pays after that. */
+typedef struct payer { const char *tick, *ring, *alice, *bob; unsigned a, b; } payer;
+#define CLOCK "here:create('clock')"
+#define ALICES "world.location(0, 0):find_one{ object = 'clock' }"
+static const payer payers[] = {
+  { "", "", CLOCK, "", 0, 0 },
+  { "", "", CLOCK ":after(0.1)", "", 1, 0 },
+  { "", "", "", CLOCK ":after(0.1)", 0, 1 },
+  { "", "", CLOCK ":after(0.1)", CLOCK ":after(0.1)", 1, 1 },
+  { "", "", CLOCK ":after(0.1) " CLOCK ":after(0.2)", "", 2, 0 },
+  { "", "", CLOCK ":after(0.1)", ALICES ":after(0.1)", 0, 1 },
+  { "", "", CLOCK ":after(0.1)", ALICES ":cancel_timer()", 0, 0 },
+  { "", "", CLOCK ":after(0.1)", ALICES ":delete()", 0, 0 },
+  { "", "", CLOCK ":after(0.1)", ALICES ":move_to(here)", 1, 0 },
+  { "", "", CLOCK ":after(0.1) error('no')", "", 0, 0 },
+  { "", "self:after(0.1)", CLOCK ":emit('ring')", "", 1, 0 },
+  { "", "self:after(0.1)", CLOCK " pc:act('ring')", "", 1, 0 },
+  { "", "self:after(0.1)", CLOCK, ALICES ":emit('ring')", 0, 1 },
+  { "", "self:after(0.1)", CLOCK, "pc:act{ action = 'ring', target = " ALICES " }", 0, 1 },
+  { "", "self:after(0.1)", CLOCK " pc:act{ action = 'ring', distance = 3 }", CLOCK, 1, 0 },
+  { "", "self:after(0.1)", CLOCK, CLOCK " pc:act{ action = 'ring', distance = 3 }", 0, 2 },
+  { "", "self:after(0.1) error('no')", CLOCK ":emit('ring')", "", 0, 0 },
+  { "", "if self.x then self:after(0.1) else self.x = 1 self:emit('ring') end", CLOCK ":emit('ring')", "", 1, 0 },
+  { "if self.count_down > 0 then self.count_down = self.count_down - 1 self:after(0.1) end", "", CLOCK ":set{ count_down = 3 } " ALICES ":after(0.1)", "", 4, 0 },
+  { "self:emit('ring')", "self.n = (self.n or 0) + 1 if self.n < 3 then self:after(0.1) end", CLOCK ":after(0.1)", "", 3, 0 },
+  { "self:emit('ring', 2)", "if not self.n then self.n = 1 self:after(0.1) end", CLOCK, CLOCK ":after(0.1)", 0, 3 },
+  { "self:emit('ring', 2)", "if not self.n then self.n = 1 self:after(0.1) end", CLOCK ":after(0.1)", CLOCK, 3, 0 },
+  { "error('no')", "", CLOCK ":after(0.1)", "", 1, 0 },
+  { "self:delete()", "", CLOCK ":after(0.1)", "", 1, 0 },
+  { "", "", "wait(0.1)", "", 1, 0 },
+  { "", "", "wait(0.1) wait(0.1)", "", 2, 0 },
+  { "", "", "wait(0.1) " CLOCK ":after(0.1)", "", 2, 0 },
+  { "", "start(function() wait(0.1) self:after(0.1) end)", CLOCK ":emit('ring')", "", 2, 0 },
+  { "", "start(function() wait(0.1) self:after(0.1) end)", CLOCK, ALICES ":emit('ring')", 0, 2 },
+  { "self:emit('ring', 3)", "start(function() if not self.n then self.n = 1 wait(0.1) self:after(0.1) end end)", CLOCK, CLOCK ":after(0.1)", 0, 11 }
+};
+
+static void t_payers(void)
+{
+  const payer *r = &payers[test_row()];
+  char text[2000];
+  stage g;
+  int i;
+  stage_basic(&g);
+  (void)snprintf(text, sizeof text, "object { id = 'clock', name = 'clock' }\nlisten { activity = 'timer', scope = 'self', handler = 'tick' }\nlisten { activity = 'ring', handler = 'ring' }\n"
+                 "function tick(self, event) %s end\nfunction ring(self, event) %s end\n", r->tick, r->ring);
+  stage_file(&g, "objects/clock.lua", text);
+  for (i = 0; i < 2; i++) {
+    (void)snprintf(text, sizeof text, "function cmd_%s(pc, args) local here = pc.location %s end", i ? "bobs" : "alices", i ? r->bob : r->alice);
+    stage_file(&g, i ? "commands/bobs.lua" : "commands/alices.lua", text);
+  }
+  stage_must_load(&g);
+  CHECK(!strstr(type_as(&g, ALICE, "alices"), "nknown"));
+  CHECK(!strstr(type_as(&g, BOB, "bobs"), "nknown"));
+  g.paid[ALICE] = g.paid[BOB] = 0;
+  pass_time(&g, 2000);
+  if (g.paid[ALICE] != r->a || g.paid[BOB] != r->b) {
+    fprintf(stderr, "  tick: %s\n  ring: %s\n  alice: %s\n  bob: %s\n  paid %u %u, want %u %u\n", r->tick, r->ring, r->alice, r->bob, g.paid[ALICE], g.paid[BOB], r->a, r->b);
+    script_said();
+    CHECK(0);
+  }
+  stage_close(&g);
+}
+
 /* Only a terminal that can do it is cleared, and never a screen reader. */
 static void t_clear(void)
 {
@@ -201,5 +267,6 @@ static void t_clear(void)
 const test_case suite_events[] = {
   { "clear", t_clear, T_ROWS(4) },
   { "heard", t_heard, T_ROWS(ARRAY_LEN(rows)) },
+  { "payers", t_payers, T_ROWS(ARRAY_LEN(payers)) },
   { NULL, NULL, 0 }
 };

@@ -201,6 +201,18 @@ static value random_value(unsigned depth)
   }
 }
 
+/* What value.bytes_max counts (DESIGN.md, section 15), worked out a second time. */
+static size_t stored_size(const value *v)
+{
+  size_t n = 5;
+  uint32_t i;
+  if (v->kind == VAL_NIL || v->kind == VAL_BOOL) return 1;
+  if (v->kind == VAL_STR) return 5 + v->as.s->len;
+  if (v->kind != VAL_TABLE) return 9;
+  for (i = 0; i < v->as.t->count; i++) n += stored_size(&v->as.t->e[i].key) + stored_size(&v->as.t->e[i].val);
+  return n;
+}
+
 static void t_codec_round_trip(void)
 {
   int i;
@@ -215,6 +227,7 @@ static void t_codec_round_trip(void)
     buf_init(&out, MEM_DB, 0);
     enc_init(&e);
     val_measure(&v, &bytes, &depth);
+    CHECK_U(bytes, stored_size(&v));
     enc_value(&e, &v);
     r = enc_finish(&e, 7, &out);
     if (r == ERR_OK) {

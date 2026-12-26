@@ -796,6 +796,42 @@ static long most(stage *g, const char *code, long top)
   return low;
 }
 
+/* A value of exactly value.bytes_max bytes is stored, one of a byte more is
+ * not, whatever it is made of and wherever it goes. %d is the length of a
+ * text; the number behind is what everything else in it costs. */
+static const struct { const char *made; long rest; } shapes[] = {
+  { "('x'):rep(%ld)", 5 }, { "{ ('x'):rep(%ld) }", 19 }, { "{ a = ('x'):rep(%ld) }", 16 }, { "{ [5] = ('x'):rep(%ld) }", 19 }, { "{ [('x'):rep(%ld)] = 1 }", 19 },
+  { "{ true, ('x'):rep(%ld) }", 29 }, { "{ 1.5, ('x'):rep(%ld) }", 37 }, { "{ pc, ('x'):rep(%ld) }", 37 }, { "{ {}, ('x'):rep(%ld) }", 33 }, { "{ { ('x'):rep(%ld) } }", 33 },
+  { "{ '', ('x'):rep(%ld) }", 33 }, { "{ { a = { b = false, c = ('x'):rep(%ld) } } }", 48 }
+};
+static const char *const stores[] = {
+  "t.k = V show(t.k)", "t:set{ k = V } show(t.k)", "show(pc:create('thing', { k = V }).k)", "world.data.k = V show(world.data.k)", "pc:act{ action = 'poke', data = V } show('stored')",
+  "pc:emit('noise', 0, V) show('stored')", "t.k = 'old' t.k = V show(t.k)", "t:replace('bag', { k = V }) show(t.k)", "show(here:count{ k = V })", "t.other = V t.k = V show(t.k)"
+};
+
+static void t_value_bytes(void)
+{
+  size_t row = test_row();
+  const char *made = shapes[row % ARRAY_LEN(shapes)].made, *where = stores[row / ARRAY_LEN(shapes)];
+  long rest = shapes[row % ARRAY_LEN(shapes)].rest, max, over;
+  char v[200], code[900];
+  stage g;
+  open_basic(&g);
+  for (max = 64; max <= 4096; max *= 8) for (over = 0; over < 2; over++) {
+    const char *seen;
+    g.cfg.v[CFG_VALUE_BYTES_MAX] = max;
+    (void)snprintf(v, sizeof v, made, max - rest + over);
+    (void)snprintf(code, sizeof code, "local here = pc.location local t = here:create('thing') local V = %s local function show(x) pc:tell(x ~= nil and x ~= 'old' and 'stored' or 'lost') end local ok, why = pcall(function() %s end) if not ok then pc:tell(why) end", v, where);
+    seen = run(&g, code);
+    if (over ? strstr(seen, "stored") != NULL || !strstr(seen, "bytes") : strcmp(seen, "stored") != 0) {
+      fprintf(stderr, "  %s with %s at %ld%s: %s\n", where, v, max, over ? " and one" : "", seen);
+      script_said();
+      CHECK(0);
+    }
+  }
+  stage_close(&g);
+}
+
 static void near(const char *what, long got, long want, long off)
 {
   if (got >= want - off && got <= want + off) return;
@@ -914,6 +950,7 @@ const test_case suite_script[] = {
   { "chargen", t_chargen, T_PLAIN },
   { "little_memory", t_little_memory, T_PLAIN },
   { "limits", t_limits, T_PLAIN },
+  { "value_bytes", t_value_bytes, T_ROWS(ARRAY_LEN(shapes) * ARRAY_LEN(stores)) },
   { "commands_sweep", t_sweep_commands, T_SWEEP },
   { "values", t_values, T_PLAIN },
   { "stacks", t_stacks, T_PLAIN },
