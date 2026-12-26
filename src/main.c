@@ -17,7 +17,7 @@
 static const char usage[] =
   "mud [--config file]      run the server\n"
   "    --check-config       read the configuration and stop\n"
-  "    --check-content      load every script and stop\n"
+  "    --check-content      load every script, try every map and stop\n"
   "    --check-db           read the whole database and stop\n"
   "    --make-admin <name>  make an account an admin; the server must not run\n"
   "    --version\n";
@@ -44,12 +44,18 @@ static int check_content(const config *cfg)
   buffer why;
   err e;
   buf_init(&why, MEM_GENERAL, 0);
+  server_limits(cfg);
   e = world_init(&w, cfg);
   if (e == ERR_OK) {
     e = script_open(&s, &w, cfg, NULL);
-    if (e == ERR_OK) { e = script_load(s, NULL, 1, &why); script_close(s); }
+    if (e == ERR_OK) {
+      e = script_load(s, NULL, 1, &why);
+      if (e == ERR_OK) e = script_maps_try(s, &why);
+      script_close(s);
+    }
     world_free(&w);
   }
+  if (e != ERR_OK && why.len == 0) { buf_add_z(&why, err_text(e)); buf_add_c(&why, '\n'); }
   if (e != ERR_OK) return say("the content has problems:", &why);
   buf_free(&why);
   puts("the content is good");

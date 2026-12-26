@@ -54,6 +54,7 @@ static void drop(op *o)
   sys_wipe(&o->row, sizeof o->row);
   buf_free(&o->effect);
   buf_free(&o->out);
+  map_run_free(o->maps);
   mem_free(o->line);
   mem_free(o);
 }
@@ -148,7 +149,7 @@ static void ride_put(void *ctx, db_job *j)
 {
   op *o = ctx;
   if (o->ride_put) o->ride_put(o, j);
-  if (o->entry) put_outcome(o, j, "succeeded");
+  if (o->entry) put_outcome(o, j, outcome_of(o->result));
 }
 
 static void ride_done(void *ctx, err e)
@@ -157,7 +158,7 @@ static void ride_done(void *ctx, err e)
   o->noted = 1;                                           /* in the same batch, now or when it works again */
   if (o->after && (e == ERR_OK || (o->cmd->flags & A_VIEW))) { o->after(o); return; }
   if (e != ERR_OK) (void)op_say(o, e, "{yellow}It is done, but it cannot be stored at the moment (%s). The server keeps trying.{/}", err_text(e));
-  op_end(o, ERR_OK);
+  op_end(o, o->result);
 }
 
 void op_ride(op *o, void (*put)(void *ctx, db_job *j), int first)
@@ -997,9 +998,20 @@ void admin_closed(admin *a, session *s)
   if (a->tracer == s->id) { a->tracer = 0; script_trace(a->scripts, 0, 0, NULL, NULL); }
 }
 
+static void take_steps(admin *a)
+{
+  link *l = a->ops.next;
+  while (l != &a->ops) {
+    op *o = OP(l);
+    l = l->next;
+    if (o->step) o->step(o);
+  }
+}
+
 void admin_tick(admin *a, uint64_t now)
 {
   const link *l;
+  take_steps(a);
   EACH_OP(a, l) {
     op *o = OP(l);
     session *s = op_session(o);

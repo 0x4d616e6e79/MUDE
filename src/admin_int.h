@@ -76,7 +76,13 @@ struct op {
   char name[PLAYER_NAME_MAX + 1];
   char made[PASSWORD_MADE_MAX];
   cell find[2];
+
+  /* What takes too long for one go: a step each tick, until it ends the op or sets it to NULL. */
+  void (*step)(op *o);
+  struct map_run *maps;                /* @map ... all */
+  err result;                          /* what op_ride ends it with: some of it may have failed */
 };
+void map_run_free(struct map_run *m);
 
 /* admin.c: how an op goes on and ends -------------------------------------- */
 

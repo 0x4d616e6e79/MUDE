@@ -62,7 +62,18 @@ uint32_t script_char_version(const script *s);
 /* Runs migrate(char, from_version). */
 err script_migrate(script *s, uint64_t who, uint32_t from);
 
-/* Maps: checks or performs an import. report receives lines of text. */
+/* The maps in maps/ and in the folders there, by name, without ".lua". A map is
+ * called like its file; folders are only for order. */
+typedef struct map_list { str **v; size_t count, cap; } map_list;
+/* ERR_ARG and the reasons when a name is not possible or there twice. The good ones are listed. */
+err script_maps(script *s, map_list *out, buffer *problems);
+void script_maps_free(map_list *l);
+const char *script_map_name(const char *path);
+/* From a name, or a path below maps/, to the path. ERR_ARG when two are called so. */
+#define MAP_PATH_MAX 128u
+err script_map_find(script *s, const char *name, char path[MAP_PATH_MAX], buffer *problems);
+
+/* Checks or performs an import. report receives lines of text. */
 typedef struct map_hooks {
   void *ctx;
   /* 1 if this map put this object here before. NULL: nothing was. */
@@ -70,7 +81,9 @@ typedef struct map_hooks {
   /* Remembers it; part of the running command. */
   err (*place)(void *ctx, const char *map, const location *at, const str *object);
 } map_hooks;
-err script_map(script *s, const char *name, int import, const map_hooks *hooks, buffer *report);
+err script_map(script *s, const char *path, int import, const map_hooks *hooks, buffer *report);
+/* Imports every map into a world that nobody will play in, which shows whether that works. */
+err script_maps_try(script *s, buffer *problems);
 
 /* For administration ------------------------------------------------------- */
 

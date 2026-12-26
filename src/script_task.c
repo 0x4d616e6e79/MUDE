@@ -190,7 +190,7 @@ static const char *event_what(const script *s, const event *e, char out[WHAT_MAX
 /* Finds the command in a line and makes the task ready to run it. */
 static err command_of(script *s, task *t, const char *line, size_t n, int *known)
 {
-  char verb[64];
+  char verb[64 + 1];                                      /* one more shows that it is too long */
   size_t i = 0, len;
   int several;
   const container *c = world_container(s->w, t->actor);

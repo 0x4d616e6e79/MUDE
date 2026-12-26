@@ -126,45 +126,77 @@ static int by_name(const void *a, const void *b)
   return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx)
+typedef struct names { char **v; size_t count, cap; } names;
+
+static err keep_name(names *l, const char *name)
 {
-  DIR *d;
+  size_t n = strlen(name) + 1;
+  char *copy;
+  if (l->count == l->cap) {
+    size_t cap = l->cap ? l->cap * 2 : 32;
+    char **grown = realloc(l->v, cap * sizeof *grown);
+    if (!grown) return ERR_NOMEM;
+    l->v = grown;
+    l->cap = cap;
+  }
+  copy = malloc(n);
+  if (!copy) return ERR_NOMEM;
+  memcpy(copy, name, n);
+  l->v[l->count++] = copy;
+  return ERR_OK;
+}
+
+/* below is the way from path to this directory, or empty. levels: how many may
+ * still follow; -1 leaves directories alone. */
+static err gather(names *l, const char *path, const char *below, const char *suffix, int levels)
+{
+  char full[PATH_TEXT_MAX], name[PATH_TEXT_MAX];
+  const char *slash = below[0] ? "/" : "";
   struct dirent *ent;
-  char **names = NULL;
-  size_t count = 0, cap = 0, i, slen = strlen(suffix);
+  size_t slen = strlen(suffix);
+  DIR *d;
   err e = ERR_OK;
   if (fault_hit(FAULT_FILE)) return ERR_IO;
-  d = opendir(path);
+  if ((size_t)snprintf(full, sizeof full, "%s%s%s", path, slash, below) >= sizeof full) return ERR_LIMIT;
+  d = opendir(full);
   if (!d) return errno == ENOENT ? ERR_NOT_FOUND : ERR_IO;
-  while ((ent = readdir(d)) != NULL) {
+  while (e == ERR_OK && (ent = readdir(d)) != NULL) {
     size_t n = strlen(ent->d_name);
-    char full[PATH_TEXT_MAX], *copy;
     struct stat st;
-    if (ent->d_name[0] == '.' || n <= slen || strcmp(ent->d_name + n - slen, suffix) != 0)
+    if (ent->d_name[0] == '.') continue;
+    if ((size_t)snprintf(name, sizeof name, "%s%s%s", below, slash, ent->d_name) >= sizeof name ||
+        (size_t)snprintf(full, sizeof full, "%s/%s", path, name) >= sizeof full) {
+      if (levels >= 0) e = ERR_LIMIT;
       continue;
-    if ((size_t)snprintf(full, sizeof full, "%s/%s", path, ent->d_name) >= sizeof full) continue;
-    if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-    if (count == cap) {
-      size_t ncap = cap ? cap * 2 : 32;
-      char **grown = realloc(names, ncap * sizeof *names);
-      if (!grown) { e = ERR_NOMEM; break; }
-      names = grown;
-      cap = ncap;
     }
-    copy = malloc(n + 1);
-    if (!copy) { e = ERR_NOMEM; break; }
-    memcpy(copy, ent->d_name, n + 1);
-    names[count++] = copy;
+    if (stat(full, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
+      if (levels >= 0) e = levels == 0 ? ERR_LIMIT : gather(l, path, name, suffix, levels - 1);
+      if (e == ERR_NOT_FOUND) e = ERR_OK;                 /* gone in this moment */
+    } else if (S_ISREG(st.st_mode) && n > slen && strcmp(ent->d_name + n - slen, suffix) == 0) e = keep_name(l, name);
   }
   (void)closedir(d);
-  if (count > 1) qsort(names, count, sizeof *names, by_name);
-  for (i = 0; i < count; i++) {
-    if (e == ERR_OK) e = fn(ctx, names[i]);
-    free(names[i]);
-  }
-  free(names);
   return e;
 }
+
+static err each_name(const char *path, const char *suffix, int levels, dir_fn fn, void *ctx)
+{
+  names l;
+  size_t i;
+  err e;
+  memset(&l, 0, sizeof l);
+  e = gather(&l, path, "", suffix, levels);
+  if (l.count > 1) qsort(l.v, l.count, sizeof *l.v, by_name);
+  for (i = 0; i < l.count; i++) {
+    if (e == ERR_OK) e = fn(ctx, l.v[i]);
+    free(l.v[i]);
+  }
+  free(l.v);
+  return e;
+}
+
+err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx) { return each_name(path, suffix, -1, fn, ctx); }
+err dir_tree(const char *path, const char *suffix, dir_fn fn, void *ctx) { return each_name(path, suffix, DIR_LEVELS, fn, ctx); }
 
 err file_lock(const char *path, int *fd)
 {

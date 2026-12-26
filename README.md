@@ -69,6 +69,7 @@ end
 ```
 
 An admin loads them with `@script reload all`, and makes a lantern with `@spawn lantern`.
+Folders keep a large game in order: `content/objects/tools/lantern.lua` is a lantern, too.
 Section 7 of [DESIGN.md](DESIGN.md) has the whole API, section 8 more examples.
 
 ## What is where

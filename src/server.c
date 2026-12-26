@@ -358,39 +358,9 @@ int server_exit_code(const server *v) { return v->exit_code; }
 
 /* Opening and closing ------------------------------------------------------ */
 
-typedef struct importing { server *v; buffer *why; } importing;
-
-static err import_one(void *ctx, const char *file)
+static err save_new(server *v, buffer *why)
 {
-  importing *im = ctx;
-  map_hooks h;
-  char name[80];
-  buffer report;
-  err e;
-  size_t n = strlen(file) - 4;
-  if (n >= sizeof name) return ERR_ARG;
-  memcpy(name, file, n);
-  name[n] = 0;
-  buf_init(&report, MEM_GENERAL, 0);
-  h.ctx = &im->v->st;
-  h.placed = store_was_placed;
-  h.place = store_place;
-  e = script_map(im->v->scripts, name, 1, &h, &report);
-  if (e != ERR_OK) buf_add(im->why, report.data ? report.data : "", report.len);
-  buf_free(&report);
-  return e;
-}
-
-static err import_maps(server *v, buffer *why)
-{
-  char dir[CONFIG_TEXT_MAX * 2 + 8];
-  importing im;
-  err e;
-  im.v = v;
-  im.why = why;
-  config_path(&v->cfg, v->cfg.content_dir, "maps", dir, sizeof dir);
-  e = dir_each(dir, ".lua", import_one, &im);
-  if (e != ERR_OK) return e == ERR_NOT_FOUND ? ERR_OK : e;
+  err e = ERR_OK;
   /* What fails here will fail again, so it is not tried again. */
   while (e == ERR_OK && store_is_dirty(&v->st)) {
     e = store_save(&v->st);
@@ -399,6 +369,33 @@ static err import_maps(server *v, buffer *why)
   }
   if (e != ERR_OK) buf_addf(why, "the new world cannot be saved: %s\n", err_text(e));
   return e;
+}
+
+/* All in one batch, unless the world is larger than memory. */
+static err import_maps(server *v, buffer *why)
+{
+  map_hooks h;
+  map_list l;
+  size_t i;
+  err e = script_maps(v->scripts, &l, why);
+  h.ctx = &v->st;
+  h.placed = store_was_placed;
+  h.place = store_place;
+  store_importing(&v->st, 1);                             /* saved only if there is more than one batch */
+  for (i = 0; e == ERR_OK && i < l.count; i++) {
+    int tries = 0;
+    do {
+      buffer report;
+      if (tries || store_wants_room()) { e = save_new(v, why); if (e != ERR_OK) break; store_make_room(&v->st); }
+      buf_init(&report, MEM_GENERAL, 0);
+      e = script_map(v->scripts, l.v[i]->data, 1, &h, &report);
+      if (e != ERR_OK && (e != ERR_NOMEM || tries)) buf_add(why, report.data ? report.data : "", report.len);
+      buf_free(&report);
+    } while (e == ERR_NOMEM && !tries++);                 /* once more with all the memory there is */
+  }
+  script_maps_free(&l);
+  store_importing(&v->st, 0);
+  return e == ERR_OK ? save_new(v, why) : e;
 }
 
 static err open_storage(server *v, buffer *why)
@@ -464,6 +461,13 @@ static err open_admin(server *v, buffer *why)
   return admin_open(a, why);
 }
 
+void server_limits(const config *cfg)
+{
+  mem_set_limit(MEM_WORLD, (uint64_t)cfg->v[CFG_WORLD_MEMORY_MB] * 1048576u);
+  mem_set_limit(MEM_SESSION, (uint64_t)cfg->v[CFG_NET_MEMORY_MB] * 1048576u);
+  mem_set_limit(MEM_UNDO, UNDO_BYTES);
+}
+
 err server_open(server **out, const config *cfg, buffer *why)
 {
   server *v = mem_zalloc(MEM_GENERAL, sizeof *v);
@@ -472,9 +476,7 @@ err server_open(server **out, const config *cfg, buffer *why)
   *out = NULL;
   if (!v) return ERR_NOMEM;
   v->cfg = *cfg;
-  mem_set_limit(MEM_WORLD, CFG(v, CFG_WORLD_MEMORY_MB) * 1048576u);
-  mem_set_limit(MEM_SESSION, CFG(v, CFG_NET_MEMORY_MB) * 1048576u);
-  mem_set_limit(MEM_UNDO, UNDO_BYTES);
+  server_limits(cfg);
   admin_init(&v->adm);
   e = world_init(&v->w, &v->cfg);
   if (e == ERR_OK) v->has_world = 1;

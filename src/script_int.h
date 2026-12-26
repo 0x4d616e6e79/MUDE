@@ -286,6 +286,12 @@ void open_loader(lua_State *L);
 err load_file(script *s, const char *path, int kind, script_file **out);
 /* The same with limits of its own, unless another file loaded it already. */
 err load_with_limits(script *s, const char *path, int kind);
+/* Is it the path of a file below its directory, without .lua? "forest/oak" */
+#define CONTENT_PATH_MAX 110u          /* fits into script_file.path */
+int content_path_valid(const char *p, size_t n);
+const char *content_path_problem(size_t n);            /* why not */
+#define FOLDERS_PROBLEM "the folders in it are too deep inside each other, or their names are too long"
+const char *path_name(const char *path);               /* what follows the last slash */
 void add_problem(script *s, const char *path, const char *text);
 /* The file of this kind whose main chunk runs now. Raises when there is none. */
 script_file *opening(lua_State *L, int kind, const char *what);

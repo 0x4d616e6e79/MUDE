@@ -11,6 +11,8 @@
 
 typedef struct server server;
 
+/* How much memory the world, the sessions and the undo of one command may use. */
+void server_limits(const config *cfg);
 /* Opens everything in order. When a step fails the earlier ones are undone and
  * why says what is wrong. The configuration is copied. */
 err server_open(server **out, const config *cfg, buffer *why);

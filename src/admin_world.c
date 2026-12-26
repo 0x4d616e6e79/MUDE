@@ -607,52 +607,184 @@ static void run_object_delete(op *o)
 
 /* Maps --------------------------------------------------------------------- */
 
-static err add_map(void *ctx, const char *name)
+static void add_report(buffer *out, const buffer *report)
 {
-  buffer *b = ctx;
-  buf_addf(b, "%.*s\n", (int)strlen(name) - 4, name);
-  return ERR_OK;
+  size_t n = report->len;
+  while (n && report->data[n - 1] == '\n') n--;
+  add_escaped_lines(out, report->data ? report->data : "", n);
+  if (buf_err(report) != ERR_OK) out->failed = ERR_NOMEM;
 }
 
-static void list_maps(op *o)
+static void show_maps(op *o)
 {
-  char dir[PATH_TEXT_MAX];
+  buffer rows, problems;
+  map_list l;
+  size_t i;
   err e;
-  config_path(o->a->cfg, o->a->cfg->content_dir, "maps", dir, sizeof dir);
-  e = dir_each(dir, ".lua", add_map, &o->out);
-  if (o->out.len == 0) (void)op_say(o, ERR_OK, "There are no maps.");
-  op_end(o, e == ERR_NOT_FOUND ? ERR_OK : e);
+  buf_init(&rows, MEM_GENERAL, 0);
+  buf_init(&problems, MEM_GENERAL, 0);
+  e = script_maps(o->a->scripts, &l, &problems);
+  for (i = 0; i < l.count; i++) buf_addf(&rows, "%s\tmaps/%s.lua\n", script_map_name(l.v[i]->data), l.v[i]->data);
+  if (l.count) add_table(o, "Map\tFile", rows.data ? rows.data : "", rows.len);
+  else if (e == ERR_OK) (void)op_say(o, e, "There are no maps.");
+  if (buf_err(&rows) != ERR_OK) o->out.failed = ERR_NOMEM;
+  add_report(&o->out, &problems);
+  script_maps_free(&l);
+  buf_free(&rows);
+  buf_free(&problems);
+  op_end(o, e);
 }
 
-static err do_map(op *o, int import, buffer *report)
+static err do_map(op *o, const char *path, int import, buffer *out)
 {
+  buffer report;
   map_hooks h;
+  err e;
   h.ctx = o->a->st;
   h.placed = store_was_placed;
   h.place = store_place;
-  return script_map(o->a->scripts, o->line, import, &h, report);
-}
-
-static err try_map(op *o, buffer *out)
-{
-  buffer report;
-  err e;
   buf_init(&report, MEM_GENERAL, 0);
-  e = do_map(o, 0, &report);
-  while (report.len && report.data[report.len - 1] == '\n') report.len--;
-  add_escaped_lines(out, report.data ? report.data : "", report.len);
+  e = script_map(o->a->scripts, path, import, &h, &report);
+  add_report(out, &report);
   buf_free(&report);
   return e;
 }
 
-static void check_map(op *o) { op_end(o, try_map(o, &o->out)); }
+static err find_map(op *o, char path[MAP_PATH_MAX], buffer *out)
+{
+  buffer problems;
+  err e;
+  buf_init(&problems, MEM_GENERAL, 0);
+  e = script_map_find(o->a->scripts, o->line, path, &problems);
+  add_report(out, &problems);
+  buf_free(&problems);
+  return e;
+}
+
+/* Every map, one after the other. Each is a command of its own, so a bad one
+ * spoils no other, and players have their turn between two of them. */
+
+#define MAPS_US 20000u                 /* of one tick */
+#define MAPS_NAMED 100u                /* in a question */
+#define ROOM_MS 10000u                 /* so long for the store to unload something */
+
+typedef struct map_run {
+  map_list list;
+  size_t next, bad;
+  int import, again;                   /* again: the next one has failed for memory once */
+  uint64_t held_ms;                    /* waits for memory since then, or 0 */
+  buffer failed, fine;
+} map_run;
+
+void map_run_free(map_run *m)
+{
+  if (!m) return;
+  script_maps_free(&m->list);
+  buf_free(&m->failed);
+  buf_free(&m->fine);
+  mem_free(m);
+}
+
+static void end_maps(op *o, int stopped)
+{
+  map_run *m = o->maps;
+  size_t good = m->next - m->bad;
+  const char *done = m->import ? "imported" : "good";
+  int one = m->next == 1;
+  o->step = NULL;
+  o->result = stopped ? ERR_DB : m->bad ? ERR_SCRIPT : ERR_OK;
+  if (stopped) (void)op_say(o, ERR_DB, "Nothing can be stored at the moment, so the other %lu map%s must wait. See @log server.", MANY(m->list.count - m->next));
+  if (m->bad) (void)op_say(o, ERR_OK, "%lu of %lu map%s %s %s, and {red}%lu{/} not:", UL(good), MANY(m->next), good == 1 ? "is" : "are", done, UL(m->bad));
+  else (void)op_say(o, ERR_OK, "%s%lu map%s %s %s.", m->next > 1 ? "All " : "", MANY(m->next), one ? "is" : "are", done);
+  buf_add(&o->out, m->failed.data ? m->failed.data : "", m->failed.len);
+  if (m->failed.len && m->fine.len) buf_add_c(&o->out, '\n');
+  buf_add(&o->out, m->fine.data ? m->fine.data : "", m->fine.len);
+  if (buf_err(&m->failed) != ERR_OK || buf_err(&m->fine) != ERR_OK) o->out.failed = ERR_NOMEM;
+  if (m->import) log_info("%s imported %lu of %lu maps", o->who, UL(good), UL(m->list.count));
+  if (m->import && !stopped) op_ride(o, NULL, 0); else op_end(o, o->result);
+}
+
+static void step_maps(op *o)
+{
+  map_run *m = o->maps;
+  uint64_t began = time_mono_us(), now = time_mono_ms();
+  if (!m->import && !op_session(o)) { op_end(o, ERR_CLOSED); return; }   /* nobody wants to know any more */
+  while (m->next < m->list.count) {
+    buffer one;
+    err e;
+    if (m->import && o->a->st->failed) { end_maps(o, 1); return; }
+    if (!m->held_ms && (m->again || store_wants_room())) { store_press(o->a->st); m->held_ms = now; }
+    if (m->held_ms && store_is_pressed(o->a->st) && time_since(now, m->held_ms) < ROOM_MS) return;
+    if (time_mono_us() - began > MAPS_US) return;
+    buf_init(&one, MEM_GENERAL, 0);
+    e = do_map(o, m->list.v[m->next]->data, m->import, &one);
+    m->held_ms = 0;
+    m->again = e == ERR_NOMEM && !m->again;
+    if (m->again) { buf_free(&one); continue; }
+    m->next++;
+    if (one.len) buf_add_c(&one, '\n');
+    if (e != ERR_OK) m->bad++;
+    buf_add(e == ERR_OK ? &m->fine : &m->failed, one.data ? one.data : "", one.len);
+    buf_free(&one);
+  }
+  end_maps(o, 0);
+}
+
+static void start_maps(op *o, int import)
+{
+  map_run *m = mem_zalloc(MEM_GENERAL, sizeof *m);
+  buffer problems;
+  err e;
+  if (!m) { op_end(o, ERR_NOMEM); return; }
+  buf_init(&m->failed, MEM_GENERAL, 0);
+  buf_init(&m->fine, MEM_GENERAL, 0);
+  m->import = import;
+  o->maps = m;
+  buf_init(&problems, MEM_GENERAL, 0);
+  e = script_maps(o->a->scripts, &m->list, &problems);
+  add_report(&o->out, &problems);
+  buf_free(&problems);
+  if (e != ERR_OK) { op_end(o, e); return; }
+  if (m->list.count == 0) { (void)op_say(o, ERR_OK, "There are no maps."); op_end(o, ERR_OK); return; }
+  o->step = step_maps;
+}
+
+static void check_map(op *o)
+{
+  char path[MAP_PATH_MAX];
+  err e;
+  if (word_is(o, 0, "all")) { start_maps(o, 0); return; }
+  e = find_map(o, path, &o->out);
+  op_end(o, e == ERR_OK ? do_map(o, path, 0, &o->out) : e);
+}
+
+static err prepare_all(op *o)
+{
+  buffer problems;
+  map_list l;
+  size_t i;
+  err e;
+  buf_init(&problems, MEM_GENERAL, 0);
+  e = script_maps(o->a->scripts, &l, &problems);
+  add_report(&o->out, &problems);
+  buf_free(&problems);
+  if (e == ERR_OK && l.count == 0) e = op_say(o, ERR_NOT_FOUND, "There are no maps.");
+  if (e == ERR_OK) buf_addf(&o->effect, "Imports %lu map%s, one after the other, each of them completely or not at all. What was placed before is not placed again:", MANY(l.count));
+  for (i = 0; e == ERR_OK && i < l.count && i < MAPS_NAMED; i++) buf_addf(&o->effect, "%s %s", i ? "," : "", script_map_name(l.v[i]->data));
+  if (e == ERR_OK && i < l.count) buf_addf(&o->effect, ", and %lu more", UL(l.count - i));
+  script_maps_free(&l);
+  return e;
+}
 
 static err prepare_import(op *o)
 {
+  char path[MAP_PATH_MAX];
   buffer report;
   err e;
+  if (word_is(o, 0, "all")) return prepare_all(o);
   buf_init(&report, MEM_GENERAL, 0);
-  e = try_map(o, &report);
+  e = find_map(o, path, &report);
+  if (e == ERR_OK) e = do_map(o, path, 0, &report);
   buf_add(e == ERR_OK ? &o->effect : &o->out, report.data ? report.data : "", report.len);
   buf_free(&report);
   return e == ERR_ARG ? ERR_NOT_FOUND : e;
@@ -660,13 +792,12 @@ static err prepare_import(op *o)
 
 static void import_map(op *o)
 {
-  buffer report;
+  char path[MAP_PATH_MAX];
   err e;
   if (op_store_fails(o)) return;
-  buf_init(&report, MEM_GENERAL, 0);
-  e = do_map(o, 1, &report);
-  add_escaped_lines(&o->out, report.data ? report.data : "", report.len);
-  buf_free(&report);
+  if (word_is(o, 0, "all")) { start_maps(o, 1); return; }
+  e = find_map(o, path, &o->out);
+  if (e == ERR_OK) e = do_map(o, path, 1, &o->out);
   if (e != ERR_OK) { op_end(o, e); return; }
   log_info("%s imported the map %s", o->who, o->line);
   op_ride(o, NULL, 0);
@@ -763,9 +894,9 @@ const admin_command world_commands[] = {
   { "object", "delete", A_ASK | A_PASS, 1, 1, "<object>", "Forgets an object that nobody uses and whose script is gone.", NULL, prepare_object_delete, run_object_delete },
   { "terrain", "set", 0, 1, 4, "<object> [x y z]", "Changes the terrain of a location.", "@terrain set plank_floor 98 38 0", prepare_location, run_terrain },
   { "region", "set", 0, 1, 4, "<object> [x y z]", "Changes the region of a location.", "@region set the_docks", prepare_location, run_region },
-  { "map", "list", A_VIEW, 0, 0, "", "The maps that can be imported.", NULL, NULL, list_maps },
-  { "map", "check", A_VIEW, 1, 1, "<map>", "Tells what an import would change.", "@map check harbor", NULL, check_map },
-  { "map", "import", A_ASK, 1, 1, "<map>", "Imports it. What was placed before is not placed again.", "@map import harbor", prepare_import, import_map },
+  { "map", "list", A_VIEW, 0, 0, "", "The maps that can be imported.", NULL, NULL, show_maps },
+  { "map", "check", A_VIEW, 1, 1, "<map|all>", "Tells what an import would change.", "@map check harbor", NULL, check_map },
+  { "map", "import", A_ASK, 1, 1, "<map|all>", "Imports it, or every one. What was placed before is not placed again.", "@map import harbor", prepare_import, import_map },
   { "chunk", "list", A_VIEW, 0, 0, "", "The loaded chunks.", NULL, NULL, list_chunks },
   { "chunk", "show", A_VIEW, 0, 3, "[x y z]", "The chunk of a location, and its fullest locations.", "@chunk show 98 38 0", prepare_place, show_chunk },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }

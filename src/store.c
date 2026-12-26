@@ -191,6 +191,8 @@ err store_load_body(store *s, uint64_t container_id, pc *p)
 /* Half of all numbers. No world gets there in its lifetime, and what is left lasts as long again. */
 #define COUNTER_MAX ((int64_t)1 << 61)
 
+#define FIRST_IMPORT "first_import"     /* only there while it goes on, or did, over several batches */
+
 enum { SEEN_NEXT_ID = 1, SEEN_TIME = 2, SEEN_BOTH = 3 };
 
 /* Which counter a row of READ_META holds, 0 for something else, and whether its value can be. */
@@ -202,6 +204,13 @@ static int counter_of(const db_rows *q, int64_t *v, int *possible)
   *v = db_int(q, 1);
   *possible = !which || (*v >= (which == SEEN_NEXT_ID ? (int64_t)FIRST_FREE_ID : 1) && *v <= COUNTER_MAX);
   return which;
+}
+
+static int is_first_import(const db_rows *q)
+{
+  size_t n;
+  const char *key = db_text(q, 0, &n);
+  return n == sizeof FIRST_IMPORT - 1 && memcmp(key, FIRST_IMPORT, n) == 0;
 }
 
 static err read_counters(store *s, buffer *why)
@@ -216,6 +225,7 @@ static err read_counters(store *s, buffer *why)
     if (!possible) { e = ERR_CORRUPT; break; }
     if (which == SEEN_NEXT_ID) s->w->next_id = (uint64_t)v;
     if (which == SEEN_TIME) s->w->now_ms = (uint64_t)v;
+    if (!which && is_first_import(&q)) s->importing = s->importing_saved = v != 0;
     seen |= which;
   }
   db_end(&q);
@@ -320,11 +330,14 @@ int store_is_new(store *s)
 {
   db_rows q;
   err e;
+  if (s->importing) return 1;
   db_ask(&q, db_main(s->d), READ_ANY_CHUNK);
   e = db_next(&q);
   db_end(&q);
   return e == ERR_NOT_FOUND;
 }
+
+void store_importing(store *s, int on) { s->importing = on; }
 
 /* Saving ------------------------------------------------------------------- */
 
@@ -417,6 +430,7 @@ err store_collect(store *s, db_job *j)
   }
   put_counter(j, "next_id", w->next_id);
   put_counter(j, "world_time_ms", w->now_ms);
+  if (s->importing != s->importing_saved) put_counter(j, FIRST_IMPORT, s->importing ? 1 : 0);
   return buf_err(&j->ops);
 }
 
@@ -424,6 +438,7 @@ void store_took(store *s)
 {
   world *w = s->w;
   placement *p;
+  s->importing_saved = s->importing;
   while (!link_empty(&w->dirty_objects)) link_remove(w->dirty_objects.next);
   while (!link_empty(&w->dirty_containers)) {
     LINK_OWNER(container, dirty, w->dirty_containers.next)->stored = 1;
@@ -445,7 +460,7 @@ void store_took(store *s)
 int store_is_dirty(const store *s)
 {
   const world *w = s->w;
-  return w->meta_dirty || !link_empty(&w->dirty_objects) || !link_empty(&w->dirty_containers) || !link_empty(&w->dirty_chunks) ||
+  return w->meta_dirty || s->importing != s->importing_saved || !link_empty(&w->dirty_objects) || !link_empty(&w->dirty_containers) || !link_empty(&w->dirty_chunks) ||
          !link_empty(&w->dirty_pcs) || !link_empty(&w->dead) || s->riders || (s->placed_first && !s->placed_first->sent);
 }
 
@@ -572,21 +587,26 @@ static void keep_near(store *s)
   }
 }
 
-unsigned store_unload(store *s, uint64_t idle_ms)
+static unsigned unload(store *s, uint64_t idle_ms, int all)
 {
   world *w = s->w;
   idnode *n, *next;
   unsigned gone = 0;
-  keep_near(s);
   if (s->in_flight || s->failed) return 0;     /* the database may still be older than memory */
   for (n = idmap_next(&w->chunks, NULL); n; n = next) {
     chunk *c = (chunk *)(void *)n;
     next = idmap_next(&w->chunks, n);
-    if (w->now_ms - c->used_ms <= idle_ms || !is_settled(c)) continue;
+    if ((!all && w->now_ms - c->used_ms <= idle_ms) || !is_settled(c)) continue;
     chunk_discard(w, c);
     gone++;
   }
   return gone;
+}
+
+unsigned store_unload(store *s, uint64_t idle_ms)
+{
+  keep_near(s);
+  return unload(s, idle_ms, 0);
 }
 
 void store_hurry(store *s) { s->hurry = 1; }
@@ -600,22 +620,27 @@ static int short_of(int parts)
   return limit && mem_used(MEM_WORLD) > (parts == 3 ? limit / 4 * 3 : limit / 8 * 7);
 }
 
+int store_wants_room(void) { return short_of(3); }
+void store_press(store *s) { s->press = 1; s->press_batch = s->batches + (s->in_flight != 0); }
+int store_is_pressed(const store *s) { return s->press; }
+
 void store_tick(store *s, uint64_t now)
 {
   uint64_t every = (uint64_t)s->w->cfg->v[CFG_DB_SAVE_MS];
   if (s->failed && now >= s->retry_ms) try_again(s);
-  if (!s->failed && short_of(3)) s->hurry |= store_is_dirty(s);   /* only what is saved can be unloaded */
+  if (!s->failed && (s->press || short_of(3))) s->hurry |= store_is_dirty(s);   /* only what is saved can be unloaded */
   if (!s->in_flight && !s->failed && (s->hurry || time_since(now, s->saved_ms) >= (store_is_dirty(s) ? every : QUIET_SAVE_MS))) {
     err e = store_save(s);
     if (e != ERR_OK) { log_error("cannot put a batch together: %s", err_text(e)); s->saved_ms = now; s->hurry = 0; }
   }
-  if (time_since(now, s->looked_ms) >= (short_of(7) ? 100u : 1000u)) {
+  if (time_since(now, s->looked_ms) >= (s->press || short_of(7) ? 100u : 1000u)) {
     uint64_t idle = (uint64_t)s->w->cfg->v[CFG_WORLD_UNLOAD_SEC] * 1000u;
     s->looked_ms = now;
     if (short_of(3) && idle > 10000u) idle = 10000u;
-    if (short_of(7)) idle = 0;
+    if (s->press || short_of(7)) idle = 0;
+    if (!s->in_flight && !s->failed && (s->batches > s->press_batch || !store_is_dirty(s))) s->press = 0;    /* this time */
     (void)store_unload(s, idle);
-    if (short_of(7) && time_since(now, s->warned_ms) >= 60000u) {
+    if (short_of(7) && !s->in_flight && !s->failed && time_since(now, s->warned_ms) >= 60000u) {
       s->warned_ms = now;
       log_warn("the world needs %lu of its %lu MB although all idle parts are unloaded", UL(mem_used(MEM_WORLD) >> 20), UL(mem_limit(MEM_WORLD) >> 20));
     }
@@ -652,6 +677,8 @@ err store_flush(store *s, unsigned ms)
   s->hasty = 0;
   return e;
 }
+
+void store_make_room(store *s) { (void)unload(s, 0, 1); }
 
 /* What maps have placed ---------------------------------------------------- */
 

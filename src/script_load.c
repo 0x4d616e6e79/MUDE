@@ -24,7 +24,7 @@ void add_problem(script *s, const char *path, const char *text)
   const char *end = strstr(text, "\nstack traceback:");
   size_t n = end ? (size_t)(end - text) : strlen(text), cut = PROBLEM_MAX;
   if (!s->problems) return;
-  if (strncmp(text, path, strlen(path)) != 0) { buf_add_z(s->problems, path); buf_add_z(s->problems, ": "); }
+  if (strncmp(text, path, strlen(path)) != 0) { log_escape(s->problems, path, strlen(path)); buf_add_z(s->problems, ": "); }
   while (n > PROBLEM_MAX && cut > PROBLEM_MAX - 4 && ((unsigned char)text[cut] & 0xC0) == 0x80) cut--;       /* not inside a character */
   log_escape(s->problems, text, n > PROBLEM_MAX ? cut : n);
   if (n > PROBLEM_MAX) buf_add_z(s->problems, "...");
@@ -157,7 +157,7 @@ static int l_object(lua_State *L)
   if (lua_getfield(L, 1, "id") != LUA_TSTRING) return luaL_error(L, "object needs an id = \"name\"");
   z = lua_tolstring(L, -1, &n);
   if (!object_name_valid(z, n)) return luaL_error(L, "'%s' is not a good id: use small letters, digits and _", shown(L, -1));
-  if (strlen(f->path) != n + 12 || memcmp(f->path + 8, z, n) != 0) return luaL_error(L, "the id is '%s', but the file is %s", z, f->path);
+  if (strlen(path_name(f->path)) != n + 4 || memcmp(path_name(f->path), z, n) != 0) return luaL_error(L, "the id is '%s', but the file is %s", z, f->path);
   f->object_name = str_new(z, n);
   if (!f->object_name) return raise_err(L, ERR_NOMEM, "cannot load the object");
   if (lua_getfield(L, 1, "tags") != LUA_TNIL) {
@@ -348,15 +348,14 @@ static err note_use(script_file *f, const char *path)
 static int l_use(lua_State *L)
 {
   script *s = script_of(L);
-  size_t n, i;
+  size_t n;
   const char *z = luaL_checklstring(L, 1, &n);
   char path[128];
   script_file *f;
   err e;
   if (n > 4 && memcmp(z + n - 4, ".lua", 4) == 0) n -= 4;
   if (n < 5 || n > 100 || memcmp(z, "lib/", 4) != 0) return luaL_error(L, "use needs a path such as \"lib/combat\"");
-  for (i = 4; i < n; i++)
-    if (!((z[i] >= 'a' && z[i] <= 'z') || (z[i] >= '0' && z[i] <= '9') || z[i] == '_')) return luaL_error(L, "'%s' is not a good path", shown(L, 1));
+  if (!content_path_valid(z + 4, n - 4)) return luaL_error(L, "'%s' is not a good path", shown(L, 1));
   (void)snprintf(path, sizeof path, "%.*s.lua", (int)n, z);
   f = s->staging ? find_file(&s->staged, path) : NULL;
   if (f && f->busy) return luaL_error(L, "%s and this file use each other", path);
@@ -450,10 +449,11 @@ static int run_file(lua_State *L)
       break;
     case FILE_COMMAND: {
       char name[80];
-      size_t n = strlen(f->path) - 13;                    /* commands/ .lua */
-      if (!f->cmd.name) f->cmd.name = str_in(MEM_GENERAL, f->path + 9, n);
+      const char *word = path_name(f->path);
+      size_t n = strlen(word) - 4;                        /* .lua */
+      if (!f->cmd.name) f->cmd.name = str_in(MEM_GENERAL, word, n);
       if (!f->cmd.name) return raise_err(L, ERR_NOMEM, "cannot load the command");
-      (void)snprintf(name, sizeof name, "cmd_%.*s", (int)n, f->path + 9);
+      (void)snprintf(name, sizeof name, "cmd_%.*s", (int)n, word);
       f->cmd.fn = find_function(L, env, name, 1);
       break;
     }
@@ -549,15 +549,38 @@ err load_with_limits(script *s, const char *path, int kind)
 
 typedef struct listing { script *s; const char *dir; int kind; err first; } listing;
 
+int content_path_valid(const char *p, size_t n)
+{
+  size_t i, from = 0;
+  if (n > CONTENT_PATH_MAX) return 0;
+  for (i = 0; i <= n; i++) {
+    if (i < n && p[i] != '/') continue;
+    if (!object_name_valid(p + from, i - from)) return 0;
+    from = i + 1;
+  }
+  return 1;
+}
+
+const char *path_name(const char *path)
+{
+  const char *slash = strrchr(path, '/');
+  return slash ? slash + 1 : path;
+}
+
+const char *content_path_problem(size_t n)
+{
+  return n > CONTENT_PATH_MAX ? "the path is too long" : "a file or folder name may only have small letters, digits and _, and starts with no digit";
+}
+
 static err take_name(void *ctx, const char *name)
 {
   listing *l = ctx;
   char path[128];
   size_t n = strlen(name) - 4;
   err e;
-  if (!object_name_valid(name, n)) {
-    (void)snprintf(path, sizeof path, "%s/%.60s", l->dir, name);
-    add_problem(l->s, path, "a file name may only have small letters, digits and _");
+  if (!content_path_valid(name, n)) {
+    (void)snprintf(path, sizeof path, "%s/%.100s", l->dir, name);
+    add_problem(l->s, path, content_path_problem(n));
     e = ERR_ARG;
   } else {
     (void)snprintf(path, sizeof path, "%s/%s", l->dir, name);
@@ -584,9 +607,9 @@ static err load_everything(script *s)
     l.dir = folders[i].dir;
     l.kind = folders[i].kind;
     config_path(s->cfg, s->cfg->content_dir, l.dir, full, sizeof full);
-    e = dir_each(full, ".lua", take_name, &l);
+    e = dir_tree(full, ".lua", take_name, &l);
     if (e == ERR_NOT_FOUND) continue;
-    if (e != ERR_OK) { add_problem(s, l.dir, err_text(e)); return e; }
+    if (e != ERR_OK) { add_problem(s, l.dir, e == ERR_LIMIT ? FOLDERS_PROBLEM : err_text(e)); return e; }
   }
   for (i = 0; i < 2; i++) {
     const char *name = i ? "prompt.lua" : "chargen.lua";
@@ -717,6 +740,40 @@ static int check_uses(script *s, const script_file *f)
   return 0;
 }
 
+/* What a file is called in the game, NULL if nothing else may be called so. */
+static const str *called(const script_file *f) { return f->kind == FILE_OBJECT ? f->object_name : f->kind == FILE_COMMAND ? f->cmd.name : NULL; }
+
+static int by_called(const void *a, const void *b)
+{
+  const script_file *f = *(const script_file *const *)a, *g = *(const script_file *const *)b;
+  int d = f->kind != g->kind ? f->kind - g->kind : strcmp(called(f)->data, called(g)->data);
+  return d ? d : strcmp(f->path, g->path);
+}
+
+/* Folders are only for order, so a name may stand in one of them only. */
+static err check_names(script *s, int *bad)
+{
+  const script_file **v = mem_alloc(MEM_GENERAL, (s->staged.count + s->files.count + 1) * sizeof *v);
+  size_t i, n = 0;
+  if (!v) return ERR_NOMEM;
+  for (i = 0; i < s->staged.count; i++) if (called(s->staged.v[i])) v[n++] = s->staged.v[i];
+  for (i = 0; i < s->files.count; i++) if (called(s->files.v[i]) && stays(s, s->files.v[i])) v[n++] = s->files.v[i];
+  qsort(v, n, sizeof *v, by_called);
+  for (i = 1; i < n; i++) {
+    const script_file *f = v[i], *g = v[i - 1];
+    char text[300];
+    int old;
+    if (f->kind != g->kind || !same_word(called(f), called(g))) continue;
+    if (!find_file(&s->staged, f->path)) { f = g; g = v[i]; }
+    old = !find_file(&s->staged, g->path);
+    (void)snprintf(text, sizeof text, "%s is called '%.64s' too%s", g->path, called(f)->data, old ? "; if you have moved the file, load all" : "");
+    add_problem(s, f->path, text);
+    *bad = 1;
+  }
+  mem_free(v);
+  return ERR_OK;
+}
+
 /* Tags that only the old files use make room for those of the new ones. */
 static int place_tags(script *s)
 {
@@ -764,6 +821,8 @@ static err check_staged(script *s)
 {
   size_t i;
   int bad = 0;
+  err e = check_names(s, &bad);
+  if (e != ERR_OK) return e;
   s->checks++;
   for (i = 0; i < s->staged.count; i++) {
     const script_file *f = s->staged.v[i];
@@ -871,7 +930,7 @@ static int kind_of(const char *path)
   for (i = 0; i < ARRAY_LEN(folders); i++) {
     size_t n = strlen(folders[i].dir), len = strlen(path);
     if (len > n + 5 && strncmp(path, folders[i].dir, n) == 0 && path[n] == '/' && strcmp(path + len - 4, ".lua") == 0 &&
-        object_name_valid(path + n + 1, len - n - 5)) return folders[i].kind;
+        content_path_valid(path + n + 1, len - n - 5)) return folders[i].kind;
   }
   return -1;
 }

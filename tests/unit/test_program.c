@@ -196,7 +196,7 @@ static void put(const char *name, const char *text) { CHECK_OK(file_write_all(te
 
 /* The command line ---------------------------------------------------------- */
 
-enum { NOTHING, NO_CONTENT, NO_CONFIG, BAD_SCRIPT, VAR_IS_FILE, LOG_IS_FILE, DB_IS_DIR, DB_IS_JUNK, DB_IS_EMPTY, LOCK_IS_DIR, MAPS_IS_FILE, CONTENT_IS_FILE, USED_BEFORE, BIG_CONFIG, CONFIG_IS_PIPE, SCRIPT_IS_PIPE, LOG_IS_PIPE, DB_IS_PIPE };
+enum { NOTHING, NO_CONTENT, NO_CONFIG, BAD_SCRIPT, VAR_IS_FILE, LOG_IS_FILE, DB_IS_DIR, DB_IS_JUNK, DB_IS_EMPTY, LOCK_IS_DIR, MAPS_IS_FILE, CONTENT_IS_FILE, USED_BEFORE, BIG_CONFIG, BAD_MAP, TWO_MAPS, LARGE_MAP, GOOD_FOLDERS, CONFIG_IS_PIPE, SCRIPT_IS_PIPE, LOG_IS_PIPE, DB_IS_PIPE };
 
 /* CONF stands for a file with this text. */
 typedef struct line { const char *words, *conf; int setup, code; const char *says; } line;
@@ -223,13 +223,25 @@ static const line lines[] = {
   { "--make-admin An';--", NULL, NOTHING, 1, "3 to 16 letters" }, { "--make-admin \303\204nna", NULL, NOTHING, 1, "3 to 16 letters" }, { "--make-admin Anna", NULL, VAR_IS_FILE, 1, "the database cannot be opened" }, { "--make-admin Anna", NULL, DB_IS_JUNK, 1, "cannot be opened" },
   /* Without a word it starts, or says why not. */
   { "", NULL, NO_CONTENT, 1, "the server cannot start" }, { "", NULL, BAD_SCRIPT, 1, "coin.lua" }, { "", NULL, VAR_IS_FILE, 1, "cannot write logs" }, { "", NULL, LOG_IS_FILE, 1, "cannot write logs" }, { "", NULL, DB_IS_DIR, 1, "the server cannot start" },
+  { "--check-content", NULL, BAD_MAP, 1, "maps/far/docks.lua: row 1, column 2: there is no object 'watr'" }, { "", NULL, BAD_MAP, 1, "maps/far/docks.lua: row 1, column 2: there is no object 'watr'" },
+  { "--check-content", NULL, TWO_MAPS, 1, "maps/m.lua: maps/far/m.lua is called 'm' too" }, { "", NULL, TWO_MAPS, 1, "maps/m.lua: maps/far/m.lua is called 'm' too" },
+  { "--check-content", NULL, LARGE_MAP, 1, "too large to import at once" }, { "", NULL, LARGE_MAP, 1, "too large to import at once" }, { "--check-content", NULL, GOOD_FOLDERS, 0, "the content is good" }, { "--check-content", NULL, MAPS_IS_FILE, 1, "the content has problems" },
   { "--check-content", NULL, SCRIPT_IS_PIPE, 0, "the content is good" }, { "", NULL, LOG_IS_PIPE, 1, "cannot write logs" }, { "", NULL, DB_IS_PIPE, 1, "the server cannot start" }, { "--check-db", NULL, DB_IS_PIPE, 1, "the database cannot be opened" },
   { "", NULL, DB_IS_JUNK, 1, "put a backup in the place of" }, { "", NULL, LOCK_IS_DIR, 1, "cannot lock" }, { "", NULL, MAPS_IS_FILE, 1, "the server cannot start" }, { "", NULL, CONTENT_IS_FILE, 1, "the server cannot start" }
 };
 
 static void prepare(int setup)
 {
+  if (setup == BAD_MAP || setup == TWO_MAPS || setup == LARGE_MAP || setup == GOOD_FOLDERS) CHECK_OK(dir_make(test_path("content/maps/far")));
   switch (setup) {
+    case BAD_MAP: put("content/maps/far/docks.lua", "map { origin = { x = 9, y = 9 }, legend = { ['.'] = 'floor', ['~'] = 'watr' }, rows = { '.~~' } }"); break;
+    case TWO_MAPS: put("content/maps/far/m.lua", "map { origin = { x = 9, y = 9 }, legend = { ['.'] = 'floor' }, rows = { '.' } }"); break;
+    case LARGE_MAP: put("content/maps/far/sea.lua", "local r = ('.'):rep(900) local t = {} for i = 1, 900 do t[i] = r end map { origin = { x = 9, y = 9 }, legend = { ['.'] = 'floor' }, rows = t }"); break;
+    case GOOD_FOLDERS:
+      put("content/maps/far/docks.lua", "map { origin = { x = 9, y = 9 }, legend = { ['.'] = { 'floor', 'crab' } }, rows = { '...' } }");
+      CHECK_OK(dir_make(test_path("content/objects/sea/shore")));
+      put("content/objects/sea/shore/crab.lua", "object { id = 'crab' }");
+      break;
     case NO_CONTENT: CHECK(rename(test_path("content"), test_path("elsewhere")) == 0); break;
     case CONTENT_IS_FILE: CHECK(rename(test_path("content"), test_path("elsewhere")) == 0); put("content", "x"); break;
     case NO_CONFIG: CHECK_OK(file_remove(test_path("mud.conf.lua"))); break;

@@ -28,6 +28,11 @@ void file_close(int fd);
 /* Calls fn with the name of each regular file ending in suffix, sorted. */
 typedef err (*dir_fn)(void *ctx, const char *name);
 err dir_each(const char *path, const char *suffix, dir_fn fn, void *ctx);
+/* The same with the files in the folders below, as "forest/oak.lua". ERR_LIMIT
+ * when folders lie deeper than this or lead back to where they came from, or a
+ * path is too long. */
+#define DIR_LEVELS 8
+err dir_tree(const char *path, const char *suffix, dir_fn fn, void *ctx);
 
 /* An exclusive lock held until file_unlock or the process ends. ERR_BUSY if
  * another process has it. */

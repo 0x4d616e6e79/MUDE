@@ -6,8 +6,10 @@
 #include "script_int.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "platform_file.h"
 #include "platform_time.h"
 #include "utf8.h"
 
@@ -17,6 +19,7 @@
 #define ROWS_MAX 4096u
 #define ROW_BYTES 4194304u             /* all rows of a file together */
 #define PROBLEMS_MAX 20u
+#define TRY_BYTES 10000u                /* so much about maps with problems is enough */
 
 typedef struct symbol { uint32_t cp; supply *things; uint32_t count; int checked; } symbol;
 
@@ -332,16 +335,17 @@ static void add_report(buffer *out, const importing *im)
            im->doing ? "changed" : "to change", UL(c->regions), UL(c->placed), UL(c->before));
 }
 
-err script_map(script *s, const char *name, int import, const map_hooks *hooks, buffer *report)
+err script_map(script *s, const char *file, int import, const map_hooks *hooks, buffer *report)
 {
   map_plan *plan;
   importing im;
-  char path[128];
+  const char *name = path_name(file);
+  char path[MAP_PATH_MAX];
   err e;
-  if (!object_name_valid(name, strlen(name))) { buf_add_z(report, "that is not the name of a map\n"); return ERR_ARG; }
+  if (!content_path_valid(file, strlen(file))) { buf_add_z(report, "that is not the name of a map\n"); return ERR_ARG; }
   plan = mem_zalloc(MEM_GENERAL, sizeof *plan);
   if (!plan) return ERR_NOMEM;
-  (void)snprintf(path, sizeof path, "maps/%s.lua", name);
+  (void)snprintf(path, sizeof path, "maps/%s.lua", file);
   s->problems = report;
   s->staging = 1;
   s->plan = plan;
@@ -375,4 +379,132 @@ err script_map(script *s, const char *name, int import, const map_hooks *hooks, 
   free_plan(plan);
   mem_free(plan);
   return e;
+}
+
+/* Finding them ------------------------------------------------------------- */
+
+typedef struct finding { map_list *list; buffer *problems; int bad; } finding;
+
+static void map_problem(finding *f, const char *file, const char *text)
+{
+  buf_add_z(f->problems, "maps/");
+  log_escape(f->problems, file, strlen(file));
+  buf_addf(f->problems, ": %s\n", text);
+  f->bad = 1;
+}
+
+static err take_map(void *ctx, const char *file)
+{
+  finding *f = ctx;
+  map_list *l = f->list;
+  size_t n = strlen(file) - 4;
+  if (!content_path_valid(file, n)) { map_problem(f, file, content_path_problem(n)); return ERR_OK; }
+  if (strcmp(path_name(file), "all.lua") == 0) { map_problem(f, file, "no map may be called 'all', because that means every map"); return ERR_OK; }
+  if (l->count == l->cap) {
+    size_t cap = l->cap ? l->cap * 2 : 32;
+    str **grown = mem_resize(MEM_GENERAL, l->v, cap * sizeof *grown);
+    if (!grown) return ERR_NOMEM;
+    l->v = grown;
+    l->cap = cap;
+  }
+  l->v[l->count] = str_in(MEM_GENERAL, file, n);
+  return l->v[l->count] ? (l->count++, ERR_OK) : ERR_NOMEM;
+}
+
+static int by_map_name(const void *a, const void *b)
+{
+  const str *x = *(const str *const *)a, *y = *(const str *const *)b;
+  int d = strcmp(path_name(x->data), path_name(y->data));
+  return d ? d : strcmp(x->data, y->data);
+}
+
+void script_maps_free(map_list *l)
+{
+  while (l->count) str_unref(l->v[--l->count]);
+  mem_free(l->v);
+  memset(l, 0, sizeof *l);
+}
+
+const char *script_map_name(const char *path) { return path_name(path); }
+
+err script_maps(script *s, map_list *out, buffer *problems)
+{
+  char dir[PATH_TEXT_MAX * 2 + 8], text[200];
+  finding f;
+  size_t i;
+  err e;
+  memset(out, 0, sizeof *out);
+  f.list = out;
+  f.problems = problems;
+  f.bad = 0;
+  config_path(s->cfg, s->cfg->content_dir, "maps", dir, sizeof dir);
+  e = dir_tree(dir, ".lua", take_map, &f);
+  if (e == ERR_NOT_FOUND) e = ERR_OK;
+  if (e != ERR_OK) {
+    script_maps_free(out);
+    buf_addf(problems, "maps: %s\n", e == ERR_LIMIT ? FOLDERS_PROBLEM : err_text(e));
+    return e;
+  }
+  if (out->count > 1) qsort(out->v, out->count, sizeof *out->v, by_map_name);
+  for (i = 1; i < out->count; i++) {
+    const char *a = out->v[i - 1]->data, *b = out->v[i]->data;
+    if (strcmp(path_name(a), path_name(b)) != 0) continue;
+    (void)snprintf(text, sizeof text, "maps/%s.lua is called '%s' too", a, path_name(a));
+    (void)snprintf(dir, sizeof dir, "%s.lua", b);
+    map_problem(&f, dir, text);
+  }
+  return f.bad ? ERR_ARG : ERR_OK;
+}
+
+err script_map_find(script *s, const char *name, char path[MAP_PATH_MAX], buffer *problems)
+{
+  map_list l;
+  buffer others;                                          /* nobody asked about those */
+  size_t i;
+  int found = 0;
+  err e;
+  if (!content_path_valid(name, strlen(name))) { buf_add_z(problems, "that is not the name of a map\n"); return ERR_ARG; }
+  (void)snprintf(path, MAP_PATH_MAX, "%s", name);         /* if there is none, the import says so */
+  buf_init(&others, MEM_GENERAL, 0);
+  e = script_maps(s, &l, &others);
+  if (e != ERR_OK && e != ERR_ARG) buf_add(problems, others.data ? others.data : "", others.len); else e = ERR_OK;
+  buf_free(&others);
+  for (i = 0; e == ERR_OK && i < l.count; i++) {
+    const char *it = l.v[i]->data;
+    if (strcmp(path_name(it), path_name(name)) != 0) continue;
+    if (found++) buf_addf(problems, "maps/%s.lua and maps/%s.lua have the same name\n", l.v[i - 1]->data, it);
+    if (found == 1 && !strchr(name, '/')) (void)snprintf(path, MAP_PATH_MAX, "%s", it);
+  }
+  script_maps_free(&l);
+  return e == ERR_OK && found > 1 ? ERR_ARG : e;
+}
+
+/* The first start of a server saves everything, and unloads it, when memory gets short. */
+static void empty_world(world *w)
+{
+  idnode *n;
+  while ((n = idmap_next(&w->chunks, NULL)) != NULL) chunk_discard(w, (chunk *)(void *)n);
+}
+
+err script_maps_try(script *s, buffer *problems)
+{
+  map_list l;
+  size_t i;
+  err first = script_maps(s, &l, problems);
+  for (i = 0; i < l.count && problems->len < TRY_BYTES; i++) {
+    buffer report;
+    err e;
+    buf_init(&report, MEM_GENERAL, 0);
+    if (mem_limit(MEM_WORLD) && mem_used(MEM_WORLD) > mem_limit(MEM_WORLD) / 4 * 3) empty_world(s->w);
+    e = script_map(s, l.v[i]->data, 1, NULL, &report);
+    if (e == ERR_NOMEM) { buf_clear(&report); empty_world(s->w); e = script_map(s, l.v[i]->data, 1, NULL, &report); }
+    if (e != ERR_OK) buf_add(problems, report.data ? report.data : "", report.len);
+    if (e != ERR_OK && report.len == 0) buf_addf(problems, "maps/%s.lua: %s\n", l.v[i]->data, err_text(e));
+    if (buf_err(&report) != ERR_OK) e = ERR_NOMEM;
+    buf_free(&report);
+    if (first == ERR_OK) first = e;
+  }
+  if (i < l.count) buf_add_z(problems, "The other maps were not looked at.\n");
+  script_maps_free(&l);
+  return first;
 }

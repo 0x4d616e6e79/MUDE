@@ -289,6 +289,8 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 | `chargen.lua` | Character generation, `migrate(char, from_version)`, and `version`, a number (1 if left out) |
 | `prompt.lua` | Returns the prompt line |
 
+**Folders are only for order.** `objects/`, `commands/`, `lib/` and `maps/` may hold folders, up to eight inside each other: `objects/forest/oak.lua` is the object `oak`, and `maps/north/docks.lua` the map `docks`. A name may therefore stand in one folder only; the same name twice is a problem that tells both paths. Moving a file changes nothing in the world, but the scripts must then be loaded with `all`, because a single file cannot take the name of one that is still loaded. Only a library is called by its whole path, `use("lib/forest/paths")`. The names of folders follow the rule for files: small letters, digits and `_`, no digit at the start. Everything that ends in `.lua` is loaded or reported, never left out in silence, except what starts with a dot.
+
 The first word typed is matched to a command by name, alias or unambiguous prefix. The rest arrive as `args.text`, `args.words` and `args.dir` (the first word that names a direction, or else the command word itself when that does; `sou` is `south`). `args.verb` is the word that was typed. Words starting with `@` are never passed to Lua; they belong to section 12.
 
 A file is UTF-8 text; the mark that some editors put at its start is skipped. Loading reads new files beside the old ones and switches only when all of them are good; that last step cannot fail. Before it, the loader checks that supplies exist, fit into a container and do not contain themselves, that no two commands claim one word, that every handler named in `listen` exists, and that there are at most 64 different tags. Files that are not being loaded are checked against the new ones too: what is accepted while the server runs must also load when it starts again. Problems are listed one per line, each with its file and at most 400 characters. A reloaded library is replaced in every file that uses it.
@@ -755,8 +757,10 @@ map {
 
 - A file may contain several `map { }` blocks, for example one per floor. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
 - Everything is checked first: unknown objects, symbols missing from the legend and locations outside the world are reported with their row and column, and nothing changes. An object that is missing is reported once, where its symbol stands first.
-- The import is one command, with more time and room for events than a player's. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
-- When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once.
+- The import is one command, with more time and room for events than a player's. Its undo log has room for a map of about 300,000 locations; a larger one is refused, and must become several files. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
+- When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once. One bad map stops the start. All of it is one batch, unless world memory gets three quarters full: then what is done is saved and unloaded, and the import goes on. The key `first_import` in the table `meta` says so until all of it is done, and a server that was interrupted ends the import when it starts again.
+- `@map import all` imports every map, each as a command of its own, so a bad one does not stop the others. It takes 20 ms of each tick, and players go on playing. When memory gets short, it waits until idle chunks are unloaded.
+- A map is remembered by its name, not by its folder, so moving its file places nothing a second time. No map may be called `all`.
 
 ## 10. Network, input and output
 
@@ -914,7 +918,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 - Names are matched exactly, never by prefix. `here` and `me` work where a place or character is expected.
 - **C** in the table means the command first shows exactly what it will affect and asks for `yes`.
 - **P** means it also asks for the admin's password, unless given in the last 5 minutes on this session. Signing in counts as giving it. Wrong answers count as failed sign-ins.
-- Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done. Three exceptions need Lua or the whole world, which only the game thread may touch: `@script check`, `@script reload` and `@map`. They take as long as the files take to load.
+- Long lists are paged. No command may block the game thread; slow work goes to a helper thread and reports when done. Three exceptions need Lua or the whole world, which only the game thread may touch: `@script check`, `@script reload` and `@map`. They take as long as the files take to load; `@map check all` and `@map import all` give the players a turn between two maps.
 - While an answer is awaited, anything but `yes` calls the command off. What the command affects is looked up again after the answer; if it changed in the meantime, the question comes again with the new text, and a change at the very last moment refuses the command.
 - While the last save has failed and waits to be tried again, commands that change something stored are refused before they ask anything. What works then: everything that only shows, `@save`, `@backup`, `@config`, `@shutdown`, `@restart`, `@session`, `@say`, `@tell`, and `@script disable`, `enable` and `trace`.
 - Durations are `30m`, `12h`, `7d` or `forever`.
@@ -997,8 +1001,8 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@object clear <object> [here\|x y z]` | Delete the copies that lie in the locations of that chunk, with everything in them. It stops after a while, says how many are left, and can be given again. If memory is too short to load the spawner they came from, they go without it being told | C |
 | `@object delete <object>` | Remove an unused object whose script is gone | C P |
 | `@terrain set <object> [x y z]` / `@region set <object> [x y z]` | Change a location | |
-| `@map list` / `@map check <map>` | Maps, and a trial run that reports what an import would change | |
-| `@map import <map>` | Import | C |
+| `@map list` / `@map check <map\|all>` | Maps, and a trial run that reports what an import would change | |
+| `@map import <map\|all>` | Import. With `all`, one map after the other; first those that failed are shown, then what the others changed | C |
 | `@chunk list` / `@chunk show [x y z]` | Loaded chunks, their size and activity | |
 
 **Scripts**
@@ -1211,6 +1215,8 @@ Logs: the server log and the script log are separate files with time, level, sou
 `--make-admin` and `--check-db` take the same lock as the server, so they refuse while it runs.
 
 Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`, `--check-content`, `--check-db`, `--version`.
+
+`--check-content` loads every script and then imports every map into a world that it throws away, with the limits of the configuration. What it calls good, a server with an empty database starts with.
 
 ## 16. Configuration
 

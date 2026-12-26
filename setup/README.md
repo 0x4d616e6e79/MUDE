@@ -5,7 +5,8 @@
    program to others gives them `LICENSE`, `third_party/lua/LICENSE` and the source as well.
 2. Settings go in `mud.conf.lua` beside them; the one in the top directory shows all of
    them. Without the file, all have their defaults.
-   `mud --check-config` and `mud --check-content` tell what is wrong with either.
+   `mud --check-config` and `mud --check-content` tell what is wrong with either. The
+   second loads every script and tries every map.
 3. `mud --make-admin <name>` makes the first admin and prints a password for one sign-in.
    Run it as the user the server runs as, while the server is stopped.
 4. Start it with `mud.service` (systemd) or `mud.plist` (launchd). Both start it again after
