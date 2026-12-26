@@ -25,7 +25,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
     else buf_add_c(&b, (char)data[i]);
   }
   client_close(&w.c);
-  CHECK_OK(client_open(&w.c, (unsigned)server_net(w.g.v)->port));
+  /* After 28,000 connections in a minute the system has no port left for one more. */
+  for (i = 0; client_open(&w.c, (unsigned)server_net(w.g.v)->port) != ERR_OK; i++) { CHECK(i < 90); time_sleep_ms(1000); }
   (void)whole_type(&w, b.data, b.len);
   CHECK(!client_saw(&w.c, "(null)"));
   buf_free(&b);
