@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "console.h"
+#include "log.h"
 #include "platform_file.h"
 
 static void open_with(stage *g, int reader, int utf8, unsigned width)
@@ -105,7 +106,9 @@ static const shown growing[] = {
   /* Nobody sees that of an NPC, but it takes the time. */
   { "local rat = pc.location:create('rat').contents local t = world.time() rat:progress('Dig', 1) pc:tell(tostring(world.time() > t))", "true\n" },
   { "local rat = pc.location:create('rat') start(function() wait(0.5) rat:delete() end) pc:tell(tostring(rat.contents:progress('Dig', 60)))", "false\n" },
-  { "world.find_pc('Bob'):progress('Dig', 1) pc:tell('Done.')", "Done.\n" }
+  { "world.find_pc('Bob'):progress('Dig', 1) pc:tell('Done.')", "Done.\n" },
+  /* It is only asked, and nothing is new: what others wrote is not answered with the same bar again. */
+  { "start(function() wait(1) pc:tell('Rain.') end) pc:progress('Dig', 2.9, { width = 1, stop = function() end })", "Dig [\nRain.\nDig [" FULL "]\n" }
 };
 
 static void t_growing(void)
@@ -116,6 +119,27 @@ static void t_growing(void)
   open_with(&g, 0, 1, 80);
   CHECK_TEXT(over(&g, a->code, 3000), a->want);
   CHECK(!g.at[ALICE].growing);
+  stage_close(&g);
+}
+
+/* Too much is too much, as with tell. Nothing can be told after that, so the reason is in the log. */
+static void t_too_much(void)
+{
+  static const char *const loud[] = { "pc:progress(('x'):rep(30), 0, { width = 40 })", "pc:tell(('x'):rep(300))", "pc:bar(1, 2, { width = 70 })", "pc:minimap()" };
+  char code[300];
+  stage g;
+  buffer b;
+  open_with(&g, 0, 1, 80);
+  (void)snprintf(code, sizeof code, "local ok, why for i = 1, 1e5 do ok, why = pcall(function() %s end) if not ok then break end end error(why, 0)", loud[test_row()]);
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 20000;
+  CHECK_SEES(stage_run(&g, code), "went wrong");
+  buf_init(&b, MEM_GENERAL, 0);
+  log_recent(LOG_SCRIPT, 1, "", 0, &b);
+  buf_add_c(&b, 0);
+  CHECK_SEES(b.data, "limit reached");
+  buf_free(&b);
+  CHECK(!g.at[ALICE].dead && !g.at[ALICE].growing);
+  CHECK_TEXT(stage_run(&g, "pc:tell('fine')"), "fine");
   stage_close(&g);
 }
 
@@ -214,7 +238,12 @@ static void t_line(void)
   CHECK_TEXT(sent(&g), "");
   session_grow(s, 2, "xy", 2, "y", 1, 2000, 3000);         /* nobody adds to the first any more */
   CHECK_TEXT(sent(&g), "\nxy");
-  session_grow(s, 2, "xyz", 3, "z", 1, 2100, 0);
+  session_grow(s, 2, "xy", 2, "", 0, 2900, 3900);          /* lives longer, without a word */
+  session_grow(s, 1, "abc", 3, "", 0, 3100, 4000);         /* nothing new, and not on the screen either */
+  session_grow(s, 1, "abcd", 4, "d", 1, 3200, 4000);       /* the other one is still alive */
+  CHECK_TEXT(sent(&g), "");
+  CHECK(s->growing == 2 && s->growing_until_ms == 3900);
+  session_grow(s, 2, "xyz", 3, "z", 1, 3300, 0);
   CHECK_TEXT(sent(&g), "z\n");
   CHECK(!s->growing && !s->midline && s->want_prompt);
   session_grow(s, 3, "all", 3, "", 0, 2200, 0);            /* over before it was ever seen */
@@ -282,6 +311,7 @@ const test_case suite_elements[] = {
   { "words", t_words, T_ROWS(ARRAY_LEN(words)) },
   { "growing", t_growing, T_ROWS(ARRAY_LEN(growing)) },
   { "narrow", t_narrow, T_ROWS(40) },
+  { "too_much", t_too_much, T_ROWS(4) },
   { "interrupted", t_interrupted, T_PLAIN },
   { "line", t_line, T_PLAIN },
   { "manual", t_manual, T_PLAIN },

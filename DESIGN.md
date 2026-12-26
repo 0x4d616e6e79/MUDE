@@ -392,6 +392,7 @@ A handler or command must not be able to run for long. That takes all of these l
 | --- | --- |
 | Instructions, per handler and per command | A count hook every 1,000 instructions |
 | Wall-clock deadline per command | Checked in the same hook |
+| Output to players, 1 MiB between two waits | Counted by every function that writes, `progress` included; past it they raise "limit reached" |
 | Total Lua memory | The allocator passed to `lua_newstate` |
 | Largest single block, 4 MiB | The same allocator; keeps any one string operation short |
 | Lua stack, 50,000 values | Patched into `luaconf.h`. A function that calls itself for ever gets "stack overflow" and its line after some 16,000 calls; Lua's own limit is a million, which takes longer than a command may |
@@ -819,7 +820,7 @@ Typing is visible when the client refuses ECHO, or when it has never answered an
 - `marks` are drawn on top of everything: a location, a character or a reference, or `{ at, glyph, color, name, edge }`. One that is too far away is left out, or with `edge = true` shown at the rim in its direction. `cells` is a list of locations: only these are drawn, seen or not, which makes a map of what a character remembers. `sight = false` draws everything within the distance. The core decides nothing here about cheating: that is up to the script.
 - `minimap()` takes one column for each cell. With `pixels = true` each character shows two cells in the colors of what is there, on clients with UTF-8 and 256 colors; others get the characters.
 - Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A `glyph` or `glyph_wide` that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
-- **A line that grows.** `progress()` never moves the cursor: it only adds to the end of its line. If anything else was written since, or the player pressed Enter, the whole bar starts again on a line of its own. The prompt waits until the line is finished. Of two such lines at once, one grows and the other is shown when it is done; while a question is open none grows. A screen reader is told how long it takes, and that it is done.
+- **A line that grows.** `progress()` never moves the cursor: it only adds to the end of its line. If anything else was written since, or the player pressed Enter, the whole bar starts again on a line of its own. The prompt waits until the line is finished, however slowly it grows. Of two such lines at once, one grows and the other is shown when it is done; while a question is open none grows. A screen reader is told how long it takes, and that it is done.
 - Characters which a client without UTF-8 lacks are replaced by one that looks like them: blocks by `#`, lines by `+-|`, small bars by `_.-=+*%#`, others by `?`.
 - The prompt comes after the output of a command, and not before the next question of a command that is still running.
 - When the client reports a screen reader, or the player types `map off` (a command that calls `set_screen{ map = false }`), replace the map with a sentence listing what is nearby and in which direction, with the marks that have a name.

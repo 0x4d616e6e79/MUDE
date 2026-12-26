@@ -10,8 +10,6 @@
 
 #include "platform_time.h"
 
-#define SAID_MAX 1048576u              /* bytes of output in one command */
-
 /* Who is there ------------------------------------------------------------- */
 
 uint64_t term_of(const container *c) { return c->player ? c->by_id.id : 0; }

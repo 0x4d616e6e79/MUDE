@@ -235,6 +235,7 @@ int term_text(lua_State *L);
 void push_buffer(lua_State *L, buffer *b);             /* raises if the buffer failed */
 
 /* What a script gave, for those functions. All of these raise when it is wrong. */
+#define SAID_MAX 1048576u              /* bytes of output in one command */
 #define TEXT_MAX 65536u                /* the longest text that layout takes, all cells together */
 #define CELLS_MAX 100000               /* the longest list */
 void check_text(lua_State *L, size_t n);

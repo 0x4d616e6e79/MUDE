@@ -984,14 +984,14 @@ void build_minimap(lua_State *L, int arg, const viewer *v) { build_map(L, arg, v
  */
 enum { AT_WHO = 1, AT_LABEL, AT_COLOR, AT_STOP, AT_START, AT_TIME, AT_LINE, AT_WIDTH, AT_DRAWN };
 
-typedef struct growing { script *s; uint64_t whom, which, until_ms; str *text; size_t all; } growing;
+typedef struct growing { script *s; uint64_t whom, which, until_ms; str *text; size_t all, more; } growing;      /* all of the line is before all, what is new from more on */
 
 static void grow_now(void *ctx, void *payload)
 {
   growing *g = payload;
   session *se = term_session(g->s, g->whom);
   (void)ctx;
-  if (se) session_grow(se, g->which, g->text->data, g->all, g->text->data + g->all, g->text->len - g->all, time_mono_ms(), g->until_ms);
+  if (se) session_grow(se, g->which, g->text->data, g->all, g->text->data + g->more, g->text->len - g->more, time_mono_ms(), g->until_ms);
   str_unref(g->text);
 }
 
@@ -1000,15 +1000,18 @@ static void grow_not(void *ctx, void *payload) { (void)ctx; str_unref(((growing 
 /* The line as it is now, and behind it only what is new. */
 static void add_bar(buffer *b, cell color, size_t from, size_t to, size_t width, int last)
 {
-  text_open(b, color);
-  text_repeat(b, "\xe2\x96\x88", to - from);
-  text_close(b, color);
+  if (to > from) {
+    text_open(b, color);
+    text_repeat(b, "\xe2\x96\x88", to - from);
+    text_close(b, color);
+  }
   if (!last) return;
   buf_add_z(b, "{dim}");
   text_repeat(b, "\xe2\x96\x91", width - to);
   buf_add_z(b, "{/}]");
 }
 
+/* With nothing new, it only tells the session that the line is still alive. */
 static void show_progress(lua_State *L, const viewer *v, size_t now, int last, uint64_t wait_ms, int stopped)
 {
   static const undo_ops ops = { grow_not, grow_now };
@@ -1035,10 +1038,11 @@ static void show_progress(lua_State *L, const viewer *v, size_t now, int last, u
   buf_add_z(b, label.n ? " [" : "[");
   add_bar(b, color, 0, now, width, last);
   all = b->len;
-  add_bar(b, color, drawn > 0 ? (size_t)drawn : 0, now, width, last);
+  if (drawn >= 0) add_bar(b, color, (size_t)drawn, now, width, last);
   n = b->len;
   s->said += n + 64;
-  if (buf_err(b) != ERR_OK) raise_err(L, buf_err(b), "cannot show the progress");
+  if (buf_err(b) == ERR_OK && s->said > SAID_MAX) e = ERR_LIMIT;
+  if (e != ERR_OK || buf_err(b) != ERR_OK) raise_err(L, e != ERR_OK ? e : buf_err(b), "cannot show the progress");
   text = str_in(MEM_GENERAL, b->data, n);
   g = text ? world_undo(s->w, &ops, sizeof *g) : NULL;
   if (!g) { str_unref(text); raise_err(L, ERR_NOMEM, "cannot show the progress"); return; }
@@ -1048,6 +1052,7 @@ static void show_progress(lua_State *L, const viewer *v, size_t now, int last, u
   g->until_ms = last ? 0 : time_mono_ms() + wait_ms + 2000;
   g->text = text;
   g->all = all;
+  g->more = drawn >= 0 ? all : 0;                          /* at first, everything is new */
 }
 
 #define STEP_MS 250u                   /* no more than four pieces a second */
@@ -1082,11 +1087,9 @@ static int progressed(lua_State *L, int status, lua_KContext ctx)
   if (wait < STEP_MS) wait = STEP_MS;
   if (wait > ASK_MS && !lua_isnil(L, AT_STOP)) wait = ASK_MS;
   if (gone < total && wait > total - gone) wait = total - gone;
-  if (last || (lua_Integer)now != lua_tointeger(L, AT_DRAWN)) {
-    show_progress(L, &v, now, last, wait, stopped);
-    lua_pushinteger(L, (lua_Integer)now);
-    lua_replace(L, AT_DRAWN);
-  }
+  show_progress(L, &v, now, last, wait, stopped);
+  lua_pushinteger(L, (lua_Integer)now);
+  lua_replace(L, AT_DRAWN);
   if (last) { lua_pushboolean(L, !stopped); return 1; }
   need_wait(L);
   s->yielded = WAIT_TIME;

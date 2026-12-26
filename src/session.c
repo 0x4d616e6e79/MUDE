@@ -143,6 +143,7 @@ void session_grow(session *s, uint64_t which, const char *all, size_t n, const c
   if (s->dead) return;
   /* It must not tear a question or another such line apart again and again. */
   if (!last && (s->asking || (s->growing && s->growing != which && s->growing_until_ms > now_ms))) return;
+  if (!last && m == 0 && (s->growing != which || !s->midline)) return;     /* nothing new is no reason to begin again */
   if (s->growing != which || !s->midline) {
     leave_prompt(s);
     if (s->midline) buf_add(&s->out, "\r\n", 2);

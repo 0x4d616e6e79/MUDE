@@ -349,6 +349,7 @@ static void t_digging(void)
   game_config(&g);
   bag_content(&g);
   write_file(&g, "commands/dig.lua", "command {} function cmd_dig(pc) pc:progress('Digging', 3, { width = 6 }) pc:tell('Gold!') end");
+  write_file(&g, "commands/bore.lua", "command {} function cmd_bore(pc) pc:progress('Boring', 20, { width = 2, stop = function() return false end }) end");
   write_file(&g, "commands/shout.lua", "command {} function cmd_shout(pc) world.tell_all('Hey!') end");
   CHECK_OK(game_open(&g));
   sign_up(&g, &a, "anna");
@@ -384,6 +385,13 @@ static void t_digging(void)
     fprintf(stderr, "  seen: %.*s\n", (int)a.in.len, a.in.data);
     CHECK(0);
   }
+  /* Slow, and asked all the time whether to go on: still no prompt in the middle of it. */
+  buf_clear(&a.in);
+  SEND(&a, "bore\r\n");
+  CHECK(wait_for(&g, &a, "Boring ["));
+  for (k = 0; k < 220 && !client_saw(&a, "]"); k++) { time_test_advance_ms(100); rounds(&g, 2); client_read(&a); }
+  CHECK(wait_for(&g, &a, "> "));
+  CHECK_MEM(a.in.data, a.in.len, "Boring [##]\r\n> ");
   /* Many at once, and then she is gone. */
   for (k = 0; k < 12; k++) SEND(&a, "dig\r\n");
   rounds(&g, 20);
@@ -392,6 +400,134 @@ static void t_digging(void)
   hang_up(&g, &a);
   seconds(&g, 70);
   expect(&g, &b, "shout", "Hey!");
+  client_close(&b);
+  game_close(&g);
+}
+
+/* Everything at once on the screen of someone who only answers questions. Each
+ * line that grows is whole, or it is left alone; no prompt is ever inside one. */
+static void as_seen(buffer *out, const buffer *b)          /* without colors; where the screen is cleared, a line ends */
+{
+  size_t i;
+  for (i = 0; i < b->len; i++) {
+    if (b->data[i] != 27) { buf_add_c(out, b->data[i]); continue; }
+    for (i++; i < b->len && !((b->data[i] | 32) >= 'a' && (b->data[i] | 32) <= 'z'); i++) { }
+    if (i < b->len && b->data[i] == 'J') buf_add(out, "\r\n", 2);
+  }
+}
+
+/* Apart from spaces and colors. */
+static int ends_with(const buffer *b, const char *z)
+{
+  buffer seen, last;
+  size_t n = strlen(z);
+  int yes;
+  buf_init(&seen, MEM_GENERAL, 0);
+  last = *b;
+  if (last.len > 200) { last.data += last.len - 200; last.len = 200; }
+  as_seen(&seen, &last);
+  while (seen.len && seen.data[seen.len - 1] == ' ') seen.len--;
+  yes = seen.len >= n && memcmp(seen.data + seen.len - n, z, n) == 0;
+  buf_free(&seen);
+  return yes;
+}
+
+static int whole_lines(const buffer *b)                    /* the finished bars, or -1 */
+{
+  size_t i, from = 0, bars = 0;
+  const char *p = b->data;
+  for (i = 0; i < b->len; i++) {
+    size_t at = i;
+    if (p[i] == '\n') { from = i + 1; continue; }
+    if (p[i] == '>' && i + 1 < b->len && p[i + 1] == ' ' && i != from) { fprintf(stderr, "  a prompt in a line\n"); goto wrong; }
+    if (p[i] != '[') continue;
+    while (i + 1 < b->len && p[i + 1] == '#') i++;
+    while (i + 1 < b->len && p[i + 1] == '.') i++;
+    if (i + 1 < b->len && p[i + 1] == ']') { bars++; continue; }
+    if (i + 1 < b->len && p[i + 1] != '\r') { fprintf(stderr, "  something in a bar\n"); goto wrong; }
+    continue;
+  wrong:
+    at = at > 300 ? at - 300 : 0;
+    fprintf(stderr, "  %.*s<<<\n", (int)(i + 40 < b->len ? i + 40 - at : b->len - at), p + at);
+    return -1;
+  }
+  return (int)bars;
+}
+
+static void t_growing_storm(void)
+{
+  static const char *const pranks[] = {
+    "dig", "dig", "dig", "bore", "shout", "shout", "whisper", "wipe", "small", "wide", "words", "ask", "read", "poke", "stop", "chart"
+  };
+  static const char *const deeds[] = {
+    "function cmd_dig(pc) start(function() A():progress('D' .. random(9), random(1, 60) / 10, { width = random(1, 30), color = 'red' }) end) pc:tell('ok') end",
+    "function cmd_bore(pc) local n = random(40) start(function() A():progress('', random(1, 20), { width = random(4), stop = function() n = n - 1 return n == 0 end }) end) pc:tell('ok') end",
+    "function cmd_shout(pc) world.tell_all(('hey '):rep(random(30))) end",
+    "function cmd_whisper(pc) A():write('psst') pc:tell('ok') end",
+    "function cmd_wipe(pc) A():clear() pc:tell('ok') end",
+    "function cmd_small(pc) A():set_screen{ width = random(20, 30) } pc:tell('ok') end",
+    "function cmd_wide(pc) A():set_screen{ width = random(60, 200), reader = false } pc:tell('ok') end",
+    "function cmd_words(pc) A():set_screen{ reader = true } pc:tell('ok') end",
+    "function cmd_ask(pc) start(function() A():ask('Well? ') end) pc:tell('ok') end",
+    "function cmd_read(pc) A():page(('line\\n'):rep(random(90))) pc:tell('ok') end",
+    "function cmd_poke(pc) start(function() A():progress('oops', 3, { stop = function() error('no') end }) end) pc:tell('ok') end",
+    "function cmd_stop(pc) start(function() A():progress('gone', 9, { stop = function() return true end }) end) pc:tell('ok') end",
+    "function cmd_chart(pc) A():panels{ { A().text.bar(1, 2, { width = 4 }), title = 'x' }, 'b' } pc:tell('ok') end"
+  };
+  game g;
+  client a, b;
+  int step, k, bars;
+  unsigned questions = 0;
+  size_t was;
+  buffer screen;
+  game_config(&g);
+  bag_content(&g);
+  for (k = 0; k < (int)ARRAY_LEN(deeds); k++) {
+    char file[30], code[400];
+    const char *name = strchr(deeds[k], '_') + 1;
+    (void)snprintf(file, sizeof file, "commands/%.*s.lua", (int)strcspn(name, "("), name);
+    (void)snprintf(code, sizeof code, "local function A() return world.find_pc('Anna') end command {} %s", deeds[k]);
+    write_file(&g, file, code);
+  }
+  CHECK_OK(game_open(&g));
+  sign_up(&g, &a, "anna");
+  enter_new(&g, &a, "anna");
+  sign_up(&g, &b, "bert");
+  enter_new(&g, &b, "bert");
+  a.plain = 0;
+  buf_clear(&a.in);
+  for (step = 0; step < 600; step++) {
+    if (step < 400) {
+      const char *prank = pranks[test_below(ARRAY_LEN(pranks))];
+      client_send(&b, prank, strlen(prank));
+      SEND(&b, "\r\n");
+      if (test_below(3) == 0) time_test_advance_ms(test_below(900));
+      if (test_below(40) == 0) time_test_advance_ms(5000);
+    } else time_test_advance_ms(250);                      /* in the end, all of it is over */
+    /* Until nothing is on its way any more, or her Enter would come too late for what she saw. */
+    do {
+      was = a.in.len;
+      time_sleep_ms(1);
+      rounds(&g, 3);
+      client_read(&a);
+      client_read(&b);
+    } while (a.in.len > was);
+    buf_clear(&b.in);
+    if (!ends_with(&a.in, "Well?") && !ends_with(&a.in, "q to stop --")) continue;
+    SEND(&a, "\r\n");
+    buf_add(&a.in, "\r\n", 2);
+    questions++;
+    rounds(&g, 3);
+  }
+  buf_init(&screen, MEM_GENERAL, 0);
+  as_seen(&screen, &a.in);
+  bars = whole_lines(&screen);
+  fprintf(stderr, "  %d bars, %u questions\n", bars, questions);
+  CHECK(bars >= 10 && questions > 0);
+  CHECK(screen.len > 2 && memcmp(screen.data + screen.len - 2, "> ", 2) == 0);
+  buf_free(&screen);
+  expect(&g, &a, "count", "coins 3");
+  client_close(&a);
   client_close(&b);
   game_close(&g);
 }
@@ -525,6 +661,7 @@ const test_case suite_game[] = {
   { "leaving", t_leaving, T_PLAIN },
   { "prompts", t_prompts, T_PLAIN },
   { "digging", t_digging, T_PLAIN },
+  { "growing_storm", t_growing_storm, T_ROWS(12) },
   { "mob", t_mob, T_LONG },
   { "far_away", t_far_away, T_PLAIN },
   { "open_sweep", t_sweep_open, T_SWEEP },
