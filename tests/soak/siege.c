@@ -16,7 +16,9 @@
  *
  *   siege [--server path] [--clients n] [--rounds n] [--seconds n] [--seed n] [--liar library]
  */
+#include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -190,13 +192,28 @@ static void put_proxy_line(client *c)
   put(c, line, strlen(line));
 }
 
+/* Never waits: while the server is stopped, the queue of new connections fills up. */
+static err reach(unsigned to, int *fd)
+{
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons((unsigned short)to);
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  *fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (*fd < 0) return ERR_IO;
+  if (fcntl(*fd, F_SETFL, O_NONBLOCK) == 0 && (connect(*fd, (struct sockaddr *)&a, sizeof a) == 0 || errno == EINPROGRESS)) return ERR_OK;
+  (void)close(*fd);
+  return ERR_IO;
+}
+
 static void arrive(client *c, manner how, const char *name)
 {
   c->proxied = c == judge || how == PROXIED || (how != STAFFS && below(8) == 0);
   c->how = how;
   c->in_code = 0;
   buf_clear(&c->in);
-  if (net_connect_loopback(c->proxied ? proxy_port : port, &c->fd) != ERR_OK) { c->fd = -1; c->next_ms = time_mono_ms() + 200 + below(1000); return; }
+  if (reach(c->proxied ? proxy_port : port, &c->fd) != ERR_OK) { c->fd = -1; c->next_ms = time_mono_ms() + 200 + below(1000); return; }
   tally_connections++;
   if (name) strcpy(c->name, name);
   else if (how == STAFFS) (void)snprintf(c->name, sizeof c->name, "Staff%c", (char)('a' + 1 + below(STAFF - 1)));

@@ -1380,7 +1380,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, any number of file descriptors from 4 to 39, and a full disk at 16 sizes. It says why it does not start, or it goes on; afterwards the database is good |
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `freeze` | Every way that was found to hold up the server |
-| `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of seven ways |
+| `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
 
 With `MUD_MESSAGES=file`, `files`, `damage` and `admin` also write down every answer they got, to be read by a person: is this what somebody can understand?
 

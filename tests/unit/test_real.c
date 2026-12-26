@@ -199,6 +199,9 @@ static const char *const fills[] = {
   "world.data['k' .. n % 30] = ('d'):rep(4000) .. n pc.location:create('dagger', { a = n, b = n, c = n, d = n, e = n, f = n })",
   "local r = pc.location:create('dagger', { mark = n }, 1000) for i = 1, 30 do r:split(1)['v' .. i] = i end",
   "pc.location:create('goblin', { mark = n, text = ('g'):rep(3000) .. n })",
+  /* First many small things, which then only grow. */
+  ("if n <= 2500 then world.location(100 + n % 50, 40 + n // 50 % 50, 1):create('dagger', { mark = n, text = '' }) return end "
+  "local r = world.location(100 + n % 50, 40 + n // 50 % 50, 1):find_one{ object = 'dagger' } r.text = ('x'):rep(4000) .. n"),
   "local all = pc.location:find{ tag = 'item' } for i = 1, 20 do local r = pick(all) if r then r['t' .. i] = { ('t'):rep(1000) .. n, { { n } } } end end pc.location:create('dagger', { mark = n })"
 };
 
