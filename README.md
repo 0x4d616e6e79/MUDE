@@ -36,9 +36,11 @@ telnet localhost 4000
 ```
 
 The first start makes a small harbor town from `content/maps/`: an inn, a cellar with rats, a
-locked chest, and goblins behind a wall that is not quite one. `help` lists the commands. To become an admin, stop the
-server and run `build/release/mud --make-admin <name>`; `@help` lists the commands. How to run
-it for others, with TLS, a supervisor and backups, is in [setup/README.md](setup/README.md).
+locked chest, and goblins behind a wall that is not quite one. `help` lists the commands.
+
+To become an admin, stop the server and run `build/release/mud --make-admin <name>`; `@help`
+lists what admins can do. How to run it for others, with TLS, a supervisor and backups, is in
+[setup/README.md](setup/README.md).
 
 ## A command and an object
 
