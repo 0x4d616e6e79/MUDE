@@ -264,9 +264,63 @@ static void t_clear(void)
   stage_close(&g);
 }
 
+/* One object that hears the same thing three times: in the order of its file,
+ * and each on its own. e is one of them. */
+static const struct { const char *scopes[3], *a, *b, *c, *code, *want; } thrice[] = {
+#define EVERY { "'reach'", "'reach'", "'reach'" }
+#define POKE "pc:act('poke')"
+  { EVERY, "say('a')", "say('b')", "say('c')", POKE, "a\nb\nc" },
+  { EVERY, "say('a')", "say('b')", "say('c')", "here:create('ear') " POKE, "a\nb\nc\na\nb\nc" },
+  { EVERY, "say('a', self.value)", "say('b', self.value)", "say('c', self.value)", "world.location(1, 0):create('ear', { value = 'far' }) pc:act('poke', { distance = 2 })", "a 1\nb 1\nc 1\na far\nb far\nc far" },
+  { { "'self'", "'here'", "'reach'" }, "say('a')", "say('b')", "say('c')", "pc:act{ action = 'poke', target = e }", "a\nb\nc" },
+  { { "'self'", "'here'", "'reach'" }, "say('a')", "say('b')", "say('c')", POKE, "b\nc" },
+  { { "2", "'self'", "0" }, "say('a')", "say('b')", "say('c')", POKE, "a\nc" },
+  { EVERY, "say('a')", "say('b', event.cancelled) event:cancel()", "say('c', event.cancelled)", "show(" POKE ")", "a\nb false\nc true\nfalse" },
+  { EVERY, "say('a') self:delete()", "say('b')", "say('c')", "show(" POKE ", here:count{ object = 'ear' })", "a\ntrue 0" },
+  { EVERY, "say('a')", "self.value = 5 say('b') error('broken')", "say('c', self.value)", "show(" POKE ")", "a\nc 1\nfalse" },
+  { EVERY, "error('a')", "error('b')", "error({})", "show(" POKE ", here:count{ object = 'ear' })", "false 1" },
+  { EVERY, "self.value = self.value + 1", "self.value = self.value * 10", "self.value = self.value - 3", POKE " show(e.value)", "17" },
+  { EVERY, "self:move_to(world.location(5, 5))", "say('b', self.location.x)", "self:move_to(pc)", "show(" POKE ", e.container == pc)", "b 5\ntrue true" },
+  { EVERY, "self:move_to(pc)", "self:replace('thing')", "say('c')", POKE " show(here:count{ object = 'ear' }, pc:count{ object = 'thing' })", "0 1" },
+  { EVERY, "if event.depth < 3 then pc:act('poke') end", "say('b', event.depth)", "", POKE, "b 3\nb 2\nb 1" },
+  { EVERY, "say('a')", "while true do end", "say('c')", "show(" POKE ")", "a\nc\nfalse" },
+  { EVERY, "e = 1", "say(e)", "e = nil", "show(" POKE ")", "nil\nfalse" }
+};
+
+static void t_thrice(void)
+{
+  static const char names[] = "abc";
+  const size_t row = test_row();
+  const char *body[3], *seen;
+  buffer file;
+  stage g;
+  size_t i;
+  body[0] = thrice[row].a;
+  body[1] = thrice[row].b;
+  body[2] = thrice[row].c;
+  buf_init(&file, MEM_GENERAL, 0);
+  buf_add_z(&file, "object { id = 'ear', name = 'ear', tags = { 'ear' }, value = 1 }\n");
+  for (i = 0; i < 3; i++) buf_addf(&file, "listen { activity = 'poke', scope = %s, handler = 'on_%c' }\n", thrice[row].scopes[i], names[i]);
+  for (i = 3; i-- > 0;) buf_addf(&file, "function on_%c(self, event)\n" SAY "%s\nend\n", names[i], body[i]);     /* written the other way round */
+  buf_add_c(&file, 0);
+  CHECK_OK(buf_err(&file));
+  stage_basic(&g);
+  stage_file(&g, "objects/ear.lua", file.data);
+  stage_must_load(&g);
+  buf_clear(&file);
+  buf_addf(&file, SAY "local show = say local e = here:create('ear') %s", thrice[row].code);
+  buf_add_c(&file, 0);
+  CHECK_OK(buf_err(&file));
+  seen = stage_run(&g, file.data);
+  if (strcmp(seen, thrice[row].want) != 0) { fprintf(stderr, "  code: %s\n  seen: %s\n  want: %s\n", thrice[row].code, seen, thrice[row].want); script_said(); CHECK(0); }
+  buf_free(&file);
+  stage_close(&g);
+}
+
 const test_case suite_events[] = {
   { "clear", t_clear, T_ROWS(4) },
   { "heard", t_heard, T_ROWS(ARRAY_LEN(rows)) },
   { "payers", t_payers, T_ROWS(ARRAY_LEN(payers)) },
+  { "thrice", t_thrice, T_ROWS(ARRAY_LEN(thrice)) },
   { NULL, NULL, 0 }
 };

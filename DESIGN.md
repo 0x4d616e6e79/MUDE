@@ -264,7 +264,7 @@ Activity inside an owned container also reaches the owner, as `self`. A chest he
 
 1. Build the event. Facts have distance 0 unless the script gives one.
 2. Find the containers it reaches, and skip any whose `activity_mask` lacks this activity.
-3. Collect every match before running any handler. Order by distance, then reference ID. Whoever is reached in two ways, such as the owner of a container that an activity starts in and also passes, hears it once.
+3. Collect every match before running any handler. Order by distance, then reference ID, then as the listeners stand in their file. Whoever is reached in two ways, such as the owner of a container that an activity starts in and also passes, hears it once.
 4. Run each handler in protected mode inside its own undo mark. Skip references that no longer exist.
 5. If a handler fails, roll back its changes, log the error, and continue. If the activity is a request, a failed handler also cancels it, so a broken lock stays locked.
 6. **Requests run at once**, nested inside the handler that made them, because the caller needs the answer.
