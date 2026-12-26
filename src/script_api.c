@@ -84,7 +84,7 @@ void push_named(lua_State *L, uint64_t id)
   world *w = script_of(L)->w;
   view v;
   const container *c;
-  if (ID_KIND(id) == ID_CELL) { push_proxy(L, P_LOCATION, id); return; }
+  if (ID_KIND(id) == ID_LOCATION) { push_proxy(L, P_LOCATION, id); return; }
   c = world_container(w, id);
   if (c) { push_container(L, c); return; }
   if (world_view(w, id, &v) == ERR_OK) { push_proxy(L, P_REF, id); return; }
@@ -415,11 +415,11 @@ static err stored(world *w, uint64_t id, ref **out)
   *out = v.r;
   if (e != ERR_OK) return e;
   if (v.r) return ERR_OK;
-  return ID_KIND(id) == ID_TERRAIN ? cell_terrain_ref(w, &v.at, out) : ERR_DENIED;
+  return ID_KIND(id) == ID_TERRAIN ? location_terrain_ref(w, &v.at, out) : ERR_DENIED;
 }
 
-/* A container that exists, or for a bare cell NULL and where it is. */
-static container *need_container(lua_State *L, int idx, cellpos *at)
+/* A container that exists, or for a bare location NULL and where it is. */
+static container *need_container(lua_State *L, int idx, location *at)
 {
   const proxy *p = to_proxy(L, idx);
   world *w = need_world(L);
@@ -433,10 +433,10 @@ static container *need_container(lua_State *L, int idx, cellpos *at)
   p = check_proxy(L, idx, K_CHAR | K_LOC);
   c = world_container(w, p->id);
   if (c) return c;
-  if (ID_KIND(p->id) == ID_CELL) {                      /* bare, or far from everybody and not loaded yet */
+  if (ID_KIND(p->id) == ID_LOCATION) {                      /* bare, or far from everybody and not loaded yet */
     chunk *home;
     err e;
-    *at = cell_of_id(p->id);
+    *at = location_of_id(p->id);
     e = chunk_get(w, at, &home);
     if (e != ERR_OK) raise_err(L, e, "cannot look at this location");
     return world_container(w, p->id);
@@ -453,7 +453,7 @@ container *check_character(lua_State *L, int idx)
   return c;
 }
 
-int place_of(lua_State *L, int idx, cellpos *at)
+int place_of(lua_State *L, int idx, location *at)
 {
   const proxy *p = check_proxy(L, idx, K_LOC | K_CHAR | K_REF);
   if (p->kind == P_REF) {
@@ -463,16 +463,16 @@ int place_of(lua_State *L, int idx, cellpos *at)
     *at = v.at;
     return 1;
   }
-  if (ID_KIND(p->id) == ID_CELL) { *at = cell_of_id(p->id); return 1; }        /* only where, so nothing is loaded */
+  if (ID_KIND(p->id) == ID_LOCATION) { *at = location_of_id(p->id); return 1; }        /* only where, so nothing is loaded */
   return container_where(need_container(L, idx, at), at);
 }
 
-static void need_place(lua_State *L, int idx, cellpos *at)
+static void need_place(lua_State *L, int idx, location *at)
 {
   if (!place_of(L, idx, at)) luaL_argerror(L, idx, "this is not anywhere on the map");
 }
 
-static void push_cell(lua_State *L, const cellpos *at) { push_proxy(L, P_LOCATION, cell_id(ID_CELL, at)); }
+static void push_location(lua_State *L, const location *at) { push_proxy(L, P_LOCATION, location_id(ID_LOCATION, at)); }
 
 static object *check_object(lua_State *L, int idx)
 {
@@ -687,7 +687,7 @@ static int fits_ref(script *s, const filter *f, ref *r)
 static int collect(lua_State *L, int64_t limit)
 {
   script *s = script_of(L);
-  cellpos at;
+  location at;
   container *c = need_container(L, 1, &at);
   filter f;
   lua_Integer n = 0;
@@ -796,16 +796,16 @@ static int cont_each(lua_State *L)
 
 /* Containers --------------------------------------------------------------- */
 
-static err real_container(world *w, container *c, const cellpos *at, container **out)
+static err real_container(world *w, container *c, const location *at, container **out)
 {
   *out = c;
-  return c ? ERR_OK : cell_container(w, at, out);
+  return c ? ERR_OK : location_container(w, at, out);
 }
 
 static int make_in(lua_State *L, const char *what, int values, int count)
 {
   world *w = need_world(L);
-  cellpos at;
+  location at;
   container *c = need_container(L, 1, &at);
   object *o = check_object(L, 2);
   lua_Integer n = luaL_optinteger(L, count, 1);
@@ -860,9 +860,9 @@ static int emit_from(lua_State *L, uint64_t origin, uint8_t kind, uint64_t subje
 
 static int cont_emit(lua_State *L)
 {
-  cellpos at;
+  location at;
   const container *c = need_container(L, 1, &at);
-  uint64_t id = c ? c->by_id.id : cell_id(ID_CELL, &at);
+  uint64_t id = c ? c->by_id.id : location_id(ID_LOCATION, &at);
   if (!c || c->kind == CONT_LOCATION) return emit_from(L, id, SUBJ_LOCATION, id);
   if (c->owner) return emit_from(L, id, SUBJ_REF, c->owner->by_id.id);
   return emit_from(L, id, SUBJ_CHARACTER, id);
@@ -879,7 +879,7 @@ static ref *first_of(container *c, const object *o)
 
 static int cont_get(lua_State *L)
 {
-  cellpos at;
+  location at;
   container *c = need_container(L, 1, &at);
   size_t n, kn;
   const char *name = luaL_checklstring(L, 2, &n), *key = luaL_optlstring(L, 3, "value", &kn);
@@ -889,7 +889,7 @@ static int cont_get(lua_State *L)
   return 1;
 }
 
-static int put_value(lua_State *L, container *c, const cellpos *at, object *o, const char *key, size_t kn, value v)
+static int put_value(lua_State *L, container *c, const location *at, object *o, const char *key, size_t kn, value v)
 {
   world *w = need_world(L);
   ref *r = first_of(c, o);
@@ -915,7 +915,7 @@ static int put_value(lua_State *L, container *c, const cellpos *at, object *o, c
 
 static int cont_set(lua_State *L)
 {
-  cellpos at;
+  location at;
   container *c = need_container(L, 1, &at);
   object *o = check_object(L, 2);
   size_t kn;
@@ -928,7 +928,7 @@ static int cont_set(lua_State *L)
 
 static int cont_add(lua_State *L)
 {
-  cellpos at;
+  location at;
   container *c = need_container(L, 1, &at);
   object *o = check_object(L, 2);
   size_t kn;
@@ -1018,7 +1018,7 @@ static int ref_container(lua_State *L)
 {
   view v;
   need_view(L, 1, &v);
-  if (v.r && !v.r->terrain) push_container(L, v.r->in); else push_cell(L, &v.at);
+  if (v.r && !v.r->terrain) push_container(L, v.r->in); else push_location(L, &v.at);
   return 1;
 }
 
@@ -1032,8 +1032,8 @@ static int ref_contents(lua_State *L)
 
 static int any_location(lua_State *L)
 {
-  cellpos at;
-  if (place_of(L, 1, &at)) push_cell(L, &at); else lua_pushnil(L);
+  location at;
+  if (place_of(L, 1, &at)) push_location(L, &at); else lua_pushnil(L);
   return 1;
 }
 
@@ -1138,7 +1138,7 @@ static int ref_move_to(lua_State *L)
 {
   world *w = need_world(L);
   view v;
-  cellpos at;
+  location at;
   container *to;
   undo_mark m;
   err e;
@@ -1219,7 +1219,7 @@ static int ref_emit(lua_State *L)
 {
   view v;
   need_view(L, 1, &v);
-  return emit_from(L, v.r && !v.r->terrain ? v.r->in->by_id.id : cell_id(ID_CELL, &v.at), SUBJ_REF, v.id);
+  return emit_from(L, v.r && !v.r->terrain ? v.r->in->by_id.id : location_id(ID_LOCATION, &v.at), SUBJ_REF, v.id);
 }
 
 static int ref_spawn_one(lua_State *L)
@@ -1308,27 +1308,27 @@ static int ref_set_many(lua_State *L)
 /* Locations ---------------------------------------------------------------- */
 
 /* Pushes nil and returns 0 when the location is a chest. */
-static int on_map(lua_State *L, cellpos *at)
+static int on_map(lua_State *L, location *at)
 {
   const container *c = need_container(L, 1, at);
   if (!c) return 1;
   if (!c->home) { lua_pushnil(L); return 0; }
-  *at = chunk_cell(c->home, c->cell);
+  *at = chunk_location(c->home, c->loc);
   return 1;
 }
 
-static int loc_x(lua_State *L) { cellpos at; if (on_map(L, &at)) lua_pushinteger(L, at.x); return 1; }
-static int loc_y(lua_State *L) { cellpos at; if (on_map(L, &at)) lua_pushinteger(L, at.y); return 1; }
-static int loc_z(lua_State *L) { cellpos at; if (on_map(L, &at)) lua_pushinteger(L, at.z); return 1; }
+static int loc_x(lua_State *L) { location at; if (on_map(L, &at)) lua_pushinteger(L, at.x); return 1; }
+static int loc_y(lua_State *L) { location at; if (on_map(L, &at)) lua_pushinteger(L, at.y); return 1; }
+static int loc_z(lua_State *L) { location at; if (on_map(L, &at)) lua_pushinteger(L, at.z); return 1; }
 
 static int layer(lua_State *L, unsigned kind)
 {
   world *w = need_world(L);
-  cellpos at;
+  location at;
   view v;
   err e;
   if (!on_map(L, &at)) return 1;
-  e = world_view(w, cell_id(kind, &at), &v);
+  e = world_view(w, location_id(kind, &at), &v);
   if (e == ERR_NOT_FOUND) lua_pushnil(L);
   else if (e != ERR_OK) return raise_err(L, e, "cannot read the map");
   else push_proxy(L, P_REF, v.id);
@@ -1338,28 +1338,28 @@ static int layer(lua_State *L, unsigned kind)
 static int loc_terrain(lua_State *L) { return layer(L, ID_TERRAIN); }
 static int loc_region(lua_State *L) { return layer(L, ID_REGION); }
 
-static void need_cell(lua_State *L, cellpos *at)
+static void need_location(lua_State *L, location *at)
 {
   const container *c = need_container(L, 1, at);
   if (!c) return;
   if (!c->home) luaL_error(L, "this location is not on the map");
-  *at = chunk_cell(c->home, c->cell);
+  *at = chunk_location(c->home, c->loc);
 }
 
 static int loc_set_terrain(lua_State *L)
 {
   world *w = need_world(L);
-  cellpos at;
+  location at;
   object *o;
   vtable *mods;
   undo_mark m;
   err e;
-  need_cell(L, &at);
+  need_location(L, &at);
   o = check_object(L, 2);
   e = to_mods(L, 3, &mods);
   if (e != ERR_OK) return raise_value(L, e, "cannot use these values");
   m = world_begin(w);
-  e = cell_set_terrain(w, &at, o, mods);
+  e = location_set_terrain(w, &at, o, mods);
   vtable_unref(mods);
   finish(L, w, m, e, "cannot change the terrain");
   lua_settop(L, 1);
@@ -1369,13 +1369,13 @@ static int loc_set_terrain(lua_State *L)
 static int loc_set_region(lua_State *L)
 {
   world *w = need_world(L);
-  cellpos at;
+  location at;
   undo_mark m;
   object *o;
-  need_cell(L, &at);
+  need_location(L, &at);
   o = lua_isnoneornil(L, 2) ? NULL : check_object(L, 2);
   m = world_begin(w);
-  finish(L, w, m, cell_set_region(w, &at, o), "cannot change the region");
+  finish(L, w, m, location_set_region(w, &at, o), "cannot change the region");
   lua_settop(L, 1);
   return 1;
 }
@@ -1383,7 +1383,7 @@ static int loc_set_region(lua_State *L)
 static int loc_characters(lua_State *L)
 {
   world *w = need_world(L);
-  cellpos at;
+  location at;
   const container *c = need_container(L, 1, &at);
   const ref *r;
   lua_Integer n = 0;
@@ -1391,10 +1391,10 @@ static int loc_characters(lua_State *L)
   if (!c || c->home) {
     chunk *k;
     const pc *p;
-    if (c) at = chunk_cell(c->home, c->cell);
+    if (c) at = chunk_location(c->home, c->loc);
     if (chunk_get(w, &at, &k) == ERR_OK)
       for (p = k->pcs; p && !script_work(script_of(L), 5); p = p->next) {
-        if (!cell_same(&p->at, &at)) continue;
+        if (!location_same(&p->at, &at)) continue;
         push_container(L, p->body);
         lua_rawseti(L, -2, ++n);
       }
@@ -1409,19 +1409,19 @@ static int loc_characters(lua_State *L)
 
 static int loc_neighbor(lua_State *L)
 {
-  cellpos at, to;
-  need_cell(L, &at);
-  if (cell_step(&at, check_dir(L, 2), &to)) push_cell(L, &to); else lua_pushnil(L);
+  location at, to;
+  need_location(L, &at);
+  if (location_step(&at, check_dir(L, 2), &to)) push_location(L, &to); else lua_pushnil(L);
   return 1;
 }
 
 static int loc_exits(lua_State *L)
 {
   world *w = need_world(L);
-  cellpos at, to;
+  location at, to;
   int d, ok;
   lua_Integer n = 0;
-  need_cell(L, &at);
+  need_location(L, &at);
   lua_newtable(L);
   for (d = 0; d < DIR_COUNT; d++) {
     if (step_allowed(w, &at, d, &to, &ok) != ERR_OK || !ok) continue;
@@ -1433,11 +1433,11 @@ static int loc_exits(lua_State *L)
 
 static int blocks(lua_State *L, unsigned what)
 {
-  cellpos at;
+  location at;
   unsigned b;
   err e;
   if (!on_map(L, &at)) return 1;
-  e = cell_blocks(need_world(L), &at, &b);
+  e = location_blocks(need_world(L), &at, &b);
   if (e != ERR_OK) return raise_err(L, e, "cannot read the map");
   lua_pushboolean(L, (b & what) != 0);
   return 1;
@@ -1470,18 +1470,18 @@ static int loc_tell(lua_State *L)
 {
   script *s = script_of(L);
   world *w = need_world(L);
-  cellpos at;
+  location at;
   chunk *k;
   const pc *p;
   size_t n;
   const char *z = luaL_checklstring(L, 2, &n);
   const container *c = need_container(L, 1, &at);
   if (c && !c->home) { lua_settop(L, 1); return 1; }
-  if (c) at = chunk_cell(c->home, c->cell);
+  if (c) at = chunk_location(c->home, c->loc);
   k = chunk_loaded(w, &at);
   for (p = k ? k->pcs : NULL; p && !script_work(s, 10); p = p->next) {
     err e;
-    if (!cell_same(&p->at, &at) || excepted(L, 3, p->body->by_id.id)) continue;
+    if (!location_same(&p->at, &at) || excepted(L, 3, p->body->by_id.id)) continue;
     e = tell_later(s, p->body->by_id.id, SAY_LINE, z, n);
     if (e != ERR_OK) return raise_err(L, e, "cannot send this");
   }
@@ -1532,7 +1532,7 @@ static int char_online(lua_State *L)
 
 static int cont_owner(lua_State *L)
 {
-  cellpos at;
+  location at;
   const container *c = need_container(L, 1, &at);
   if (c && c->owner) push_proxy(L, P_REF, c->owner->by_id.id); else lua_pushnil(L);
   return 1;
@@ -1604,14 +1604,14 @@ static int char_act(lua_State *L)
   return 1;
 }
 
-static err move_character(world *w, container *c, const cellpos *to)
+static err move_character(world *w, container *c, const location *to)
 {
-  container *cell;
+  container *loc;
   err e;
   if (c->player) return pc_move(w, c->player, to);
   if (!c->owner) return ERR_NOT_FOUND;
-  e = cell_container(w, to, &cell);
-  return e == ERR_OK ? ref_move(w, c->owner, cell) : e;
+  e = location_container(w, to, &loc);
+  return e == ERR_OK ? ref_move(w, c->owner, loc) : e;
 }
 
 static int char_step(lua_State *L)
@@ -1619,7 +1619,7 @@ static int char_step(lua_State *L)
   world *w = need_world(L);
   container *c = check_character(L, 1);
   int d = check_dir(L, 2), ok = 0;
-  cellpos at, to;
+  location at, to;
   undo_mark m;
   err e;
   if (!container_where(c, &at) || (c->owner && !c->owner->in->home)) { lua_pushboolean(L, 0); return 1; }
@@ -1637,12 +1637,12 @@ static int char_move_to(lua_State *L)
 {
   world *w = need_world(L);
   container *c = check_character(L, 1), *to;
-  cellpos at;
+  location at;
   undo_mark m;
   err e;
   if (to_proxy(L, 2) && to_proxy(L, 2)->kind == P_CHARACTER) { need_place(L, 2, &at); to = NULL; }
   else to = need_container(L, 2, &at);
-  if (to && to->home) { at = chunk_cell(to->home, to->cell); to = NULL; }
+  if (to && to->home) { at = chunk_location(to->home, to->loc); to = NULL; }
   if (to && c->player) return luaL_argerror(L, 2, "a player can only be moved to a place on the map");
   m = world_begin(w);
   e = to ? ref_move(w, c->owner, to) : move_character(w, c, &at);
@@ -1889,8 +1889,8 @@ static int proxy_tostring(lua_State *L)
     lua_pushliteral(L, " #");
     (void)ref_id_text(L);
     lua_concat(L, 3);
-  } else if (p->kind == P_LOCATION && ID_KIND(p->id) == ID_CELL) {
-    cellpos at = cell_of_id(p->id);
+  } else if (p->kind == P_LOCATION && ID_KIND(p->id) == ID_LOCATION) {
+    location at = location_of_id(p->id);
     lua_pushfstring(L, "location (%d, %d, %d)", (int)at.x, (int)at.y, (int)at.z);
   } else {
     lua_pushfstring(L, "%s #", kind_names[p->kind]);
@@ -1937,7 +1937,7 @@ static void make_kind(lua_State *L, int kind)
 static int w_location(lua_State *L)
 {
   lua_Integer v[3];
-  cellpos at;
+  location at;
   int i;
   for (i = 0; i < 3; i++) {
     v[i] = i == 2 ? luaL_optinteger(L, 3, 0) : luaL_checkinteger(L, i + 1);
@@ -1946,8 +1946,8 @@ static int w_location(lua_State *L)
   at.x = (int32_t)v[0];
   at.y = (int32_t)v[1];
   at.z = (int32_t)v[2];
-  if (!cell_valid(&at)) return luaL_error(L, "that is outside the world");
-  push_cell(L, &at);
+  if (!location_valid(&at)) return luaL_error(L, "that is outside the world");
+  push_location(L, &at);
   return 1;
 }
 
@@ -2047,7 +2047,7 @@ static int w_find_pc(lua_State *L)
 static void look_around(lua_State *L)
 {
   script *s = script_of(L);
-  cellpos at;
+  location at;
   lua_Integer d = luaL_checkinteger(L, 2);
   int dir = lua_isnoneornil(L, 3) ? DIR_ALL : check_dir(L, 3);
   err e;
@@ -2055,18 +2055,18 @@ static void look_around(lua_State *L)
   if (d < 0) luaL_argerror(L, 2, "must not be negative");
   if (d > s->cfg->v[CFG_ACT_DISTANCE_MAX]) d = (lua_Integer)s->cfg->v[CFG_ACT_DISTANCE_MAX];
   s->seen.count = 0;
-  e = sight_cells(s->w, &at, (unsigned)d, dir, &s->seen);
+  e = sight_locations(s->w, &at, (unsigned)d, dir, &s->seen);
   if (e != ERR_OK) raise_err(L, e, "cannot look around");
 }
 
-static int w_cells_in_range(lua_State *L)
+static int w_locations_in_range(lua_State *L)
 {
   const script *s = script_of(L);
   size_t i;
   look_around(L);
   lua_createtable(L, (int)s->seen.count, 0);
   for (i = 0; i < s->seen.count; i++) {
-    push_cell(L, &s->seen.v[i].at);
+    push_location(L, &s->seen.v[i].at);
     lua_rawseti(L, -2, (lua_Integer)i + 1);
   }
   return 1;
@@ -2083,7 +2083,7 @@ static int w_pcs_in_range(lua_State *L)
     const chunk *c = chunk_loaded(s->w, &s->seen.v[i].at);
     const pc *p;
     for (p = c ? c->pcs : NULL; p && !script_work(s, 4); p = p->next) {
-      if (!cell_same(&p->at, &s->seen.v[i].at)) continue;
+      if (!location_same(&p->at, &s->seen.v[i].at)) continue;
       push_container(L, p->body);
       lua_rawseti(L, -2, ++n);
     }
@@ -2093,7 +2093,7 @@ static int w_pcs_in_range(lua_State *L)
 
 static int w_can_see(lua_State *L)
 {
-  cellpos a, b;
+  location a, b;
   int yes = 0;
   err e;
   need_place(L, 1, &a);
@@ -2106,10 +2106,10 @@ static int w_can_see(lua_State *L)
 
 static int w_distance(lua_State *L)
 {
-  cellpos a, b;
+  location a, b;
   unsigned d;
   if (!place_of(L, 1, &a) || !place_of(L, 2, &b)) return nothing(L);
-  d = cell_distance(&a, &b);
+  d = location_distance(&a, &b);
   if (d >= LEVELS_APART) return nothing(L);
   lua_pushinteger(L, (lua_Integer)d);
   return 1;
@@ -2117,10 +2117,10 @@ static int w_distance(lua_State *L)
 
 static int w_direction(lua_State *L)
 {
-  cellpos a, b;
+  location a, b;
   int d;
   if (!place_of(L, 1, &a) || !place_of(L, 2, &b)) return nothing(L);
-  d = cell_direction(&a, &b);
+  d = location_direction(&a, &b);
   if (d == DIR_NONE) return nothing(L);
   lua_pushstring(L, dir_name(d));
   return 1;
@@ -2129,7 +2129,7 @@ static int w_direction(lua_State *L)
 static int w_path(lua_State *L)
 {
   unsigned char dirs[1000];
-  cellpos a, b;
+  location a, b;
   unsigned n = 0, i;
   lua_Integer max = luaL_optinteger(L, 3, 50);
   err e;
@@ -2139,7 +2139,7 @@ static int w_path(lua_State *L)
   if (max > (lua_Integer)sizeof dirs) max = (lua_Integer)sizeof dirs;
   e = sight_path(script_of(L)->w, &a, &b, (unsigned)max, dirs, &n);
   if (e != ERR_OK) return raise_err(L, e, "cannot find a way");
-  if (n == 0 && !cell_same(&a, &b)) return nothing(L);
+  if (n == 0 && !location_same(&a, &b)) return nothing(L);
   lua_createtable(L, (int)n, 0);
   for (i = 0; i < n; i++) {
     lua_pushstring(L, dir_name(dirs[i]));
@@ -2356,7 +2356,7 @@ void open_api(lua_State *L)
   static const luaL_Reg in_world[] = {
     { "location", w_location }, { "object", w_object }, { "objects", w_objects }, { "find", w_find },
     { "ref", w_ref }, { "pcs", w_pcs }, { "find_pc", w_find_pc }, { "pcs_in_range", w_pcs_in_range },
-    { "cells_in_range", w_cells_in_range }, { "can_see", w_can_see }, { "distance", w_distance },
+    { "locations_in_range", w_locations_in_range }, { "can_see", w_can_see }, { "distance", w_distance },
     { "direction", w_direction }, { "path", w_path }, { "tell_all", w_tell_all }, { "time", w_time },
     { "date", w_date }, { NULL, NULL }
   };

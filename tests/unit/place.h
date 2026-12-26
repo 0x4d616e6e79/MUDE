@@ -18,7 +18,7 @@ void place_close(place *p);
 err player_return(place *p, int i);
 void player_forget(place *p, int i);
 
-container *cell(place *p, int32_t x, int32_t y);
+container *loc(place *p, int32_t x, int32_t y);
 err set_int(world *w, ref **r, const char *key, int64_t n);
 err unset(world *w, ref **r, const char *key);
 int64_t get_int(const ref *r, const char *key);

@@ -21,7 +21,7 @@
 typedef struct symbol { uint32_t cp; supply *things; uint32_t count; int checked; } symbol;
 
 typedef struct block {
-  cellpos origin;
+  location origin;
   str *region;                   /* NULL: leave the region alone */
   symbol *symbols;
   uint32_t symbol_count;
@@ -72,7 +72,7 @@ static void read_origin(lua_State *L, block *b)
   b->origin.x = (int32_t)v[0];
   b->origin.y = (int32_t)v[1];
   b->origin.z = (int32_t)v[2];
-  if (!cell_valid(&b->origin)) luaL_error(L, "origin is outside the world");
+  if (!location_valid(&b->origin)) luaL_error(L, "origin is outside the world");
   lua_pop(L, 1);
 }
 
@@ -155,7 +155,7 @@ int make_map(lua_State *L)
 
 /* Walking over the plan ---------------------------------------------------- */
 
-typedef struct counts { uint64_t cells, terrain, regions, placed, before; cellpos low, high; } counts;
+typedef struct counts { uint64_t locs, terrain, regions, placed, before; location low, high; } counts;
 
 typedef struct importing {
   script *s;
@@ -175,7 +175,7 @@ static symbol *symbol_of(const block *b, uint32_t cp)
   return NULL;
 }
 
-static err place(importing *im, const cellpos *at, const symbol *y)
+static err place(importing *im, const location *at, const symbol *y)
 {
   world *w = im->s->w;
   const map_hooks *h = im->hooks;
@@ -189,7 +189,7 @@ static err place(importing *im, const cellpos *at, const symbol *y)
     if (was & ((uint32_t)1 << i)) { im->c.before++; continue; }
     im->c.placed++;
     if (!im->doing) continue;
-    e = cell_container(w, at, &in);
+    e = location_container(w, at, &in);
     if (e == ERR_OK) e = ref_create(w, in, object_named(w, y->things[i].object), y->things[i].mods, y->things[i].count, &r);
     if (e == ERR_OK && h && h->place) e = h->place(h->ctx, im->name, at, y->things[i].object);
     if (e != ERR_OK) return e;
@@ -210,7 +210,7 @@ static int has_values(const container *at, const vtable *mods)
   return 1;
 }
 
-static err do_cell(importing *im, const block *b, const cellpos *at, const symbol *y)
+static err do_location(importing *im, const block *b, const location *at, const symbol *y)
 {
   world *w = im->s->w;
   object *floor = object_named(w, y->things[0].object), *region = b->region ? object_named(w, b->region) : NULL;
@@ -219,20 +219,20 @@ static err do_cell(importing *im, const block *b, const cellpos *at, const symbo
   err e = chunk_get(w, at, &c);
   if (e != ERR_OK) return e;
   if (c->broken) return ERR_CORRUPT;
-  if (n->cells++ == 0) n->low = n->high = *at;
+  if (n->locs++ == 0) n->low = n->high = *at;
   if (at->x < n->low.x) n->low.x = at->x;
   if (at->y < n->low.y) n->low.y = at->y;
   if (at->z < n->low.z) n->low.z = at->z;
   if (at->x > n->high.x) n->high.x = at->x;
   if (at->y > n->high.y) n->high.y = at->y;
   if (at->z > n->high.z) n->high.z = at->z;
-  if (cell_terrain(w, c, chunk_index(at)) != floor || !has_values(c->at[chunk_index(at)], y->things[0].mods)) {
+  if (location_terrain(w, c, chunk_index(at)) != floor || !has_values(c->at[chunk_index(at)], y->things[0].mods)) {
     n->terrain++;
-    if (im->doing) e = cell_set_terrain(w, at, floor, y->things[0].mods);
+    if (im->doing) e = location_set_terrain(w, at, floor, y->things[0].mods);
   }
-  if (e == ERR_OK && region && cell_region(w, c, chunk_index(at)) != region) {
+  if (e == ERR_OK && region && location_region(w, c, chunk_index(at)) != region) {
     n->regions++;
-    if (im->doing) e = cell_set_region(w, at, region);
+    if (im->doing) e = location_set_region(w, at, region);
   }
   return e == ERR_OK ? place(im, at, y) : e;
 }
@@ -249,7 +249,7 @@ static err walk(void *ctx)
     for (row = 0; row < b->row_count; row++) {
       const char *p = b->rows[row]->data;
       size_t left = b->rows[row]->len;
-      cellpos at = b->origin;
+      location at = b->origin;
       at.y += (int32_t)row;
       for (; left > 0; at.x++) {
         uint32_t cp;
@@ -257,7 +257,7 @@ static err walk(void *ctx)
         p += n;
         left -= n;
         if (cp == ' ') continue;
-        e = do_cell(im, b, &at, symbol_of(b, cp));
+        e = do_location(im, b, &at, symbol_of(b, cp));
         if (e != ERR_OK) return e;
         if (world_tired(im->s->w, 500)) return ERR_TIMEOUT;
       }
@@ -296,7 +296,7 @@ static err check_plan(script *s, const char *path, const map_plan *plan)
     for (k = 0; k < b->row_count && bad < PROBLEMS_MAX; k++) {
       const char *p = b->rows[k]->data;
       size_t left = b->rows[k]->len;
-      cellpos at = b->origin;
+      location at = b->origin;
       at.y += (int32_t)k;
       for (; left > 0 && bad < PROBLEMS_MAX; at.x++) {
         uint32_t cp;
@@ -307,7 +307,7 @@ static err check_plan(script *s, const char *path, const map_plan *plan)
           (void)snprintf(text, sizeof text, "%s: '%.*s' is not in the legend", where, (int)n, p);
           add_problem(s, path, text);
           bad++;
-        } else if (y && !cell_valid(&at)) {
+        } else if (y && !location_valid(&at)) {
           (void)snprintf(text, sizeof text, "%s: the map goes over the edge of the world", where);
           add_problem(s, path, text);
           bad++;
@@ -326,7 +326,7 @@ static err check_plan(script *s, const char *path, const map_plan *plan)
 static void add_report(buffer *out, const importing *im)
 {
   const counts *c = &im->c;
-  buf_addf(out, "%s: %lu cells from (%ld, %ld, %ld) to (%ld, %ld, %ld)\n", im->name, UL(c->cells), (long)c->low.x, (long)c->low.y,
+  buf_addf(out, "%s: %lu locations from (%ld, %ld, %ld) to (%ld, %ld, %ld)\n", im->name, UL(c->locs), (long)c->low.x, (long)c->low.y,
            (long)c->low.z, (long)c->high.x, (long)c->high.y, (long)c->high.z);
   buf_addf(out, "terrain %s: %lu, regions %s: %lu, objects placed: %lu, placed before: %lu\n", im->doing ? "changed" : "to change", UL(c->terrain),
            im->doing ? "changed" : "to change", UL(c->regions), UL(c->placed), UL(c->before));
@@ -363,7 +363,7 @@ err script_map(script *s, const char *name, int import, const map_hooks *hooks, 
       limits_begin(s);
       s->deadline_us += 2000000u;                         /* it is rare, and the size of a map is known */
       s->left_command *= 10;
-      s->w->facts_extra = (unsigned)(im.c.cells * 2 + im.c.placed * 8);
+      s->w->facts_extra = (unsigned)(im.c.locs * 2 + im.c.placed * 8);
       e = world_command(s->w, 0, 0, walk, &im);
       s->w->facts_extra = 0;
       limits_end(s);

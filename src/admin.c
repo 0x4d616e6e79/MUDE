@@ -723,7 +723,7 @@ err word_object(op *o, size_t i, object **out)
   return *out ? ERR_OK : op_say(o, ERR_NOT_FOUND, "There is no object %s.", quoted(o, i, text));
 }
 
-err word_place(op *o, size_t i, cellpos *out)
+err word_place(op *o, size_t i, location *out)
 {
   int64_t v[3];
   size_t k;
@@ -742,7 +742,7 @@ err word_place(op *o, size_t i, cellpos *out)
   out->x = (int32_t)v[0];
   out->y = (int32_t)v[1];
   out->z = (int32_t)v[2];
-  if (!cell_valid(out)) return op_say(o, ERR_ARG, "That is outside of the world.");
+  if (!location_valid(out)) return op_say(o, ERR_ARG, "That is outside of the world.");
   return no_word(o, i + 3);
 }
 
@@ -812,7 +812,7 @@ void add_table(op *o, const char *headers, const char *rows, size_t n)
   mem_free(cells);
 }
 
-void add_place(buffer *out, const cellpos *at) { buf_addf(out, "%ld %ld %ld", (long)at->x, (long)at->y, (long)at->z); }
+void add_place(buffer *out, const location *at) { buf_addf(out, "%ld %ld %ld", (long)at->x, (long)at->y, (long)at->z); }
 
 void add_age(buffer *out, uint64_t sec)
 {

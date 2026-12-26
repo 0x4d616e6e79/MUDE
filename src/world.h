@@ -17,12 +17,12 @@
 
 /* Positions ---------------------------------------------------------------- */
 
-typedef struct cellpos { int32_t x, y, z; } cellpos;
+typedef struct location { int32_t x, y, z; } location;
 
 #define WORLD_XY_LIMIT 8388608         /* -limit <= x, y < limit */
 #define WORLD_Z_LIMIT 8192
 #define CHUNK_SIDE 32
-#define CHUNK_CELLS (CHUNK_SIDE * CHUNK_SIDE)
+#define CHUNK_LOCATIONS (CHUNK_SIDE * CHUNK_SIDE)
 
 enum {
   DIR_N, DIR_NE, DIR_E, DIR_SE, DIR_S, DIR_SW, DIR_W, DIR_NW, DIR_UP, DIR_DOWN,
@@ -31,31 +31,31 @@ enum {
 
 /*
  * IDs. Real ones, for references and containers alike, count up from
- * FIRST_FREE_ID and stay below bit 62. The top two bits name a map cell: its
+ * FIRST_FREE_ID and stay below bit 62. The top two bits name a map location: its
  * location, its terrain or its region.
  */
 #define ID_KIND(id) ((unsigned)((id) >> 62))
-enum { ID_REAL = 0, ID_REGION = 1, ID_CELL = 2, ID_TERRAIN = 3 };
+enum { ID_REAL = 0, ID_REGION = 1, ID_LOCATION = 2, ID_TERRAIN = 3 };
 #define FIRST_FREE_ID 1000u
 #define WORLD_DATA_CONTAINER 1u
 #define WORLD_DATA_REF 2u
 #define WORLD_DATA_OBJECT 1u           /* object number */
 #define WORLD_DATA_NAME "world_data"
 
-int cell_valid(const cellpos *p);
-uint64_t cell_id(unsigned kind, const cellpos *p);
-cellpos cell_of_id(uint64_t id);
-int cell_same(const cellpos *a, const cellpos *b);
+int location_valid(const location *p);
+uint64_t location_id(unsigned kind, const location *p);
+location location_of_id(uint64_t id);
+int location_same(const location *a, const location *b);
 /* The neighbor in a direction; 0 at the edge of the world. */
-int cell_step(const cellpos *from, int dir, cellpos *to);
+int location_step(const location *from, int dir, location *to);
 const char *dir_name(int dir);
 /* "north", "n"; DIR_NONE if it is none. */
 int dir_parse(const char *p, size_t n);
 int dir_opposite(int dir);
-/* Euclidean, rounded; cells on different levels are LEVELS_APART. */
+/* Euclidean, rounded; locations on different levels are LEVELS_APART. */
 #define LEVELS_APART 1000000u
-unsigned cell_distance(const cellpos *a, const cellpos *b);
-int cell_direction(const cellpos *a, const cellpos *b);   /* DIR_NONE when equal */
+unsigned location_distance(const location *a, const location *b);
+int location_direction(const location *a, const location *b);   /* DIR_NONE when equal */
 
 /* Records ------------------------------------------------------------------ */
 
@@ -66,7 +66,7 @@ typedef struct chunk chunk;
 typedef struct pc pc;
 typedef struct world world;
 
-enum { SCOPE_REACH, SCOPE_SELF, SCOPE_HERE, SCOPE_CELLS };
+enum { SCOPE_REACH, SCOPE_SELF, SCOPE_HERE, SCOPE_WITHIN };
 enum { ACTOR_ANY, ACTOR_PC, ACTOR_NPC };
 enum { BLOCKS_MOVE = 1, BLOCKS_ACTIONS = 2 };
 enum { CONT_NONE, CONT_CHARACTER, CONT_LOCATION };
@@ -76,7 +76,7 @@ enum { ACT_UNKNOWN, ACT_CREATE, ACT_DELETE, ACT_ENTER, ACT_LEAVE, ACT_UPDATE, AC
 
 typedef struct listener {
   uint32_t activity;
-  uint8_t scope, cells, actor;
+  uint8_t scope, within, actor;
   uint64_t actor_tag;                  /* a tag bit, 0 for any */
   int fn;                              /* what the script layer calls it by */
 } listener;
@@ -100,7 +100,7 @@ struct object {
   idnode by_id;                        /* the permanent number */
   object *name_next;
   str *name;
-  uint64_t ref_total;                  /* copies in the whole world, cells included */
+  uint64_t ref_total;                  /* copies in the whole world, locations included */
   object_def def;
   int has_def;                         /* 0: a placeholder, its script is missing */
   uint64_t activity_mask;              /* what its listeners hear */
@@ -118,12 +118,12 @@ struct ref {
   container *owns;
   ref *prev, *next;                    /* in the container */
   vtable *mods;                        /* NULL while unmodified */
-  uint64_t spawner_id, spawner_cell;   /* who made it, and where that one was */
+  uint64_t spawner_id, spawner_location;   /* who made it, and where that one was */
   uint64_t due_ms, timer_by;           /* world time, 0 for none; the player to charge */
   ref *heap_child, *heap_next, *heap_prev;
   uint8_t in_heap;
   uint8_t fresh;                       /* may merge when the command commits */
-  uint8_t terrain;                     /* the stored form of a cell's terrain */
+  uint8_t terrain;                     /* the stored form of a location's terrain */
 };
 
 struct container {
@@ -135,10 +135,10 @@ struct container {
   uint32_t version;                    /* of a character, for migrate() */
   ref *owner;                          /* the NPC or chest */
   pc *player;
-  chunk *home;                         /* map cells only */
-  uint16_t cell;
+  chunk *home;                         /* only on the map */
+  uint16_t loc;
   ref *first, *last;
-  ref *terrain;                        /* map cells: a terrain with values of its own */
+  ref *terrain;                        /* on the map: a terrain with values of its own */
   uint32_t refs;
   /* Unions over what is inside; they may say too much, never too little. */
   uint64_t tag_mask, activity_mask;
@@ -153,10 +153,10 @@ struct chunk {
   uint8_t broken;
   uint8_t stored;
   uint8_t near_read;                   /* its neighbors were read ahead */
-  uint32_t refs;                       /* in all of its cells, without what those hold and without terrain */
+  uint32_t refs;                       /* in all of its locations, without what those hold and without terrain */
   uint64_t used_ms;
-  uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
-  container *at[CHUNK_CELLS];
+  uint32_t terrain[CHUNK_LOCATIONS], region[CHUNK_LOCATIONS];
+  container *at[CHUNK_LOCATIONS];
   pc *pcs;
   link dirty;
 };
@@ -166,7 +166,7 @@ struct pc {
   idnode by_id;
   str *name;
   container *body;
-  cellpos at;
+  location at;
   chunk *home;
   pc *prev, *next;                     /* in the chunk */
   int32_t level;                       /* these are copies for scripts to read */
@@ -181,13 +181,13 @@ struct pc {
   link all, dirty;
 };
 
-/* Something a proxy can stand for: a stored reference, a cell's terrain, or a
- * region as seen from one cell. */
+/* Something a proxy can stand for: a stored reference, a location's terrain, or a
+ * region as seen from one location. */
 typedef struct view {
   uint64_t id;
   object *obj;
   ref *r;                              /* NULL for bare terrain and regions */
-  cellpos at;                          /* terrain and regions */
+  location at;                          /* terrain and regions */
 } view;
 
 /* Activity ----------------------------------------------------------------- */
@@ -267,7 +267,7 @@ err world_make_data(world *w);         /* the reference behind world.data */
 int world_tired(world *w, size_t units);
 
 /* One command, or one handler inside it. When the outermost mark closes,
- * stacks merge and empty cells are given back. */
+ * stacks merge and empty locations are given back. */
 undo_mark world_begin(world *w);
 void world_commit(world *w, undo_mark m);
 void world_rollback(world *w, undo_mark m);
@@ -343,10 +343,10 @@ err ref_replace(world *w, ref *r, object *o, vtable *mods, ref **out);
 err value_allowed(const world *w, const value *v);
 err mods_allowed(const world *w, const vtable *mods);
 
-/* The outermost container: a map cell, a player, or world data. */
+/* The outermost container: a location on the map, a player, or world data. */
 const container *container_root(const container *c);
 /* Where on the map it is; 0 for world data. */
-int container_where(const container *c, cellpos *out);
+int container_where(const container *c, location *out);
 ref *container_ref(const container *c, uint64_t id);
 void container_masks(world *w, container *c);        /* brings them up to date */
 
@@ -369,44 +369,44 @@ err timer_fire(world *w, ref *r);
 
 /* The map (chunk.c) -------------------------------------------------------- */
 
-err chunk_get(world *w, const cellpos *p, chunk **out);            /* loads or makes it */
-chunk *chunk_loaded(const world *w, const cellpos *p);
-unsigned chunk_index(const cellpos *p);
-cellpos chunk_cell(const chunk *c, unsigned index);
+err chunk_get(world *w, const location *p, chunk **out);            /* loads or makes it */
+chunk *chunk_loaded(const world *w, const location *p);
+unsigned chunk_index(const location *p);
+location chunk_location(const chunk *c, unsigned index);
 void chunk_dirty(world *w, chunk *c);
 /* Only when nothing in it is unsaved and nobody stands in it. */
 void chunk_discard(world *w, chunk *c);
 
-object *cell_terrain(world *w, const chunk *c, unsigned index);
-object *cell_region(world *w, const chunk *c, unsigned index);
-/* The location of a cell, made when it is first needed. */
-err cell_container(world *w, const cellpos *p, container **out);
-err cell_restore(world *w, chunk *c, unsigned index, container **out);   /* for loading: the bare record */
-err cell_set_terrain(world *w, const cellpos *p, object *o, vtable *mods);
-err cell_set_region(world *w, const cellpos *p, object *o);
+object *location_terrain(world *w, const chunk *c, unsigned index);
+object *location_region(world *w, const chunk *c, unsigned index);
+/* The location itself, whose record is made when it is first needed. */
+err location_container(world *w, const location *p, container **out);
+err location_restore(world *w, chunk *c, unsigned index, container **out);   /* for loading: the bare record */
+err location_set_terrain(world *w, const location *p, object *o, vtable *mods);
+err location_set_region(world *w, const location *p, object *o);
 /* The terrain as a stored reference, so that it can hold values. */
-err cell_terrain_ref(world *w, const cellpos *p, ref **out);
-err cell_blocks(world *w, const cellpos *p, unsigned *blocks);
+err location_terrain_ref(world *w, const location *p, ref **out);
+err location_blocks(world *w, const location *p, unsigned *blocks);
 
-/* May a character step from a cell? *to is where it would be. */
-err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok);
+/* May a character step from a location? *to is where it would be. */
+err step_allowed(world *w, const location *from, int dir, location *to, int *ok);
 
-err pc_enter(world *w, pc *p, const cellpos *at);                  /* into the world; its timers go on */
+err pc_enter(world *w, pc *p, const location *at);                  /* into the world; its timers go on */
 err pc_leave(world *w, pc *p);
 void pc_remove(world *w, pc *p);                                   /* between commands: cannot fail, tells nobody */
-err pc_move(world *w, pc *p, const cellpos *to);
+err pc_move(world *w, pc *p, const location *to);
 
 /* Sight and paths (sight.c) ------------------------------------------------ */
 
-typedef struct seen { cellpos at; uint32_t distance; } seen;
+typedef struct seen { location at; uint32_t distance; } seen;
 typedef struct seen_list { seen *v; size_t count, cap; } seen_list;
 void seen_free(seen_list *l);
-err seen_add(seen_list *l, const cellpos *at, uint32_t distance);
-/* Cells that an action reaches from a cell. dir may be DIR_ALL. */
-err sight_cells(world *w, const cellpos *from, unsigned distance, int dir, seen_list *out);
-err sight_between(world *w, const cellpos *a, const cellpos *b, int *yes);
+err seen_add(seen_list *l, const location *at, uint32_t distance);
+/* Locations that an action reaches from a location. dir may be DIR_ALL. */
+err sight_locations(world *w, const location *from, unsigned distance, int dir, seen_list *out);
+err sight_between(world *w, const location *a, const location *b, int *yes);
 /* The directions to walk, at most max; *n is 0 when there is no way. */
-err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsigned char *dirs, unsigned *n);
+err sight_path(world *w, const location *a, const location *b, unsigned max, unsigned char *dirs, unsigned *n);
 
 /* Activity (action.c) ------------------------------------------------------ */
 

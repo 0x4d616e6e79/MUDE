@@ -11,17 +11,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 static uint64_t sum;
 
-static err on_ref(void *ctx, unsigned cell, const stored_ref *r)
+static err on_ref(void *ctx, unsigned loc, const stored_ref *r)
 {
   (void)ctx;
-  if (cell >= CHUNK_CELLS || r->id == 0 || r->count == 0) abort();
+  if (loc >= CHUNK_LOCATIONS || r->id == 0 || r->count == 0) abort();
   sum += r->id + (r->mods ? r->mods->count : 0);
   return ERR_OK;
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-  static uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
+  static uint32_t terrain[CHUNK_LOCATIONS], region[CHUNK_LOCATIONS];
   char *copy;
   uint32_t crc, i;
   uint64_t left;

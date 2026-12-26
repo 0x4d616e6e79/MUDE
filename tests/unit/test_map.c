@@ -7,19 +7,19 @@
 #include "platform_time.h"
 
 /* Remembers placements, as the database will. */
-typedef struct memory_of { cellpos at[64]; const str *what[64]; unsigned count, asked; } memory_of;
+typedef struct memory_of { location at[64]; const str *what[64]; unsigned count, asked; } memory_of;
 
-static int was_placed(void *ctx, const char *map, const cellpos *at, const str *object)
+static int was_placed(void *ctx, const char *map, const location *at, const str *object)
 {
   memory_of *m = ctx;
   unsigned i;
   (void)map;
   m->asked++;
-  for (i = 0; i < m->count; i++) if (cell_same(&m->at[i], at) && str_is(m->what[i], object->data, object->len)) return 1;
+  for (i = 0; i < m->count; i++) if (location_same(&m->at[i], at) && str_is(m->what[i], object->data, object->len)) return 1;
   return 0;
 }
 
-static err place_it(void *ctx, const char *map, const cellpos *at, const str *object)
+static err place_it(void *ctx, const char *map, const location *at, const str *object)
 {
   memory_of *m = ctx;
   (void)map;
@@ -76,20 +76,20 @@ static err import_as(stage *g, const char *name, int import, memory_of *m, const
 
 static object *terrain_at(stage *g, int x, int y, int z)
 {
-  cellpos p;
+  location p;
   chunk *c;
   p.x = x;
   p.y = y;
   p.z = z;
   CHECK_OK(chunk_get(&g->w, &p, &c));
-  return cell_terrain(&g->w, c, chunk_index(&p));
+  return location_terrain(&g->w, c, chunk_index(&p));
 }
 
 static int is_named(const object *o, const char *z) { return o ? str_is(o->name, z, strlen(z)) : z[0] == 0; }
 
 static unsigned things_at(stage *g, int x, int y, int z)
 {
-  cellpos p;
+  location p;
   chunk *c;
   const ref *r;
   unsigned n = 0;
@@ -119,7 +119,7 @@ static void t_import(void)
   stage_lines(&g, "maps/a.lua", files);
   stage_must_load(&g);
   refs = g.w.refs.count;
-  CHECK_OK(import_as(&g, "a", 0, &m, "a: 21 cells from (0, -2, -3) to (18, 100, 0)\nterrain to change: 21, regions to change: 19, objects placed: 3"));
+  CHECK_OK(import_as(&g, "a", 0, &m, "a: 21 locations from (0, -2, -3) to (18, 100, 0)\nterrain to change: 21, regions to change: 19, objects placed: 3"));
   CHECK_U(g.w.refs.count, refs);                          /* a check changes nothing */
   CHECK(m.count == 0 && is_named(terrain_at(&g, 15, -1, -3), ""));
   CHECK_OK(import_as(&g, "a", 1, &m, "terrain changed: 21, regions changed: 19, objects placed: 3, placed before: 0"));
@@ -228,7 +228,7 @@ static void t_large_map(void)
   stage_must_load(&g);
   from = time_mono_ms();
   CHECK_OK(import_as(&g, "big", 1, NULL, "terrain changed: 40000, regions changed: 40000, objects placed: 10"));
-  test_note("milliseconds for 40,000 cells", (unsigned long)(time_mono_ms() - from), 0);
+  test_note("milliseconds for 40,000 locations", (unsigned long)(time_mono_ms() - from), 0);
   CHECK_OK(import_as(&g, "big", 1, NULL, "terrain changed: 0"));
   stage_close(&g);
 }
@@ -342,7 +342,7 @@ static void t_bad_glyphs(void)
   stage_close(&g);
 }
 
-/* Two cells in one character, in the colors of what is there. */
+/* Two locations in one character, in the colors of what is there. */
 #define UP "\xe2\x96\x80"
 #define LOW "\xe2\x96\x84"
 static void t_pixels(void)
@@ -359,10 +359,10 @@ static void t_pixels(void)
     /* Marks are pixels as well, with and without a color, and one that is far away stays at the edge. */
     { "distance = 1, marks = { { at = world.location(-1, -1), color = 'gold' }, { at = world.location(0, 1) }, { at = world.location(-900, 0), edge = true, color = 'on_#010203' } }",
       "<#ffd700 on_#010203}" UP "</}<#0000ff on_15}" UP "</}<2 on_14}" UP "</}\n<200}" UP "</}<11}" UP "</}<#606060}" UP "</}" },
-    { "distance = 1, cells = { pc }", " <15}" UP "</}" },
-    { "distance = 1, cells = {}", "" },
-    { "distance = 1, cells = {}, marks = { { at = pc, color = 'black' } }", " <0}" UP "</}" },
-    { "distance = 1, cells = {}, marks = { { at = pc, color = 'dim' } }", " <#ff4040}" UP "</}" }
+    { "distance = 1, locations = { pc }", " <15}" UP "</}" },
+    { "distance = 1, locations = {}", "" },
+    { "distance = 1, locations = {}, marks = { { at = pc, color = 'black' } }", " <0}" UP "</}" },
+    { "distance = 1, locations = {}, marks = { { at = pc, color = 'dim' } }", " <#ff4040}" UP "</}" }
   };
   static const char *const plain[] = {
     "pc:set_screen{ colors = 16 }", "pc:set_screen{ colors = 0 }", "pc:set_screen{ utf8 = false }", "pc:set_screen{ reader = true }"
@@ -394,7 +394,7 @@ static void t_pixels(void)
   /* A single thing may say nonsense; then it looks like any thing. */
   (void)stage_run(&g, "world.location(500, 500):create('cup', { color = 'red} {clear' }) world.location(501, 500):create('cup', { color = 'on_' }) world.location(502, 500):create('cup', { color = 7 })");
   CHECK_TEXT(stage_run(&g, "pc:tell((pc.text.minimap{ sight = false, pixels = true, distance = 1, at = world.location(501, 500) }:gsub('{', '<')))"), "<#c0c0c0}" UP UP UP "</}");
-  /* On the screen itself: the upper cell is the letter, the lower one what is behind it. */
+  /* On the screen itself: the upper location is the letter, the lower one what is behind it. */
   CHECK_SEES(stage_run(&g, "pc:minimap{ distance = 1, sight = false, pixels = true }"), "\033[0;31;48;5;");
   /* Who cannot see pixels gets the letters, exactly as without the option. */
   for (i = 0; i < ARRAY_LEN(plain); i++) {
@@ -528,8 +528,8 @@ static void t_draw_abuse(void)
   static const char *const bad[] = {
     "pc:draw_map(5)", "pc:draw_map{ distance = 0 }", "pc:draw_map{ distance = -1 }", "pc:draw_map{ distance = 1.5 }", "pc:draw_map{ distance = 'x' }",
     "pc:draw_map{ at = 5 }", "pc:draw_map{ at = {} }", "pc:draw_map{ at = pc.text }", "pc:minimap{ distance = 0 }", "pc:minimap{ marks = 5 }", "pc:minimap{ marks = { 5 } }", "pc:minimap{ marks = { { at = pc, color = 5 } } }",
-    "pc:minimap{ marks = { { at = pc, edge = 1 } } }", "pc:minimap{ marks = { { at = pc, glyph = '' } } }", "pc:minimap{ marks = { { at = pc, glyph = '\\n' } } }", "pc:minimap{ cells = { pc.location, {} } }", "pc:minimap{ pixels = 1 }",
-    "local t = {} for i = 1, 1001 do t[i] = pc end pc:draw_map{ marks = t }", "local t = setmetatable({}, { __len = function() return 1 << 40 end }) pc:draw_map{ cells = t }",
+    "pc:minimap{ marks = { { at = pc, edge = 1 } } }", "pc:minimap{ marks = { { at = pc, glyph = '' } } }", "pc:minimap{ marks = { { at = pc, glyph = '\\n' } } }", "pc:minimap{ locations = { pc.location, {} } }", "pc:minimap{ pixels = 1 }",
+    "local t = {} for i = 1, 1001 do t[i] = pc end pc:draw_map{ marks = t }", "local t = setmetatable({}, { __len = function() return 1 << 40 end }) pc:draw_map{ locations = t }",
     "local r = pc:create('floor') local m = setmetatable({}, { __index = function(_, k) if k == 1 then r:delete() return r end end, __len = function() return 1 end }) pc:draw_map{ marks = m }",
     "pc.draw_map(nil)", "pc.draw_map(pc.location)"
   };

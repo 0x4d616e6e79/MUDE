@@ -6,7 +6,7 @@
 
 enum { LAYER_EMPTY, LAYER_TERRAIN, LAYER_ITEM, LAYER_CREATURE, LAYER_PLAYER, LAYER_MARK };
 
-/* The topmost thing in a cell. Text belongs to the world, or to a mark. */
+/* The topmost thing in a location. Text belongs to the world, or to a mark. */
 typedef struct face {
   uint8_t layer, wide, wall;
   cell glyph, color;
@@ -14,7 +14,7 @@ typedef struct face {
 
 static const str *text_of(const value *v) { return v && v->kind == VAL_STR ? v->as.s : NULL; }
 
-/* A text value that is one character which can stand in a cell. */
+/* A text value that is one character which can stand in a location. */
 static int take_glyph(const value *v, unsigned widest, face *f)
 {
   const str *s = text_of(v);
@@ -41,14 +41,14 @@ static int take(const value *glyph, const value *wide, const value *color, int u
 
 static int is_creature(const ref *r) { return r->owns && r->owns->kind == CONT_CHARACTER; }
 
-static const pc *next_pc(const chunk *c, const cellpos *at, const pc *after)
+static const pc *next_pc(const chunk *c, const location *at, const pc *after)
 {
   const pc *p = after ? after->next : c->pcs;
-  while (p && !cell_same(&p->at, at)) p = p->next;
+  while (p && !location_same(&p->at, at)) p = p->next;
   return p;
 }
 
-static err look_at(world *w, const cellpos *at, uint64_t self, int utf8, face *f)
+static err look_at(world *w, const location *at, uint64_t self, int utf8, face *f)
 {
   static const value none = { VAL_NIL, { 0 } };
   static const char me[] = "@";
@@ -75,7 +75,7 @@ static err look_at(world *w, const cellpos *at, uint64_t self, int utf8, face *f
     (void)take(GET(ref_get, r, "glyph"), GET(ref_get, r, "glyph_wide"), GET(ref_get, r, "color"), utf8, layer, f);
   }
   if (f->layer != LAYER_EMPTY) return ERR_OK;
-  e = world_view(w, cell_id(ID_TERRAIN, at), &v);
+  e = world_view(w, location_id(ID_TERRAIN, at), &v);
   if (e == ERR_NOT_FOUND) return ERR_OK;                  /* no terrain at all */
   if (e != ERR_OK) return e;
   if (!take(GET(view_get, &v, "glyph"), GET(view_get, &v, "glyph_wide"), GET(view_get, &v, "color"), utf8, LAYER_TERRAIN, f)) return ERR_OK;
@@ -93,13 +93,13 @@ static cell style_of(const face *f)
   return c;
 }
 
-/* Two columns for each cell, or rooms would look half as wide as they are;
+/* Two columns for each location, or rooms would look half as wide as they are;
  * one on a small map. */
-static void draw_row(buffer *out, const face *row, size_t cells, size_t columns)
+static void draw_row(buffer *out, const face *row, size_t locs, size_t columns)
 {
   cell now = { "", 0 };
   size_t i, spaces = 0;
-  for (i = 0; i < cells; i++) {
+  for (i = 0; i < locs; i++) {
     const face *f = &row[i];
     cell want;
     if (f->layer == LAYER_EMPTY) { spaces += columns; continue; }
@@ -113,14 +113,14 @@ static void draw_row(buffer *out, const face *row, size_t cells, size_t columns)
     spaces = 0;
     text_escape(out, f->glyph.p, f->glyph.n);
     if (f->wide || columns == 1) continue;
-    if (f->wall && f->layer == LAYER_TERRAIN && i + 1 < cells && row[i + 1].wall && row[i + 1].layer == LAYER_TERRAIN)
+    if (f->wall && f->layer == LAYER_TERRAIN && i + 1 < locs && row[i + 1].wall && row[i + 1].layer == LAYER_TERRAIN)
       text_escape(out, f->glyph.p, f->glyph.n);           /* a wall without gaps */
     else spaces = 1;
   }
   text_close(out, now);
 }
 
-/* A color for a cell that has none of its own, or only a background. */
+/* A color for a location that has none of its own, or only a background. */
 static int32_t pixel(const face *f)
 {
   static const int32_t plain[] = { COLOR_NONE, 0x1606060, 0x1c0c0c0, 0x1ffff60, 0x1ffffff, 0x1ff4040 };
@@ -142,11 +142,11 @@ static void add_color(buffer *out, const char *before, int32_t c)
 }
 
 /* Two rows at once, as the upper and the lower half of a line. */
-static void draw_halves(buffer *out, const face *top, const face *bottom, size_t cells)
+static void draw_halves(buffer *out, const face *top, const face *bottom, size_t locs)
 {
   size_t i, spaces = 0;
   int32_t a = COLOR_NONE, b = COLOR_NONE;
-  for (i = 0; i < cells; i++) {
+  for (i = 0; i < locs; i++) {
     int32_t up = pixel(&top[i]), low = bottom ? pixel(&bottom[i]) : COLOR_NONE;
     if (up == COLOR_NONE && low == COLOR_NONE) { spaces++; continue; }
     if (spaces || up != a || low != b) {
@@ -174,18 +174,18 @@ unsigned map_fits(const term_caps *caps, const map_opts *o, int framed)
   return least < 3 ? 1 : (least - 1) / 2;
 }
 
-/* The cells to show, seen or not. */
-static err shown_cells(world *w, const map_opts *o, seen_list *cells)
+/* The locations to show, seen or not. */
+static err shown_locations(world *w, const map_opts *o, seen_list *locs)
 {
   int32_t r = (int32_t)o->radius, x, y;
   err e = ERR_OK;
-  if (!o->all && !o->only) return sight_cells(w, &o->at, o->radius, DIR_ALL, cells);
+  if (!o->all && !o->only) return sight_locations(w, &o->at, o->radius, DIR_ALL, locs);
   for (y = -r; y <= r; y++) for (x = -r; x <= r && e == ERR_OK; x++) {
-    cellpos at = o->at;
+    location at = o->at;
     if (o->only && !o->only[(size_t)(y + r) * (2u * (size_t)r + 1) + (size_t)(x + r)]) continue;
     at.x += x;
     at.y += y;
-    if (cell_valid(&at)) e = seen_add(cells, &at, cell_distance(&o->at, &at));
+    if (location_valid(&at)) e = seen_add(locs, &at, location_distance(&o->at, &at));
     if (world_tired(w, 100)) e = ERR_TIMEOUT;
   }
   return e;
@@ -209,17 +209,17 @@ static int mark_at(const map_opts *o, const map_mark *m, size_t *x, size_t *y)
 
 err map_draw(world *w, const map_opts *o, int utf8, buffer *out)
 {
-  seen_list cells;
+  seen_list locs;
   face *grid;
   size_t side = 2u * (size_t)o->radius + 1, i, x, y, top = side, bottom = 0;
   int32_t r = (int32_t)o->radius;
   err e;
-  memset(&cells, 0, sizeof cells);
+  memset(&locs, 0, sizeof locs);
   grid = mem_zalloc(MEM_GENERAL, side * side * sizeof *grid);
   if (!grid) return ERR_NOMEM;
-  e = shown_cells(w, o, &cells);
-  for (i = 0; e == ERR_OK && i < cells.count; i++) {
-    const cellpos *p = &cells.v[i].at;
+  e = shown_locations(w, o, &locs);
+  for (i = 0; e == ERR_OK && i < locs.count; i++) {
+    const location *p = &locs.v[i].at;
     x = (size_t)(p->x - o->at.x + r);
     y = (size_t)(p->y - o->at.y + r);
     if (p->z == o->at.z && x < side && y < side) e = look_at(w, p, o->self, utf8 && !o->narrow, &grid[y * side + x]);
@@ -247,7 +247,7 @@ err map_draw(world *w, const map_opts *o, int utf8, buffer *out)
     draw_halves(out, grid + i * side, i < bottom ? grid + (i + 1) * side : NULL, side);
     i++;
   }
-  seen_free(&cells);
+  seen_free(&locs);
   mem_free(grid);
   return e == ERR_OK ? buf_err(out) : e;
 }
@@ -256,7 +256,7 @@ err map_draw(world *w, const map_opts *o, int utf8, buffer *out)
 
 #define THINGS_MAX 24
 
-typedef struct sentence { buffer text; size_t end[THINGS_MAX]; size_t count; const cellpos *from; } sentence;
+typedef struct sentence { buffer text; size_t end[THINGS_MAX]; size_t count; const location *from; } sentence;
 
 /* A list of what was added to it. */
 static void end_sentence(const sentence *s, const char *before, buffer *out)
@@ -275,19 +275,19 @@ static void end_sentence(const sentence *s, const char *before, buffer *out)
 }
 
 /* "a goblin 4 east", "Bob here" */
-static void add_thing(sentence *s, const char *p, size_t n, uint64_t many, int proper, const cellpos *at)
+static void add_thing(sentence *s, const char *p, size_t n, uint64_t many, int proper, const location *at)
 {
-  unsigned far = cell_distance(s->from, at);
+  unsigned far = location_distance(s->from, at);
   if (s->count == THINGS_MAX) return;
   if (proper) buf_add(&s->text, p, n);
   else if (many > 1) { buf_add_ul(&s->text, many); buf_add_c(&s->text, ' '); text_plural(&s->text, p, n); }
   else text_article(&s->text, p, n);
   if (far == 0) buf_add_z(&s->text, " here");
-  else { buf_add_c(&s->text, ' '); buf_add_ul(&s->text, far); buf_add_c(&s->text, ' '); buf_add_z(&s->text, dir_name(cell_direction(s->from, at))); }
+  else { buf_add_c(&s->text, ' '); buf_add_ul(&s->text, far); buf_add_c(&s->text, ' '); buf_add_z(&s->text, dir_name(location_direction(s->from, at))); }
   s->end[s->count++] = s->text.len;
 }
 
-static err describe_cell(world *w, const cellpos *at, uint64_t self, sentence *s)
+static err describe_location(world *w, const location *at, uint64_t self, sentence *s)
 {
   chunk *c;
   const container *in;
@@ -309,20 +309,20 @@ static err describe_cell(world *w, const cellpos *at, uint64_t self, sentence *s
 
 err map_describe(world *w, const map_opts *o, buffer *out)
 {
-  seen_list cells;
+  seen_list locs;
   sentence s, marked;
   size_t i;
   unsigned d;
   int dir, any = 0;
   err e;
-  memset(&cells, 0, sizeof cells);
+  memset(&locs, 0, sizeof locs);
   memset(&s, 0, sizeof s);
   buf_init(&s.text, MEM_GENERAL, 0);
   s.from = &o->at;
   marked = s;
-  e = shown_cells(w, o, &cells);
+  e = shown_locations(w, o, &locs);
   for (d = 0; d <= 2 * o->radius && e == ERR_OK; d++)     /* the nearest first; a corner is farther than the radius */
-    for (i = 0; i < cells.count && e == ERR_OK; i++) if (cells.v[i].distance == d) e = describe_cell(w, &cells.v[i].at, o->self, &s);
+    for (i = 0; i < locs.count && e == ERR_OK; i++) if (locs.v[i].distance == d) e = describe_location(w, &locs.v[i].at, o->self, &s);
   for (i = 0; i < o->mark_count && e == ERR_OK; i++) {
     const map_mark *m = &o->marks[i];
     size_t x, y;
@@ -335,7 +335,7 @@ err map_describe(world *w, const map_opts *o, buffer *out)
     end_sentence(&marked, " Marked: ", out);
   }
   for (dir = 0; dir < DIR_COUNT && e == ERR_OK; dir++) {
-    cellpos to;
+    location to;
     int ok;
     e = step_allowed(w, &o->at, dir, &to, &ok);
     if (e != ERR_OK || !ok) continue;
@@ -344,7 +344,7 @@ err map_describe(world *w, const map_opts *o, buffer *out)
     any = 1;
   }
   if (any) buf_add_c(out, '.');
-  seen_free(&cells);
+  seen_free(&locs);
   buf_free(&s.text);
   buf_free(&marked.text);
   return e == ERR_OK ? buf_err(out) : e;

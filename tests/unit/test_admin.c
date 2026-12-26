@@ -296,8 +296,8 @@ static void t_world(void)
   expect(&g, &a, "@object show bag", "what it holds: 7 coin");
   expect(&g, &a, "@object find coin", "In the whole world: 26");
   expect(&g, &a, "@object delete coin", "Its script is loaded");
-  expect(&g, &a, "@chunk list", "Cells with things");
-  expect(&g, &a, "@chunk show 0 0 0", "Fullest cells");
+  expect(&g, &a, "@chunk list", "Locations with things");
+  expect(&g, &a, "@chunk show 0 0 0", "Fullest locations");
   settle(&g);
   /* All of it is there after a new start. */
   client_close(&a);
@@ -1358,7 +1358,7 @@ static const answer answers[] = {
   { "@ref set $B count 5", "Scripts could not read this key" },
   { "@ref set $C size 5|@ref show $B", "It holds" },
   { "ring|@ref show $L", "bell|Timer|in 1 h 1 min|started by #1000" },
-  { "ring|@object show bell", "ring, in reach|poke, itself, from players|tick, here, from others than players|hum, within 3 cells|sing, within 1 cell|buzz, within 0 cells|~sing, within 1 cells" },
+  { "ring|@object show bell", "ring, in reach|poke, itself, from players|tick, here, from others than players|hum, within 3 locations|sing, within 1 location|buzz, within 0 locations|~sing, within 1 locations" },
   { "@ref show #18446744073709551616", "is not the number of a reference" },
   { "@ref show #18446744073709551615", "There is no reference" },
   { "@ref show #99999999999999999999999999999999999999999999", "is not the number of a reference" },
@@ -1391,8 +1391,8 @@ static void t_answers(void)
   expect(&g, &c, "Alice", "Here you are.");
   a = player(&g, "Alice");
   expect(&g, &c, "@region set town", "> ");
-  (void)sprintf(ids[0], "#%lu", UL(cell_id(ID_TERRAIN, &a->at)));
-  (void)sprintf(ids[1], "#%lu", UL(cell_id(ID_REGION, &a->at)));
+  (void)sprintf(ids[0], "#%lu", UL(location_id(ID_TERRAIN, &a->at)));
+  (void)sprintf(ids[1], "#%lu", UL(location_id(ID_REGION, &a->at)));
   (void)sprintf(ids[2], "#%lu", UL(a->body->first->by_id.id));
   (void)sprintf(ids[3], "#%lu", UL(a->body->first->next->by_id.id));
   (void)sprintf(ids[4], "#%lu", UL(a->by_id.id));
@@ -1909,11 +1909,11 @@ static uint64_t purses_at(const game *g, int x)
 {
   const container *c;
   const ref *r;
-  cellpos at;
+  location at;
   uint64_t n = 0;
   memset(&at, 0, sizeof at);
   at.x = x;
-  c = world_container(server_world(g->v), cell_id(ID_CELL, &at));
+  c = world_container(server_world(g->v), location_id(ID_LOCATION, &at));
   for (r = c ? c->first : NULL; r; r = r->next) if (strcmp(r->obj->name->data, "purse") == 0) n += r->count;
   return n;
 }
@@ -2529,7 +2529,7 @@ static void t_clear_unreadable(void)
   boss_plays(&g, &a, "boss");
   expect(&g, &a, "@spawn bag 5 3 3 0", "Done.");
   settle(&g);
-  { cellpos at; chunk *c; at.x = at.y = 3; at.z = 0; CHECK_OK(chunk_get(server_world(g.v), &at, &c)); r = c->at[chunk_index(&at)]->first; }
+  { location at; chunk *c; at.x = at.y = 3; at.z = 0; CHECK_OK(chunk_get(server_world(g.v), &at, &c)); r = c->at[chunk_index(&at)]->first; }
   for (i = 0; i < 5; r = r->next) if (r->owns) bags[i++] = r;
   for (i = 0; i < bad; i++) bags[(i * 2) % 5]->owns->broken = 1;
   say_yes(&g, &a, "@object clear bag 0 0 0", "This is deleted, with everything in it: 5 of bag", "> ");

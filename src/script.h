@@ -50,7 +50,7 @@ void script_player_left(script *s, uint64_t char_id);
  * it failed; it belongs to the caller of done, who must not keep it. */
 typedef struct chargen_result {
   str *name;
-  cellpos start;
+  location start;
   uint32_t version;
   supply *supplies;
   uint32_t supply_count;
@@ -66,9 +66,9 @@ err script_migrate(script *s, uint64_t who, uint32_t from);
 typedef struct map_hooks {
   void *ctx;
   /* 1 if this map put this object here before. NULL: nothing was. */
-  int (*placed)(void *ctx, const char *map, const cellpos *at, const str *object);
+  int (*placed)(void *ctx, const char *map, const location *at, const str *object);
   /* Remembers it; part of the running command. */
-  err (*place)(void *ctx, const char *map, const cellpos *at, const str *object);
+  err (*place)(void *ctx, const char *map, const location *at, const str *object);
 } map_hooks;
 err script_map(script *s, const char *name, int import, const map_hooks *hooks, buffer *report);
 

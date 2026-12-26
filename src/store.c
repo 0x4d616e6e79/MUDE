@@ -19,7 +19,7 @@ typedef struct loading { store *s; container *in; chunk *home; unsigned depth; }
 
 static err load_container(store *s, uint64_t id, ref *owner, unsigned depth, uint64_t *left_ms, container **out);
 
-static err restore(void *ctx, unsigned cell, const stored_ref *v)
+static err restore(void *ctx, unsigned loc, const stored_ref *v)
 {
   loading *l = ctx;
   world *w = l->s->w;
@@ -32,10 +32,10 @@ static err restore(void *ctx, unsigned cell, const stored_ref *v)
   if (!o || world_ref(w, v->id)) return ERR_CORRUPT;
   if (!v->terrain && (v->id >= w->next_id || (v->id < FIRST_FREE_ID && !(in && in->by_id.id == WORLD_DATA_CONTAINER)))) return ERR_CORRUPT;
   if (l->home) {
-    cellpos at = chunk_cell(l->home, cell);
-    in = l->home->at[cell];
-    if (v->terrain && (v->id != cell_id(ID_TERRAIN, &at) || v->obj != l->home->terrain[cell])) return ERR_CORRUPT;
-    if (!in) e = cell_restore(w, l->home, cell, &in);
+    location at = chunk_location(l->home, loc);
+    in = l->home->at[loc];
+    if (v->terrain && (v->id != location_id(ID_TERRAIN, &at) || v->obj != l->home->terrain[loc])) return ERR_CORRUPT;
+    if (!in) e = location_restore(w, l->home, loc, &in);
     if (e != ERR_OK) return e;
   }
   memset(&r, 0, sizeof r);
@@ -45,7 +45,7 @@ static err restore(void *ctx, unsigned cell, const stored_ref *v)
   r.spawned = v->spawned;
   r.mods = v->mods;
   r.spawner_id = v->spawner_id;
-  r.spawner_cell = v->spawner_cell;
+  r.spawner_location = v->spawner_location;
   r.due_ms = v->due_ms;
   r.timer_by = v->timer_by;
   r.terrain = v->terrain;
@@ -152,12 +152,12 @@ static err load_chunk(void *ctx, world *w, chunk *c)
     l.depth = 0;
     c->stored = 1;
     e = blob_get_chunk(data.data, data.len, c->cx, c->cy, c->cz, c->terrain, c->region, restore, &l);
-    for (i = 0; i < CHUNK_CELLS && e == ERR_OK; i++)
+    for (i = 0; i < CHUNK_LOCATIONS && e == ERR_OK; i++)
       if ((c->terrain[i] && !object_by_id(w, c->terrain[i])) || (c->region[i] && !object_by_id(w, c->region[i]))) e = ERR_CORRUPT;
   }
   buf_free(&data);
   if (e != ERR_CORRUPT) return e;
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) container_discard(w, c->at[i]);
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i]) container_discard(w, c->at[i]);
   memset(c->terrain, 0, sizeof c->terrain);
   memset(c->region, 0, sizeof c->region);
   log_error("the chunk at (%ld, %ld, %ld) cannot be read; it stays closed until it is repaired", (long)c->cx * CHUNK_SIDE, (long)c->cy * CHUNK_SIDE, (long)c->cz);
@@ -547,7 +547,7 @@ static int is_settled(const chunk *c)
 {
   unsigned i;
   if (c->dirty.next || c->pcs) return 0;
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i] && !inside_is_settled(c->at[i])) return 0;
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i] && !inside_is_settled(c->at[i])) return 0;
   return 1;
 }
 
@@ -560,13 +560,13 @@ static void keep_near(store *s)
     const pc *p = LINK_OWNER(const pc, all, l);
     int dx, dy;
     for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
-      cellpos at = p->at;
+      location at = p->at;
       chunk *c;
       at.x += dx * CHUNK_SIDE;
       at.y += dy * CHUNK_SIDE;
-      c = cell_valid(&at) ? chunk_loaded(w, &at) : NULL;
+      c = location_valid(&at) ? chunk_loaded(w, &at) : NULL;
       if (c) c->used_ms = w->now_ms;
-      else if (cell_valid(&at) && !p->home->near_read) db_warm(s->d, READ_CHUNK, p->home->cx + dx, p->home->cy + dy, at.z);
+      else if (location_valid(&at) && !p->home->near_read) db_warm(s->d, READ_CHUNK, p->home->cx + dx, p->home->cy + dy, at.z);
     }
     p->home->near_read = 1;
   }
@@ -655,24 +655,24 @@ err store_flush(store *s, unsigned ms)
 
 /* What maps have placed ---------------------------------------------------- */
 
-static uint64_t hash_place(const char *map, const cellpos *at, const str *object)
+static uint64_t hash_place(const char *map, const location *at, const str *object)
 {
   uint64_t v[3];
   v[0] = hash_bytes(map, strlen(map));
-  v[1] = cell_id(ID_CELL, at);
+  v[1] = location_id(ID_LOCATION, at);
   v[2] = hash_bytes(object->data, object->len);
   return hash_bytes(v, sizeof v);
 }
 
-static placement *find_place(store *s, const char *map, const cellpos *at, const str *object, uint64_t *id)
+static placement *find_place(store *s, const char *map, const location *at, const str *object, uint64_t *id)
 {
   for (*id = hash_place(map, at, object);; ++*id) {
     placement *p = (placement *)(void *)idmap_find(&s->placed, *id);
-    if (!p || (cell_same(&p->at, at) && str_is(p->map, map, strlen(map)) && str_is(p->object, object->data, object->len))) return p;
+    if (!p || (location_same(&p->at, at) && str_is(p->map, map, strlen(map)) && str_is(p->object, object->data, object->len))) return p;
   }
 }
 
-int store_was_placed(void *ctx, const char *map, const cellpos *at, const str *object)
+int store_was_placed(void *ctx, const char *map, const location *at, const str *object)
 {
   store *s = ctx;
   uint64_t id;
@@ -703,7 +703,7 @@ static void place_back(void *ctx, void *payload)
   forget_placement(u->s, u->p);
 }
 
-err store_place(void *ctx, const char *map, const cellpos *at, const str *object)
+err store_place(void *ctx, const char *map, const location *at, const str *object)
 {
   static const undo_ops ops = { place_back, NULL };
   store *s = ctx;
@@ -776,16 +776,16 @@ static const pair *find_pair(const pairs *p, uint64_t a)
   return low < p->count && p->v[low].a == a ? &p->v[low] : NULL;
 }
 
-static err check_ref(void *ctx, unsigned cell, const stored_ref *r)
+static err check_ref(void *ctx, unsigned loc, const stored_ref *r)
 {
   checking *k = ctx;
   err e = add_pair(&k->refs, r->id, k->in);
   if (r->terrain) {
-    cellpos at;
-    at.x = k->cx * CHUNK_SIDE + (int32_t)(cell % CHUNK_SIDE);
-    at.y = k->cy * CHUNK_SIDE + (int32_t)(cell / CHUNK_SIDE);
+    location at;
+    at.x = k->cx * CHUNK_SIDE + (int32_t)(loc % CHUNK_SIDE);
+    at.y = k->cy * CHUNK_SIDE + (int32_t)(loc / CHUNK_SIDE);
     at.z = k->cz;
-    if (r->id != cell_id(ID_TERRAIN, &at) || r->obj != k->terrain[cell]) found_wrong(&k->f, "changed terrain belongs to another place or object", r->id);
+    if (r->id != location_id(ID_TERRAIN, &at) || r->obj != k->terrain[loc]) found_wrong(&k->f, "changed terrain belongs to another place or object", r->id);
   } else {
     if (r->id >= k->next_id || (r->id < FIRST_FREE_ID && k->in != WORLD_DATA_CONTAINER)) found_wrong(&k->f, "a copy has a number that was never given out", r->id);
     if (e == ERR_OK) e = add_pair(&k->totals, r->obj, r->count);
@@ -819,13 +819,13 @@ static err check_containers(checking *k, db_conn *c)
 
 static err check_chunks(checking *k, db_conn *c)
 {
-  uint32_t *cells = mem_alloc(MEM_DB, 2 * CHUNK_CELLS * sizeof *cells);
+  uint32_t *locs = mem_alloc(MEM_DB, 2 * CHUNK_LOCATIONS * sizeof *locs);
   db_rows q;
   err e;
   size_t i;
-  if (!cells) return ERR_NOMEM;
+  if (!locs) return ERR_NOMEM;
   k->in = 0;
-  k->terrain = cells;
+  k->terrain = locs;
   db_ask(&q, c, READ_ALL_CHUNKS);
   while ((e = db_next(&q)) == ERR_OK) {
     size_t n;
@@ -835,18 +835,18 @@ static err check_chunks(checking *k, db_conn *c)
     k->cy = y;
     k->cz = z;
     (void)snprintf(k->f.where, sizeof k->f.where, "chunk at (%ld, %ld, %ld)", (long)x * CHUNK_SIDE, (long)y * CHUNK_SIDE, (long)z);
-    e = blob_get_chunk(p, n, x, y, z, cells, cells + CHUNK_CELLS, check_ref, k);
+    e = blob_get_chunk(p, n, x, y, z, locs, locs + CHUNK_LOCATIONS, check_ref, k);
     if (e == ERR_CORRUPT) { found_wrong(&k->f, "cannot be read", 0); e = ERR_OK; continue; }
-    for (i = 0; i < 2 * CHUNK_CELLS && e == ERR_OK; i++) {
+    for (i = 0; i < 2 * CHUNK_LOCATIONS && e == ERR_OK; i++) {
       size_t run = 1;
-      while (i + run < 2 * CHUNK_CELLS && cells[i + run] == cells[i]) run++;
-      if (cells[i]) e = add_pair(&k->totals, cells[i], run);
+      while (i + run < 2 * CHUNK_LOCATIONS && locs[i + run] == locs[i]) run++;
+      if (locs[i]) e = add_pair(&k->totals, locs[i], run);
       i += run - 1;
     }
     if (e != ERR_OK) break;
   }
   db_end(&q);
-  mem_free(cells);
+  mem_free(locs);
   return e == ERR_NOT_FOUND ? ERR_OK : e;
 }
 

@@ -13,7 +13,7 @@ typedef struct placement {             /* that map put this object here */
   idnode by_id;                        /* a hash of the rest */
   struct placement *next;
   str *map, *object;
-  cellpos at;
+  location at;
   uint8_t sent;
 } placement;
 
@@ -83,8 +83,8 @@ unsigned store_unload(store *s, uint64_t idle_ms);
 err store_load_body(store *s, uint64_t container_id, pc *p);
 
 /* For script_map. */
-int store_was_placed(void *ctx, const char *map, const cellpos *at, const str *object);
-err store_place(void *ctx, const char *map, const cellpos *at, const str *object);
+int store_was_placed(void *ctx, const char *map, const location *at, const str *object);
+err store_place(void *ctx, const char *map, const location *at, const str *object);
 
 /* Reads all that is stored and reports what does not fit together, one line
  * each. ERR_CORRUPT when something does not. Needs no world, so it may run on

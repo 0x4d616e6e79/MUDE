@@ -246,12 +246,12 @@ static int l_listen(lua_State *L)
   l.scope = SCOPE_REACH;
   if (lua_getfield(L, 1, "scope") == LUA_TNUMBER) {
     lua_Integer c = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : -1;
-    if (c < 0 || c > s->cfg->v[CFG_ACT_DISTANCE_MAX]) return luaL_error(L, "scope must be self, here, reach or a number of cells");
-    l.scope = SCOPE_CELLS;
-    l.cells = (uint8_t)c;
+    if (c < 0 || c > s->cfg->v[CFG_ACT_DISTANCE_MAX]) return luaL_error(L, "scope must be self, here, reach or a number of locations");
+    l.scope = SCOPE_WITHIN;
+    l.within = (uint8_t)c;
   } else if (!lua_isnil(L, -1)) {
     static const uint8_t codes[] = { SCOPE_REACH, SCOPE_SELF, SCOPE_HERE };
-    l.scope = codes[one_of(L, "scope", scopes, "self, here, reach or a number of cells")];
+    l.scope = codes[one_of(L, "scope", scopes, "self, here, reach or a number of locations")];
   }
   if (lua_getfield(L, 1, "actor") != LUA_TNIL) {
     static const uint8_t codes[] = { ACTOR_ANY, ACTOR_PC, ACTOR_NPC };

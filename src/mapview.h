@@ -9,17 +9,17 @@
 
 /* Something that a script wants to be seen on the map. */
 typedef struct map_mark {
-  cellpos at;
+  location at;
   cell glyph, color, name;       /* glyph: one printable character */
   int edge;                      /* when it is farther away, show it at the edge */
 } map_mark;
 
 typedef struct map_opts {
-  cellpos at;                    /* the middle */
+  location at;                    /* the middle */
   uint64_t self;                 /* the character who looks, or 0 */
   unsigned radius;
-  int narrow;                    /* one column for each cell, not two */
-  int pixels;                    /* each cell is half a character, only a color */
+  int narrow;                    /* one column for each location, not two */
+  int pixels;                    /* each location is half a character, only a color */
   int all;                       /* also what cannot be seen from the middle */
   const unsigned char *only;     /* or just these: (2 * radius + 1) squared, row by row */
   const map_mark *marks;

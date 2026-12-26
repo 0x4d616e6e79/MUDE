@@ -66,7 +66,7 @@ struct op {
   /* What prepare found. */
   account_row row, other;
   character_info c;
-  cellpos at;
+  location at;
   int has_at;
   uint64_t id;
   int64_t number, until;
@@ -111,7 +111,7 @@ err word_session(op *o, size_t i, session **out);              /* a number or a 
 err word_ref(op *o, size_t i, uint64_t *out);
 err word_object(op *o, size_t i, object **out);
 /* here, x y z, or nothing if that may be left out, which means here. */
-err word_place(op *o, size_t i, cellpos *out);
+err word_place(op *o, size_t i, location *out);
 err op_place_fails(op *o, err e);        /* says why a chunk is not there */
 err no_word(op *o, size_t i);          /* nothing may follow */
 /* What an admin does to others only. */
@@ -123,7 +123,7 @@ int64_t until_of(int64_t duration);    /* 0 for none, -1 for forever */
 void add_escaped(buffer *out, const char *p, size_t n);        /* markup and line ends lose their meaning */
 void add_escaped_lines(buffer *out, const char *p, size_t n);  /* but line ends stay */
 void add_table(op *o, const char *headers, const char *rows, size_t n);
-void add_place(buffer *out, const cellpos *at);
+void add_place(buffer *out, const location *at);
 /* One reference in a line, and all that is in a container, one line each. */
 void add_ref(buffer *out, const ref *r);
 void add_contents(buffer *out, const world *w, const container *c);

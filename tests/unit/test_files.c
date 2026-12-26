@@ -289,7 +289,7 @@ static const struct { int kind; const char *text, *why; } texts[] = {
   { K_OBJECT, "object { id = 'x' } listen { activity = 'a', scope = 21, handler = 'h' } function h() end", "scope must be" },
   { K_OBJECT, "object { id = 'x' } listen { activity = 'a', scope = 20, handler = 'h' } function h() end", "" },
   { K_OBJECT, "object { id = 'x' } listen { activity = 'a', scope = 0, handler = 'h' } function h() end", "" },
-  { K_OBJECT, "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'h' } function h() end", "scope must be self, here, reach or a number of cells, not 'far'" },
+  { K_OBJECT, "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'h' } function h() end", "scope must be self, here, reach or a number of locations, not 'far'" },
   { K_OBJECT, "object { id = 'x' } listen { activity = 'a', actor = 'rat', handler = 'h' } function h() end", "actor must be any, pc or npc, not 'rat'" },
   { K_OBJECT, "object { id = 'x' } listen { activity = 'A b', handler = 'h' } function h() end", "not a good name for an activity" },
   { K_OBJECT, "listen { activity = 'a', handler = 'h' } object { id = 'x' } function h() end", "" },

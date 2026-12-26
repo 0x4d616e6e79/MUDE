@@ -25,7 +25,7 @@ static void put_number(buffer *out, const char *key, const uint8_t *p)
   buf_addf(out, "%s = %s%s%u, ", key, base[k], k == 6 ? " or " : " + ", (unsigned)p[1]);
 }
 
-/* Most cells are in the legend: floor, wall, nothing, or the symbol of the input. */
+/* Most locations are in the legend: floor, wall, nothing, or the symbol of the input. */
 static void put_row(buffer *out, const uint8_t *p, size_t n, const uint8_t *symbol, size_t len)
 {
   size_t i;

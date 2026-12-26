@@ -55,7 +55,7 @@ static void dump_container(buffer *out, const container *c)
 static void dump_ref(buffer *out, const ref *r, int all)
 {
   buf_addf(out, "ref %lu %.*s x%lu in %lu owns %lu spawned %lu by %lu at %lu ", UL(r->by_id.id), (int)r->obj->name->len, r->obj->name->data, UL(r->count),
-           r->in ? UL(r->in->by_id.id) : 0, r->owns ? UL(r->owns->by_id.id) : 0, UL(r->spawned), UL(r->spawner_id), UL(r->spawner_cell));
+           r->in ? UL(r->in->by_id.id) : 0, r->owns ? UL(r->owns->by_id.id) : 0, UL(r->spawned), UL(r->spawner_id), UL(r->spawner_location));
   if (all) buf_addf(out, "due %lu for %lu ", UL(r->due_ms), UL(r->timer_by));
   dump_table(out, r->mods);
   buf_add_c(out, '\n');
@@ -75,11 +75,11 @@ static void dump_chunk(buffer *out, const chunk *c)
 {
   unsigned i;
   if (c->broken) buf_addf(out, "chunk %d %d %d is broken\n", c->cx, c->cy, c->cz);        /* an empty one says nothing: it was only looked at */
-  for (i = 0; i < CHUNK_CELLS; i++) {
+  for (i = 0; i < CHUNK_LOCATIONS; i++) {
     const container *at = c->at[i];
-    cellpos p = chunk_cell(c, i);
+    location p = chunk_location(c, i);
     if (!c->terrain[i] && !c->region[i] && !(at && at->refs)) continue;
-    buf_addf(out, "cell %d %d %d terrain %lu region %lu ", p.x, p.y, p.z, UL(c->terrain[i]), UL(c->region[i]));
+    buf_addf(out, "location %d %d %d terrain %lu region %lu ", p.x, p.y, p.z, UL(c->terrain[i]), UL(c->region[i]));
     if (at && at->terrain && at->terrain->mods) dump_table(out, at->terrain->mods);
     if (at && at->refs) dump_container(out, at); else buf_add_c(out, '\n');
   }

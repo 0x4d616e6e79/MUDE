@@ -9,26 +9,26 @@
 static void t_ids(void)
 {
   int i;
-  static const cellpos edge[] = {
+  static const location edge[] = {
     { 0, 0, 0 }, { -1, -1, -1 }, { WORLD_XY_LIMIT - 1, WORLD_XY_LIMIT - 1, WORLD_Z_LIMIT - 1 },
     { -WORLD_XY_LIMIT, -WORLD_XY_LIMIT, -WORLD_Z_LIMIT }, { 31, 32, 5 }, { -32, -33, 5 }
   };
   for (i = 0; i < (int)ARRAY_LEN(edge); i++) {
     unsigned k;
     for (k = 1; k < 4; k++) {
-      uint64_t id = cell_id(k, &edge[i]);
-      cellpos back = cell_of_id(id);
-      CHECK(ID_KIND(id) == k && cell_same(&back, &edge[i]));
+      uint64_t id = location_id(k, &edge[i]);
+      location back = location_of_id(id);
+      CHECK(ID_KIND(id) == k && location_same(&back, &edge[i]));
     }
   }
   CHECK(dir_parse("NorthEast", 9) == DIR_NE && dir_parse("u", 1) == DIR_UP && dir_parse("nn", 2) == DIR_NONE);
   CHECK(dir_parse("", 0) == DIR_NONE && dir_parse("northnorthnorth", 15) == DIR_NONE && dir_parse("n\0", 2) == DIR_NONE);
   for (i = 0; i < 10; i++) {
-    cellpos to, back;
-    CHECK(cell_step(&edge[0], i, &to) && cell_step(&to, dir_opposite(i), &back) && cell_same(&back, &edge[0]));
-    CHECK_U(cell_direction(&edge[0], &to), i);
-    CHECK(i >= 8 || cell_distance(&edge[0], &to) == 1);
-    CHECK(!cell_step(&edge[2], DIR_E, &to) && !cell_step(&edge[3], DIR_W, &to) && !cell_step(&edge[2], DIR_UP, &to));
+    location to, back;
+    CHECK(location_step(&edge[0], i, &to) && location_step(&to, dir_opposite(i), &back) && location_same(&back, &edge[0]));
+    CHECK_U(location_direction(&edge[0], &to), i);
+    CHECK(i >= 8 || location_distance(&edge[0], &to) == 1);
+    CHECK(!location_step(&edge[2], DIR_E, &to) && !location_step(&edge[3], DIR_W, &to) && !location_step(&edge[2], DIR_UP, &to));
   }
 }
 
@@ -41,7 +41,7 @@ static void t_stacks(void)
   undo_mark m;
   uint64_t id;
   TRY(place_open(&p), done);
-  c = cell(&p, 1, 1);
+  c = loc(&p, 1, 1);
   if (!c) { CHECK(test_sweeping()); goto done; }
   m = world_begin(w);
   if (ref_create(w, c, p.o[COIN], NULL, 5, &a) != ERR_OK || ref_create(w, c, p.o[COIN], NULL, 7, &b) != ERR_OK) {
@@ -79,7 +79,7 @@ static void t_overflow(void)
   undo_mark m;
   CHECK_OK(place_open(&p));
   m = world_begin(w);
-  c = cell(&p, 1, 1);
+  c = loc(&p, 1, 1);
   CHECK_OK(ref_create(w, c, p.o[COIN], NULL, UINT32_MAX, &a));
   CHECK_OK(ref_create(w, c, p.o[COIN], NULL, 2, &b));
   CHECK(ref_create(w, c, p.o[COIN], NULL, (uint64_t)UINT32_MAX + 1, &b) == ERR_ARG);
@@ -101,14 +101,14 @@ static void t_nesting(void)
   int i;
   CHECK_OK(place_open(&p));
   m = world_begin(w);
-  CHECK_OK(ref_create(w, cell(&p, 0, 0), p.o[BAG], NULL, 1, &bag[0]));
+  CHECK_OK(ref_create(w, loc(&p, 0, 0), p.o[BAG], NULL, 1, &bag[0]));
   for (i = 1; i < 8; i++) CHECK_OK(ref_create(w, bag[i - 1]->owns, p.o[BAG], NULL, 1, &bag[i]));
   CHECK(ref_create(w, bag[7]->owns, p.o[BAG], NULL, 1, &extra) == ERR_DEPTH);
   CHECK_OK(ref_create(w, bag[7]->owns, p.o[COIN], NULL, 1, &extra));
   CHECK(ref_move(w, bag[0], bag[0]->owns) == ERR_DEPTH);
   CHECK(ref_move(w, bag[0], bag[3]->owns) == ERR_DEPTH);
   CHECK(ref_move(w, bag[2], bag[7]->owns) == ERR_DEPTH);
-  CHECK_OK(ref_create(w, cell(&p, 1, 0), p.o[BAG], NULL, 1, &extra));
+  CHECK_OK(ref_create(w, loc(&p, 1, 0), p.o[BAG], NULL, 1, &extra));
   CHECK(ref_move(w, bag[0], extra->owns) == ERR_DEPTH);           /* nine deep */
   CHECK_OK(ref_move(w, bag[1], extra->owns));
   CHECK_OK(ref_delete(w, extra));
@@ -125,14 +125,14 @@ static void t_undo_all(void)
   container *c;
   ref *g, *r;
   undo_mark m, inner;
-  cellpos here;
+  location here;
   chunk *ch;
   CHECK_OK(place_open(&p));
   here.x = 2;
   here.y = 2;
   here.z = 0;
   m = world_begin(w);
-  c = cell(&p, 2, 2);
+  c = loc(&p, 2, 2);
   CHECK_OK(ref_create(w, c, p.o[GOBLIN], NULL, 1, &g));
   world_commit(w, m);
   /* Two coins in one stack, and two clocks that merged when the command ended. */
@@ -144,22 +144,22 @@ static void t_undo_all(void)
   CHECK(world_ref(w, g->by_id.id) == NULL && timer_first(w) == NULL);
   world_rollback(w, inner);
   CHECK(world_ref(w, g->by_id.id) == g && timer_first(w) == g && g->owns->refs == 2);
-  CHECK_OK(ref_move(w, g, cell(&p, 3, 3)));
+  CHECK_OK(ref_move(w, g, loc(&p, 3, 3)));
   CHECK_OK(ref_replace(w, g, p.o[BAG], NULL, &r));
-  CHECK_OK(cell_set_terrain(w, &here, p.o[WALL], NULL));
-  CHECK_OK(cell_terrain_ref(w, &here, &r));
+  CHECK_OK(location_set_terrain(w, &here, p.o[WALL], NULL));
+  CHECK_OK(location_terrain_ref(w, &here, &r));
   CHECK_OK(set_int(w, &r, "a", 5));
   CHECK_OK(ref_timer(w, &r, 5));
-  CHECK_OK(cell_set_terrain(w, &here, p.o[FLOOR], NULL));
-  CHECK_OK(cell_set_region(w, &here, p.o[COIN]));
+  CHECK_OK(location_set_terrain(w, &here, p.o[FLOOR], NULL));
+  CHECK_OK(location_set_region(w, &here, p.o[COIN]));
   CHECK_OK(pc_move(w, &p.player[0], &here));
   facts_clear(w);
   world_rollback(w, m);
-  c = cell(&p, 2, 2);
+  c = loc(&p, 2, 2);
   g = c->first;
   CHECK(g && g->obj == p.o[GOBLIN] && g->due_ms == 0 && g->owns->refs == 2 && c->refs == 1);
   CHECK_OK(chunk_get(w, &here, &ch));
-  CHECK(cell_terrain(w, ch, chunk_index(&here)) == p.o[FLOOR] && !cell_region(w, ch, chunk_index(&here)));
+  CHECK(location_terrain(w, ch, chunk_index(&here)) == p.o[FLOOR] && !location_region(w, ch, chunk_index(&here)));
   CHECK(p.player[0].at.x == 0 && p.o[WALL]->ref_total == 0 && p.o[COIN]->ref_total == 2);
   CHECK_U(p.o[FLOOR]->ref_total, 13 * 13);
   place_close(&p);
@@ -173,7 +173,7 @@ static void t_spawner(void)
   undo_mark m;
   CHECK_OK(place_open(&p));
   m = world_begin(w);
-  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[CLOCK], NULL, 1, &s));
+  CHECK_OK(ref_create(w, loc(&p, 1, 1), p.o[CLOCK], NULL, 1, &s));
   CHECK_OK(ref_spawn(w, s, p.o[GOBLIN], NULL, &g));
   CHECK_OK(ref_spawn(w, s, p.o[COIN], NULL, &c1));
   CHECK_OK(ref_spawn(w, s, p.o[COIN], NULL, &c2));
@@ -190,8 +190,8 @@ static void t_spawner(void)
   CHECK_U(s->spawned, 3);
   /* Taken inside something, inside something: they do not count either. */
   m = world_begin(w);
-  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[BAG], NULL, 1, &bag));
-  CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[BAG], NULL, 1, &outer));
+  CHECK_OK(ref_create(w, loc(&p, 1, 1), p.o[BAG], NULL, 1, &bag));
+  CHECK_OK(ref_create(w, loc(&p, 1, 1), p.o[BAG], NULL, 1, &outer));
   CHECK_OK(ref_move(w, c1, bag->owns));
   CHECK_OK(ref_move(w, bag, outer->owns));
   CHECK_U(s->spawned, 3);
@@ -238,7 +238,7 @@ static void t_objects(void)
   CHECK(object_find(&p.w, "coin", 4) == NULL);
   object_undefine(&p.w, p.o[FLOOR], &old);
   object_def_free(&old);
-  CHECK(object_delete(&p.w, p.o[FLOOR]) == ERR_BUSY);              /* cells are made of it */
+  CHECK(object_delete(&p.w, p.o[FLOOR]) == ERR_BUSY);              /* locations are made of it */
   place_close(&p);
 }
 
@@ -410,8 +410,8 @@ static void random_op(model *m, place *p)
   int what = (int)test_below(12), obj = (int)test_below(CLOCK + 1);
   err want = ERR_OK, got = ERR_OK;
   if (!in) {
-    cellpos at = cell_of_id(cid);
-    err e = cell_container(w, &at, &in);
+    location at = location_of_id(cid);
+    err e = location_container(w, &at, &in);
     if (e != ERR_OK) { CHECK(e == ERR_NOMEM); world_rollback(w, mark); w->doom = e; return; }
   }
   if (what > 2 && !r) what = 0;
@@ -534,11 +534,11 @@ static void run_model(unsigned long wanted, int faults)
   p.cfg.v[CFG_OBJ_MODS_MAX] = 2;
   memset(&m, 0, sizeof m);
   for (i = 0; i < 4; i++) {
-    cellpos at;
+    location at;
     at.x = spots[i][0];
     at.y = spots[i][1];
     at.z = 0;
-    m.c[m.conts].id = cell_id(ID_CELL, &at);
+    m.c[m.conts].id = location_id(ID_LOCATION, &at);
     m.c[m.conts++].fixed = 1;
   }
   for (i = 0; i < 2; i++) { m.c[m.conts].id = p.player[i].body->by_id.id; m.c[m.conts++].fixed = 2; }
@@ -586,9 +586,9 @@ static void t_timers(void)
   undo_mark m;
   CHECK_OK(place_open(&p));
   m = world_begin(w);
-  for (i = 0; i < 900; i++) CHECK_OK(ref_create(w, cell(&p, 1, 1), p.o[CLOCK], NULL, 1, &r));
+  for (i = 0; i < 900; i++) CHECK_OK(ref_create(w, loc(&p, 1, 1), p.o[CLOCK], NULL, 1, &r));
   for (i = 0; i < 20000; i++) {
-    ref *any = cell(&p, 1, 1)->first;
+    ref *any = loc(&p, 1, 1)->first;
     int skip = (int)test_below(20);
     uint64_t due = test_below(3) ? 1 + test_below(50) : 0;
     while (skip-- && any->next) any = any->next;
@@ -608,10 +608,10 @@ static void t_timers(void)
 
 /* Every other test trusts world_check, so here it has to see through each lie. */
 static const char *const lies[] = {
-  "an undo mark is still open", "facts are still waiting", "a location is not in its chunk", "a cell has an owner", "a container is not in the table", "a deleted container is still in use",
+  "an undo mark is still open", "facts are still waiting", "a location is not in its chunk", "a location has an owner", "a container is not in the table", "a deleted container is still in use",
   "a container's list is broken", "a container's list is broken", "an empty stack", "a stack has something of its own", "a timer is not waiting", "a timer is not waiting", "a tag mask misses something",
   "an activity mask misses something", "a container has another owner", "a container's count is wrong", "a container's count is wrong", "a container cannot be reached", "a copy is in no container",
-  "a player is not in place", "a player is not in their chunk", "a player is not in place", "a chunk's count is wrong", "a stored terrain does not match its cell", "a copy of an unknown object", "timers are out of order", "a copy is in no container"
+  "a player is not in place", "a player is not in their chunk", "a player is not in place", "a chunk's count is wrong", "a stored terrain does not match its location", "a copy of an unknown object", "timers are out of order", "a copy is in no container"
 };
 
 static void t_checker(void)
@@ -644,7 +644,7 @@ static void t_checker(void)
   switch (row) {
     case 0: LIE(w->log.depth++, w->log.depth--); break;
     case 1: LIE(w->fact_count++, w->fact_count--); break;
-    case 2: LIE(p->home->at[here->cell] = body, p->home->at[here->cell] = here); break;
+    case 2: LIE(p->home->at[here->loc] = body, p->home->at[here->loc] = here); break;
     case 3: LIE(here->owner = bag, here->owner = NULL); break;
     case 4: LIE(idmap_remove(&w->containers, &bag->owns->by_id), idmap_add(&w->containers, &bag->owns->by_id)); break;
     case 5: LIE(body->gone = 1, body->gone = 0); break;
@@ -675,23 +675,23 @@ static void t_checker(void)
   stage_close(&g);
 }
 
-/* The last cell on each side is a part of the world, and the next one is not. */
+/* The last location on each side is a part of the world, and the next one is not. */
 static void t_edges(void)
 {
   static const int32_t limits[3] = { WORLD_XY_LIMIT, WORLD_XY_LIMIT, WORLD_Z_LIMIT };
   size_t row = test_row(), axis = row / 8, i;
   int32_t v[3], at[8];
-  cellpos p, to;
+  location p, to;
   at[0] = -limits[axis]; at[1] = at[0] + 1; at[2] = limits[axis] - 1; at[3] = at[2] - 1;      /* inside */
   at[4] = at[0] - 1; at[5] = at[2] + 1; at[6] = -2147483647 - 1; at[7] = 2147483647;          /* outside */
   for (i = 0; i < 3; i++) v[i] = i == axis ? at[row % 8] : 0;
   p.x = v[0]; p.y = v[1]; p.z = v[2];
-  CHECK(cell_valid(&p) == (row % 8 < 4));
+  CHECK(location_valid(&p) == (row % 8 < 4));
   if (row % 8 < 4) {
     int dir, over = 0;
-    to = cell_of_id(cell_id(ID_TERRAIN, &p));
-    CHECK(cell_same(&p, &to));
-    for (dir = 0; dir < DIR_COUNT; dir++) if (!cell_step(&p, dir, &to)) over++;
+    to = location_of_id(location_id(ID_TERRAIN, &p));
+    CHECK(location_same(&p, &to));
+    for (dir = 0; dir < DIR_COUNT; dir++) if (!location_step(&p, dir, &to)) over++;
     CHECK_U(over, (row % 8) % 2 ? 0 : axis < 2 ? 3 : 1);
   }
 }

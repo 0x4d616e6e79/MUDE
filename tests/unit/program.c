@@ -41,7 +41,7 @@ static const char *const containers[] = { "pc", "here", "npc", "there", "bag.con
 static const char *const places[] = { "here", "there", "pc.location", "npc.location", "%h.location", "%r.location", "%l:neighbor(%d)", "world.location(%n, %n, 0)", "world.location(random(-6, 6), random(-6, 6), 0)", "v4", NULL };
 static const char *const people[] = { "pc", "npc", "pc", "world.find_pc('Bob')", "%r.contents", "%r.holder", "pick(world.pcs())", "pick(%l:characters())", "v4", NULL };
 static const char *const tables[] = { "{}", "{ 1, 2, 3 }", "{ 'a', 'b' }", "{ %e, %e }", "{ { %e }, { %e, %e } }", "{ %k = %e }", "{ %k = { %k = %e } }", "%c:find(%q)", "%r:values()", "%r:tags()", "%m", "world.pcs()",
-  "world.path(%l, %l, 20)", "world.cells_in_range(%l, %n)", "shuffle(%t)", "{ [%n] = %e }", "{ [%s] = %e }", "%l:exits()", "setmetatable({}, { __index = %f, __len = %f })", NULL };
+  "world.path(%l, %l, 20)", "world.locations_in_range(%l, %n)", "shuffle(%t)", "{ [%n] = %e }", "{ [%s] = %e }", "%l:exits()", "setmetatable({}, { __index = %f, __len = %f })", NULL };
 static const char *const keys[] = { "value", "x", "y", "z", "name", "link", "list", "poked", "blocks_move", "blocks_actions", "is_muted", "glyph", NULL };
 static const char *const objects[] = { "'thing'", "'thing'", "'thing'", "'bag'", "'rat'", "'floor'", "'gem'", "'none'", "%s", NULL };
 static const char *const mods[] = { "{}", "{ value = 1 }", "nil", "{ %k = %e }", "{ %k = %e, %k = %e }", "{ value = %n }", "{ link = %r }", NULL };
@@ -58,7 +58,7 @@ static const char *const statements[] = {
   "%r.%k = %e", "%r.value = %n", "%r.link = %r", "%r:set(%m)", "%r:delete()", "%r:move_to(%c)", "%r:move_to(%c)", "v1 = %r:split(%n)", "v1 = %r:replace(%o, %m)", "%r:after(%n)", "%r:after(0.5)", "%r:cancel_timer()",
   "%r:emit('poke', %n, %e)", "v2 = %r:spawn(%o, %m)", "world.object('thing').%k = %e", "world.object(%o):set(%m)", "%c:create(%o, %m, %n)", "%c:create('thing', nil, 3)", "%c:set(%o, %n)", "%c:add(%o, %n)",
   "%c:emit('poke', %n, %e)", "%l:set_terrain(%o, %m)", "%l:set_region(%o)", "%l:tell(%s, %h)", "%h:act{ action = 'poke', target = %r, distance = %n, data = %e }", "%h:act('poke', { distance = 3, direction = %d })",
-  "%h:step(%d)", "%h:step(%d)", "%h:move_to(%l)", "%h:tell(%s)", "%h:write(%s)", "%h:box(%s)", "%h:table(%t)", "%h:rule(%s)", "%h:bar(%n, %n)", "%h:draw_map{ distance = %n }", "%h:draw_map{ at = %l, marks = { %l, { at = %r, name = %s, edge = %e } } }", "%h:minimap{ cells = %t, sight = %e, title = %s }", "%h:minimap{ pixels = true, distance = %n, at = %r }",
+  "%h:step(%d)", "%h:step(%d)", "%h:move_to(%l)", "%h:tell(%s)", "%h:write(%s)", "%h:box(%s)", "%h:table(%t)", "%h:rule(%s)", "%h:bar(%n, %n)", "%h:draw_map{ distance = %n }", "%h:draw_map{ at = %l, marks = { %l, { at = %r, name = %s, edge = %e } } }", "%h:minimap{ locations = %t, sight = %e, title = %s }", "%h:minimap{ pixels = true, distance = %n, at = %r }",
   "%h:grid({ %s, %s }, { legend = { x = %s }, key = true, border = true })", "%h:graph({ %n, %n, %n })", "%h:spark({ %n, %n })", "%h:panels({ %s, %s })", "%h:tree({ %s, { %s, %s } })", "%h:checklist({ %s, { %s, %e } })", "%h:compass()", "%h:bars({ { %s, %n } })", "%h:page(%s)", "world.data.%k = %e",
   "world.tell_all(%s)", "log(%e)", "string.gsub(%s, '.', %f)", "table.sort(%t, %f)", "table.insert(%t, %e)", "table.concat(%t, %s)", "local x <close> = setmetatable({}, { __close = %f }) %S", "pcall(error, %e)", "assert(%e)",
   "error(%e)", "xpcall(%f, %f)", "print(%e, %e)", "v5 = %e", "v6 = %t v6[%n] = %e", "do goto on ::on:: end",

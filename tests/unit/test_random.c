@@ -92,7 +92,7 @@ static void t_stored(void)
   world_dump(server_world(g.v), 0, &before);
   for (n = idmap_next(&server_world(g.v)->chunks, NULL); n; n = idmap_next(&server_world(g.v)->chunks, n)) {
     const chunk *ch = (const chunk *)(const void *)n;
-    cellpos p = chunk_cell(ch, 0);
+    location p = chunk_location(ch, 0);
     buf_add(&places, (const char *)&p, sizeof p);
   }
   client_close(&c);
@@ -101,9 +101,9 @@ static void t_stored(void)
   write_file(&g, "commands/go.lua", "command {} function cmd_go(pc) end");
   sign_in(&g, &c, "alice");
   expect(&g, &c, "1", "Here you are.");
-  for (k = 0; k < places.len; k += sizeof(cellpos)) {
+  for (k = 0; k < places.len; k += sizeof(location)) {
     chunk *ch;
-    cellpos p;
+    location p;
     memcpy(&p, places.data + k, sizeof p);
     CHECK_OK(chunk_get(server_world(g.v), &p, &ch));
     CHECK(!ch->broken);

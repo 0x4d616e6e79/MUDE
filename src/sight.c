@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * What an action reaches, who can see whom, and how to walk there. The spread
- * is symmetric shadowcasting: if a floor cell sees another, that one sees it.
+ * is symmetric shadowcasting: if a floor location sees another, that one sees it.
  */
 #include "world.h"
 
@@ -11,7 +11,7 @@
 
 void seen_free(seen_list *l) { mem_free(l->v); memset(l, 0, sizeof *l); }
 
-err seen_add(seen_list *l, const cellpos *at, uint32_t distance)
+err seen_add(seen_list *l, const location *at, uint32_t distance)
 {
   if (l->count == l->cap) {
     size_t cap = l->cap ? l->cap * 2 : 64;
@@ -32,7 +32,7 @@ enum { LOOKED = 1, OPAQUE = 2, SEEN = 4 };
 
 typedef struct view_field {
   world *w;
-  cellpos from;
+  location from;
   int radius, quadrant;
   unsigned char grid[GRID][GRID];
   err failed;
@@ -42,7 +42,7 @@ typedef struct slope { int num, den; } slope;        /* den > 0 */
 
 static int floor_div(int a, int b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
 
-static unsigned char *spot(view_field *f, int depth, int col, cellpos *at)
+static unsigned char *spot(view_field *f, int depth, int col, location *at)
 {
   int dx, dy;
   switch (f->quadrant) {
@@ -59,11 +59,11 @@ static unsigned char *spot(view_field *f, int depth, int col, cellpos *at)
 
 static int opaque(view_field *f, int depth, int col)
 {
-  cellpos at;
+  location at;
   unsigned char *g = spot(f, depth, col, &at);
   if (!(*g & LOOKED)) {
     unsigned b = 0;
-    err e = world_tired(f->w, 100) ? ERR_TIMEOUT : cell_blocks(f->w, &at, &b);
+    err e = world_tired(f->w, 100) ? ERR_TIMEOUT : location_blocks(f->w, &at, &b);
     if (e != ERR_OK) f->failed = e;
     *g = (unsigned char)(*g | LOOKED | ((b & BLOCKS_ACTIONS) ? OPAQUE : 0));
   }
@@ -72,14 +72,14 @@ static int opaque(view_field *f, int depth, int col)
 
 static void scan(view_field *f, int depth, slope start, slope end)
 {
-  int col, first, last, before = -1;             /* before: was the last cell opaque? */
+  int col, first, last, before = -1;             /* before: was the last location opaque? */
   if (depth > f->radius || f->failed != ERR_OK) return;
   first = floor_div(2 * depth * start.num + start.den, 2 * start.den);
   last = -floor_div(-(2 * depth * end.num - end.den), 2 * end.den);
   for (col = first; col <= last; col++) {
     int wall = opaque(f, depth, col);
     if (wall || (col * start.den >= depth * start.num && col * end.den <= depth * end.num)) {
-      cellpos at;
+      location at;
       unsigned char *g = spot(f, depth, col, &at);
       *g = (unsigned char)(*g | SEEN);
     }
@@ -97,18 +97,18 @@ static void scan(view_field *f, int depth, slope start, slope end)
 
 static int in_cone(const world *w, int dx, int dy, int dir)
 {
-  cellpos zero, one;
+  location zero, one;
   double dot, len, half;
   if (dir == DIR_ALL) return 1;
   memset(&zero, 0, sizeof zero);
-  (void)cell_step(&zero, dir, &one);
+  (void)location_step(&zero, dir, &one);
   dot = (double)dx * one.x + (double)dy * one.y;
   len = sqrt((double)(dx * dx + dy * dy)) * sqrt((double)(one.x * one.x + one.y * one.y));
   half = (double)w->cfg->v[CFG_ACT_CONE_DEGREES] / 2 * 3.14159265358979323846 / 180;
   return len > 0 && dot / len >= cos(half) - 1e-9;
 }
 
-static err look(world *w, view_field *f, const cellpos *from, unsigned distance)
+static err look(world *w, view_field *f, const location *from, unsigned distance)
 {
   static const slope low = { -1, 1 }, high = { 1, 1 };
   memset(f, 0, sizeof *f);
@@ -120,38 +120,38 @@ static err look(world *w, view_field *f, const cellpos *from, unsigned distance)
   return f->failed;
 }
 
-err sight_cells(world *w, const cellpos *from, unsigned distance, int dir, seen_list *out)
+err sight_locations(world *w, const location *from, unsigned distance, int dir, seen_list *out)
 {
   view_field f;
   int dx, dy;
   err e;
   out->count = 0;
   if (dir == DIR_UP || dir == DIR_DOWN) {
-    cellpos to;
-    return distance > 0 && cell_step(from, dir, &to) ? seen_add(out, &to, 1) : ERR_OK;
+    location to;
+    return distance > 0 && location_step(from, dir, &to) ? seen_add(out, &to, 1) : ERR_OK;
   }
   if (dir == DIR_NONE) return ERR_ARG;
   e = look(w, &f, from, distance);
   for (dy = -f.radius; dy <= f.radius && e == ERR_OK; dy++)
     for (dx = -f.radius; dx <= f.radius && e == ERR_OK; dx++) {
-      cellpos at = *from;
+      location at = *from;
       unsigned d;
       if (!(f.grid[dy + RADIUS_MAX][dx + RADIUS_MAX] & SEEN)) continue;
       at.x += dx;
       at.y += dy;
-      d = cell_distance(from, &at);
-      if (d > distance || !cell_valid(&at) || !in_cone(w, dx, dy, dir)) continue;
+      d = location_distance(from, &at);
+      if (d > distance || !location_valid(&at) || !in_cone(w, dx, dy, dir)) continue;
       e = seen_add(out, &at, d);
     }
   return e;
 }
 
-err sight_between(world *w, const cellpos *a, const cellpos *b, int *yes)
+err sight_between(world *w, const location *a, const location *b, int *yes)
 {
   view_field f;
-  unsigned d = cell_distance(a, b);
+  unsigned d = location_distance(a, b);
   err e;
-  *yes = cell_same(a, b);
+  *yes = location_same(a, b);
   if (*yes || d > (unsigned)w->cfg->v[CFG_ACT_DISTANCE_MAX]) return ERR_OK;
   e = look(w, &f, a, d);
   if (e == ERR_OK) *yes = (f.grid[b->y - a->y + RADIUS_MAX][b->x - a->x + RADIUS_MAX] & SEEN) != 0;
@@ -159,25 +159,25 @@ err sight_between(world *w, const cellpos *a, const cellpos *b, int *yes)
 }
 
 /* Walking: breadth first, so the way found is one of the shortest. */
-err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsigned char *dirs, unsigned *n)
+err sight_path(world *w, const location *a, const location *b, unsigned max, unsigned char *dirs, unsigned *n)
 {
   static const unsigned char tries[] = { DIR_N, DIR_E, DIR_S, DIR_W, DIR_NE, DIR_SE, DIR_SW, DIR_NW };
   int side = 2 * (int)max + 1, half = (int)max;
   unsigned char *came;                  /* 0: not reached, else the direction plus one */
   uint32_t *line;
-  size_t head = 0, tail = 0, cells = (size_t)side * (size_t)side;
+  size_t head = 0, tail = 0, locs = (size_t)side * (size_t)side;
   err e = ERR_OK;
   int found = 0;
   *n = 0;
-  if (a->z != b->z || cell_same(a, b) || abs(a->x - b->x) > half || abs(a->y - b->y) > half) return ERR_OK;
-  if (world_tired(w, 2 * cells)) return ERR_TIMEOUT;
-  came = mem_zalloc(MEM_WORLD, cells);
-  line = mem_alloc(MEM_WORLD, cells * sizeof *line);
+  if (a->z != b->z || location_same(a, b) || abs(a->x - b->x) > half || abs(a->y - b->y) > half) return ERR_OK;
+  if (world_tired(w, 2 * locs)) return ERR_TIMEOUT;
+  came = mem_zalloc(MEM_WORLD, locs);
+  line = mem_alloc(MEM_WORLD, locs * sizeof *line);
   if (!came || !line) e = ERR_NOMEM;
   if (e == ERR_OK) { line[tail++] = (uint32_t)(half * side + half); came[line[0]] = 255; }
   while (e == ERR_OK && !found && head < tail) {
     uint32_t at = line[head++];
-    cellpos from = *a, to;
+    location from = *a, to;
     size_t k;
     int ok;
     from.x += (int32_t)(at % (uint32_t)side) - half;
@@ -186,7 +186,7 @@ err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsig
     for (k = 0; k < sizeof tries && e == ERR_OK && !found; k++) {
       int cx, cy;
       size_t next;
-      if (!cell_step(&from, tries[k], &to)) continue;
+      if (!location_step(&from, tries[k], &to)) continue;
       cx = to.x - a->x + half;
       cy = to.y - a->y + half;
       if (cx < 0 || cy < 0 || cx >= side || cy >= side) continue;
@@ -196,18 +196,18 @@ err sight_path(world *w, const cellpos *a, const cellpos *b, unsigned max, unsig
       if (e != ERR_OK || !ok) continue;
       came[next] = (unsigned char)(tries[k] + 1);
       line[tail++] = (uint32_t)next;
-      found = cell_same(&to, b);
+      found = location_same(&to, b);
     }
   }
   if (found) {
-    cellpos at = *b;
+    location at = *b;
     unsigned count = 0, i;
-    while (!cell_same(&at, a)) {
+    while (!location_same(&at, a)) {
       size_t k = (size_t)(at.y - a->y + half) * (size_t)side + (size_t)(at.x - a->x + half);
       int dir = came[k] - 1;
       if (count < max) dirs[count] = (unsigned char)dir;
       count++;
-      (void)cell_step(&at, dir_opposite(dir), &at);
+      (void)location_step(&at, dir_opposite(dir), &at);
     }
     if (count <= max) {
       *n = count;

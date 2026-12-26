@@ -342,7 +342,7 @@ static int read_chargen(lua_State *L)
   m->start.x = (int32_t)v[0];
   m->start.y = (int32_t)v[1];
   m->start.z = (int32_t)v[2];
-  if (!cell_valid(&m->start)) return luaL_error(L, "start is outside the world");
+  if (!location_valid(&m->start)) return luaL_error(L, "start is outside the world");
   lua_settop(L, 2);
   m->version = s->char_version;
   if (lua_getfield(L, 2, "version") != LUA_TNIL) {

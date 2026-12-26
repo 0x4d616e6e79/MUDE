@@ -294,7 +294,7 @@ static const char *const swept[] = {
   "pc:spark({ 1, 2, 3 }) pc:graph({ 1, 2, 3 }, { title = 't', border = true })",
   "pc:grid({ 'ab', { 'c', false } }, { legend = { a = { glyph = '#', color = 'red', name = 'wall' } }, marks = { { x = 1, y = 2, name = 'you' } }, key = true, labels = true, border = true })",
   "pc:panels({ 'a', { 'b', title = 't' } }) pc:tree({ 'a', { 'b', 'c' } }) pc:checklist({ 'a', { 'b', true } })",
-  "pc:compass() pc:minimap{ distance = 2, marks = { { at = pc, name = 'x' } }, cells = { pc.location }, title = 't', border = true } pc:draw_map{ distance = 2 }",
+  "pc:compass() pc:minimap{ distance = 2, marks = { { at = pc, name = 'x' } }, locations = { pc.location }, title = 't', border = true } pc:draw_map{ distance = 2 }",
   "pc:progress('Dig', 0.5, { width = 2, stop = function() return false end })",
   "pc:tell(pc.text.box('x') .. pc.text.bar(1, 2)):write(tostring(pc.text))"
 };

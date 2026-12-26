@@ -35,7 +35,7 @@ void characters_tidy(characters *cs);
 
 typedef struct character_plan {
   str *name;
-  cellpos start;
+  location start;
   uint32_t version;
   const supply *supplies;
   uint32_t supply_count;
@@ -71,7 +71,7 @@ err character_check(db_conn *c, buffer *report);
 typedef struct character_info {
   uint64_t id, account_id;
   char name[PLAYER_NAME_MAX + 1];
-  cellpos at;
+  location at;
   int64_t played_at;
   int online;
 } character_info;
@@ -83,7 +83,7 @@ err character_fetch(characters *cs, uint64_t account_id, uint64_t char_id, chara
  * is free, that the account exists and that the place is one. */
 err character_rename(characters *cs, character *c, const char *p, size_t n);
 void character_give_to(characters *cs, character *c, uint64_t account_id);     /* one that rests */
-void character_put_at(characters *cs, character *c, const cellpos *at);        /* one that rests */
+void character_put_at(characters *cs, character *c, const location *at);        /* one that rests */
 
 typedef struct character_row { uint64_t id; char name[PLAYER_NAME_MAX + 1]; int64_t played_at; } character_row;
 /* All of an account, stored or not, at most max. */

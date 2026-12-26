@@ -51,7 +51,7 @@ static int may_be_heard(world *w, const event *e)
   if (e->radius > 0) return 1;
   if (e->subject_kind == SUBJ_REF && world_view(w, e->subject, &v) == ERR_OK && (v.obj->activity_mask & bit)) return 1;
   if (e->region && world_view(w, e->region, &v) == ERR_OK && (v.obj->activity_mask & bit)) return 1;
-  if (ID_KIND(e->origin) == ID_CELL && world_view(w, e->origin | (uint64_t)ID_TERRAIN << 62, &v) == ERR_OK &&
+  if (ID_KIND(e->origin) == ID_LOCATION && world_view(w, e->origin | (uint64_t)ID_TERRAIN << 62, &v) == ERR_OK &&
       (v.obj->activity_mask & bit)) return 1;
   return hears(w, world_container(w, e->origin), bit);
 }
@@ -132,7 +132,7 @@ static void offer(world *w, matches *m, const event *e, uint64_t id, object *o, 
     if (l->activity != e->activity) continue;
     if (l->scope == SCOPE_SELF && !(how & IS_SELF)) continue;
     if (l->scope == SCOPE_HERE && !(how & IS_HERE)) continue;
-    if (l->scope == SCOPE_CELLS && distance > l->cells) continue;
+    if (l->scope == SCOPE_WITHIN && distance > l->within) continue;
     if (!actor_fits(w, l, e)) {
       if (world_tired(w, 0)) m->failed = ERR_TIMEOUT;      /* it may only seem not to fit */
       continue;
@@ -175,7 +175,7 @@ static int offer_container(world *w, matches *m, const event *e, container *c, u
   return found;
 }
 
-static err offer_cell(world *w, matches *m, const event *e, const cellpos *at, uint64_t filter, uint32_t distance, int how, int *found)
+static err offer_location(world *w, matches *m, const event *e, const location *at, uint64_t filter, uint32_t distance, int how, int *found)
 {
   chunk *c;
   unsigned i;
@@ -183,9 +183,9 @@ static err offer_cell(world *w, matches *m, const event *e, const cellpos *at, u
   err r = chunk_get(w, at, &c);
   if (r != ERR_OK) return r;
   i = chunk_index(at);
-  t = cell_terrain(w, c, i);
+  t = location_terrain(w, c, i);
   if (t && (!filter || (t->def.tags & filter))) {
-    uint64_t id = cell_id(ID_TERRAIN, at);
+    uint64_t id = location_id(ID_TERRAIN, at);
     int self = e->subject_kind == SUBJ_REF && e->subject == id;
     *found |= self;
     offer(w, m, e, id, t, distance, how | (self ? IS_SELF : 0));
@@ -194,19 +194,19 @@ static err offer_cell(world *w, matches *m, const event *e, const cellpos *at, u
   return m->failed;
 }
 
-static err offer_area(world *w, matches *m, const event *e, const cellpos *from, unsigned distance, int dir,
-                      uint64_t filter, int own_cell, int *found)
+static err offer_area(world *w, matches *m, const event *e, const location *from, unsigned distance, int dir,
+                      uint64_t filter, int own_location, int *found)
 {
   seen_list l;
   size_t i;
   err r;
   memset(&l, 0, sizeof l);
   if (distance > (unsigned)w->cfg->v[CFG_ACT_DISTANCE_MAX]) distance = (unsigned)w->cfg->v[CFG_ACT_DISTANCE_MAX];
-  r = sight_cells(w, from, distance, dir, &l);
+  r = sight_locations(w, from, distance, dir, &l);
   for (i = 0; i < l.count && r == ERR_OK; i++) {
-    int here = l.v[i].distance == 0 && ID_KIND(e->origin) == ID_CELL && cell_id(ID_CELL, &l.v[i].at) == e->origin;
-    if (l.v[i].distance == 0 && !own_cell) continue;
-    r = offer_cell(w, m, e, &l.v[i].at, filter, l.v[i].distance, here ? IS_HERE : 0, found);
+    int here = l.v[i].distance == 0 && ID_KIND(e->origin) == ID_LOCATION && location_id(ID_LOCATION, &l.v[i].at) == e->origin;
+    if (l.v[i].distance == 0 && !own_location) continue;
+    r = offer_location(w, m, e, &l.v[i].at, filter, l.v[i].distance, here ? IS_HERE : 0, found);
   }
   seen_free(&l);
   return r;
@@ -255,14 +255,14 @@ static err hear_fact(world *w, event *e)
 {
   matches m;
   view v;
-  cellpos at;
+  location at;
   int found = 0;
   container *c = world_container(w, e->origin);
   err r = ERR_OK;
   memset(&m, 0, sizeof m);
-  if (ID_KIND(e->origin) == ID_CELL) {
-    at = cell_of_id(e->origin);
-    r = offer_cell(w, &m, e, &at, 0, 0, IS_HERE, &found);
+  if (ID_KIND(e->origin) == ID_LOCATION) {
+    at = location_of_id(e->origin);
+    r = offer_location(w, &m, e, &at, 0, 0, IS_HERE, &found);
   } else if (c) {
     found = offer_container(w, &m, e, c, 0, 0, IS_HERE);
     if (c->owner && !(e->subject_kind == SUBJ_REF && e->subject == c->owner->by_id.id))
@@ -273,8 +273,8 @@ static err hear_fact(world *w, event *e)
     offer_alone(w, &m, e, v.id, v.obj, 0, IS_SELF);
   if (e->region && world_view(w, e->region, &v) == ERR_OK) offer(w, &m, e, v.id, v.obj, 0, IS_SELF);
   if (r == ERR_OK && e->radius > 0) {
-    int known = c ? container_where(c, &at) : ID_KIND(e->origin) == ID_CELL;
-    if (known) r = offer_area(w, &m, e, &at, e->radius, DIR_ALL, 0, ID_KIND(e->origin) != ID_CELL, &found);
+    int known = c ? container_where(c, &at) : ID_KIND(e->origin) == ID_LOCATION;
+    if (known) r = offer_area(w, &m, e, &at, e->radius, DIR_ALL, 0, ID_KIND(e->origin) != ID_LOCATION, &found);
   }
   if (r == ERR_OK) r = m.failed;
   if (r == ERR_OK) r = run_matches(w, &m, e);
@@ -299,7 +299,7 @@ err request_run(world *w, const request *q, int *allowed)
 {
   matches m;
   event e;
-  cellpos at;
+  location at;
   int found = 0;
   err r = ERR_OK;
   *allowed = 0;
@@ -313,12 +313,12 @@ err request_run(world *w, const request *q, int *allowed)
   e.actor = q->actor->by_id.id;
   e.depth = w->depth + 1;
   e.timer_by = w->charge_to;
-  e.origin = cell_id(ID_CELL, &at);
+  e.origin = location_id(ID_LOCATION, &at);
   e.data = val_retain(q->data);
   if (q->target) {
     view v;
     container *body = world_container(w, q->target);
-    cellpos there = at;
+    location there = at;
     if (body && body->kind == CONT_CHARACTER) {
       e.subject_kind = body->owner ? SUBJ_REF : SUBJ_CHARACTER;
       e.subject = body->owner ? body->owner->by_id.id : q->target;
@@ -336,7 +336,7 @@ err request_run(world *w, const request *q, int *allowed)
       }
     }
     if (r == ERR_OK) {
-      uint32_t far = cell_distance(&at, &there);
+      uint32_t far = location_distance(&at, &there);
       if (e.subject_kind == SUBJ_REF) offer(w, &m, &e, v.id, v.obj, far, IS_SELF | (far == 0 ? IS_HERE : 0));
       if (body) (void)offer_container(w, &m, &e, body, 0, far, IS_HERE);
     }

@@ -108,12 +108,12 @@ static err enter(void *ctx)
   stage *g = ctx;
   static const char floor_name[] = "floor";
   object *floor = object_find(&g->w, floor_name, sizeof floor_name - 1);
-  cellpos at;
+  location at;
   int i;
   err e = ERR_OK;
   at.z = 0;
   for (at.y = -5; floor && at.y <= 5 && e == ERR_OK; at.y++)
-    for (at.x = -5; at.x <= 5 && e == ERR_OK; at.x++) e = cell_set_terrain(&g->w, &at, floor, NULL);
+    for (at.x = -5; at.x <= 5 && e == ERR_OK; at.x++) e = location_set_terrain(&g->w, &at, floor, NULL);
   for (i = 0; i < 2 && e == ERR_OK; i++) {
     pc *q = &g->who[i];
     q->name = str_new(i ? "Bob" : "Alice", i ? 3 : 5);

@@ -208,9 +208,9 @@ void push_escaped(lua_State *L, const char *p, size_t n);
  * what is wrong. */
 err to_supplies(lua_State *L, int idx, supply **out, uint32_t *count, const char **why);
 
-/* The map cell of a location, a character or a reference; 0 if it has none.
+/* Where a location, a character or a reference is on the map; 0 if it is not.
  * Raises for anything else and for what is gone. */
-int place_of(lua_State *L, int idx, cellpos *at);
+int place_of(lua_State *L, int idx, location *at);
 
 /* script_term.c */
 void add_terminal(lua_State *L, int methods);          /* members of characters and sessions */

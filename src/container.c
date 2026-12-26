@@ -53,12 +53,12 @@ const container *container_root(const container *c)
   return c;
 }
 
-int container_where(const container *c, cellpos *out)
+int container_where(const container *c, location *out)
 {
   c = container_root(c);
   if (c->player) { *out = c->player->at; return !c->player->gone; }
   if (!c->home) return 0;
-  *out = chunk_cell(c->home, c->cell);
+  *out = chunk_location(c->home, c->loc);
   return 1;
 }
 
@@ -177,7 +177,7 @@ typedef struct undo_ref { ref *r; container *in; ref *prev; } undo_ref;
 typedef struct undo_cont { container *c; ref *owner; } undo_cont;
 typedef struct undo_mods { ref *r; vtable *old; } undo_mods;
 typedef struct undo_count { ref *r; uint32_t old; } undo_count;
-typedef struct undo_spawn { ref *r; uint32_t spawned; uint64_t by, cell; } undo_spawn;
+typedef struct undo_spawn { ref *r; uint32_t spawned; uint64_t by, loc; } undo_spawn;
 typedef struct undo_timer { ref *r; uint64_t due, by; } undo_timer;
 typedef struct undo_owner { container *c; ref *old; } undo_owner;
 
@@ -266,7 +266,7 @@ static void spawn_back(void *ctx, void *payload)
   (void)ctx;
   u->r->spawned = u->spawned;
   u->r->spawner_id = u->by;
-  u->r->spawner_cell = u->cell;
+  u->r->spawner_location = u->loc;
 }
 
 static void timer_back(void *ctx, void *payload)
@@ -304,7 +304,7 @@ static err set_count(world *w, ref *r, uint32_t count)
   return ERR_OK;
 }
 
-static err set_spawn(world *w, ref *r, uint32_t spawned, uint64_t by, uint64_t cell)
+static err set_spawn(world *w, ref *r, uint32_t spawned, uint64_t by, uint64_t loc)
 {
   static const undo_ops ops = { spawn_back, NULL };
   undo_spawn *u = undo_push(&w->log, &ops, sizeof *u);
@@ -312,10 +312,10 @@ static err set_spawn(world *w, ref *r, uint32_t spawned, uint64_t by, uint64_t c
   u->r = r;
   u->spawned = r->spawned;
   u->by = r->spawner_id;
-  u->cell = r->spawner_cell;
+  u->loc = r->spawner_location;
   r->spawned = spawned;
   r->spawner_id = by;
-  r->spawner_cell = cell;
+  r->spawner_location = loc;
   if (r->in) changed(w, r);
   return ERR_OK;
 }
@@ -460,13 +460,13 @@ err ref_create(world *w, container *in, object *o, vtable *mods, uint64_t n, ref
 
 err ref_spawn(world *w, ref *spawner, object *o, vtable *mods, ref **out)
 {
-  cellpos at;
-  uint64_t cell = container_where(spawner->in, &at) ? cell_id(ID_CELL, &at) : 0;
+  location at;
+  uint64_t loc = container_where(spawner->in, &at) ? location_id(ID_LOCATION, &at) : 0;
   err e;
   if (spawner->spawned == UINT32_MAX) return ERR_LIMIT;
   e = ref_create(w, spawner->in, o, mods, 1, out);
-  if (e == ERR_OK) e = set_spawn(w, *out, 0, spawner->by_id.id, cell);
-  if (e == ERR_OK) e = set_spawn(w, spawner, spawner->spawned + 1, spawner->spawner_id, spawner->spawner_cell);
+  if (e == ERR_OK) e = set_spawn(w, *out, 0, spawner->by_id.id, loc);
+  if (e == ERR_OK) e = set_spawn(w, spawner, spawner->spawned + 1, spawner->spawner_id, spawner->spawner_location);
   return e;
 }
 
@@ -479,8 +479,8 @@ static err leave_spawner(world *w, ref *r)
   err e;
   if (by == 0) return ERR_OK;
   s = world_ref(w, by);
-  if (!s && r->spawner_cell) {
-    cellpos at = cell_of_id(r->spawner_cell);
+  if (!s && r->spawner_location) {
+    location at = location_of_id(r->spawner_location);
     chunk *c;
     e = w->clearing && w->untold ? ERR_NOMEM : chunk_get(w, &at, &c);          /* once is enough: to fail takes long */
     if (e == ERR_NOMEM && w->clearing) w->untold++;
@@ -488,7 +488,7 @@ static err leave_spawner(world *w, ref *r)
     s = world_ref(w, by);
   }
   if (s && s->spawned > 0) {
-    e = set_spawn(w, s, s->spawned - 1, s->spawner_id, s->spawner_cell);
+    e = set_spawn(w, s, s->spawned - 1, s->spawner_id, s->spawner_location);
     if (e != ERR_OK) return e;
   }
   return set_spawn(w, r, r->spawned, 0, 0);
@@ -568,7 +568,7 @@ err ref_delete(world *w, ref *r)
   err e = usable(in);
   if (e != ERR_OK) return e;
   if (r->by_id.id == WORLD_DATA_REF) return ERR_DENIED;
-  if (r->terrain) return ERR_ARG;                      /* a cell always has some terrain */
+  if (r->terrain) return ERR_ARG;                      /* a location always has some terrain */
   if (r->owns) e = removable(w, r->owns);
   if (e != ERR_OK) return e;
   event_init(&ev);
@@ -610,9 +610,9 @@ static err crossing(world *w, uint32_t activity, const ref *r, const container *
   ev.subject = r->by_id.id;
   ev.origin = here->by_id.id;
   if (r->owns && r->owns->kind == CONT_CHARACTER && here->home) {
-    uint32_t mine = here->home->region[here->cell], other = there->home ? there->home->region[there->cell] : 0;
-    cellpos at = chunk_cell(here->home, here->cell);
-    if (mine && mine != other) ev.region = cell_id(ID_REGION, &at);
+    uint32_t mine = here->home->region[here->loc], other = there->home ? there->home->region[there->loc] : 0;
+    location at = chunk_location(here->home, here->loc);
+    if (mine && mine != other) ev.region = location_id(ID_REGION, &at);
   }
   return fact_push(w, &ev);
 }
@@ -769,8 +769,8 @@ err ref_replace(world *w, ref *r, object *o, vtable *mods, ref **out)
   if (e != ERR_OK) return e;
   if (r->by_id.id == WORLD_DATA_REF) return ERR_DENIED;
   if (r->terrain) {
-    cellpos at = chunk_cell(in->home, in->cell);
-    return cell_set_terrain(w, &at, o, mods);
+    location at = chunk_location(in->home, in->loc);
+    return location_set_terrain(w, &at, o, mods);
   }
   if (!o->has_def) return ERR_NOT_FOUND;
   /* A closed chest becomes an open one: what was inside stays inside. */
@@ -810,27 +810,27 @@ err ref_replace(world *w, ref *r, object *o, vtable *mods, ref **out)
   }
 }
 
-/* A cell's terrain becomes a stored reference; chunk.c calls this. */
-err cell_terrain_ref(world *w, const cellpos *p, ref **out)
+/* A location's terrain becomes a stored reference; chunk.c calls this. */
+err location_terrain_ref(world *w, const location *p, ref **out)
 {
   static const undo_ops ops = { made_ref_back, NULL };
   container *c;
   undo_ref *u;
   ref *r;
   object *o;
-  err e = cell_container(w, p, &c);
+  err e = location_container(w, p, &c);
   *out = NULL;
   if (e == ERR_OK) e = usable(c);
   if (e != ERR_OK) return e;
   if (c->terrain) { *out = c->terrain; return ERR_OK; }
-  o = cell_terrain(w, c->home, c->cell);
+  o = location_terrain(w, c->home, c->loc);
   if (!o) return ERR_NOT_FOUND;
   r = mem_zalloc(MEM_WORLD, sizeof *r);
   if (!r) return ERR_NOMEM;
   u = undo_push(&w->log, &ops, sizeof *u);
   if (!u) { mem_free(r); return ERR_NOMEM; }
   u->r = r;
-  r->by_id.id = cell_id(ID_TERRAIN, p);
+  r->by_id.id = location_id(ID_TERRAIN, p);
   r->obj = o;
   r->count = 1;
   r->terrain = 1;
@@ -880,7 +880,7 @@ static void settle(world *w)
       free_ref(t);
     }
     if (c->home && !c->first && !c->terrain) {
-      c->home->at[c->cell] = NULL;
+      c->home->at[c->loc] = NULL;
       idmap_remove(&w->containers, &c->by_id);
       free_container(c);
     }
@@ -937,7 +937,7 @@ void container_discard(world *w, container *c)
   while (c->first) discard_ref(w, c->first);
   if (c->terrain) discard_ref(w, c->terrain);
   if (c->owner) c->owner->owns = NULL;
-  if (c->home) c->home->at[c->cell] = NULL;
+  if (c->home) c->home->at[c->loc] = NULL;
   idmap_remove(&w->containers, &c->by_id);
   free_container(c);
 }

@@ -63,7 +63,7 @@ static err load_all(place *p)
   err e, got = ERR_OK;
   db_ask(&q, db_main(p->d), READ_ALL_CHUNKS);
   while ((e = db_next(&q)) == ERR_OK && got == ERR_OK) {
-    cellpos at;
+    location at;
     chunk *c;
     at.x = (int32_t)db_int(&q, 0) * CHUNK_SIDE;
     at.y = (int32_t)db_int(&q, 1) * CHUNK_SIDE;
@@ -84,7 +84,7 @@ static void write_ref(buffer *out, const ref *r)
 {
   uint32_t i;
   buf_addf(out, "  %lu %s x%u spawned %u by %lu at %lu due %lu for %lu owns %lu", UL(r->by_id.id), r->obj->name->data, r->count,
-           r->spawned, UL(r->spawner_id), UL(r->spawner_cell), UL(r->due_ms), UL(r->timer_by), UL(r->owns ? r->owns->by_id.id : 0));
+           r->spawned, UL(r->spawner_id), UL(r->spawner_location), UL(r->due_ms), UL(r->timer_by), UL(r->owns ? r->owns->by_id.id : 0));
   for (i = 0; r->mods && i < r->mods->count; i++) buf_addf(out, " %s=%ld", r->mods->e[i].key.as.s->data, (long)r->mods->e[i].val.as.i);
   buf_add_c(out, '\n');
 }
@@ -114,7 +114,7 @@ static void describe(place *p, buffer *out)
   for (i = 0; i < count; i++) {
     const chunk *c = (const chunk *)(const void *)all[i];
     unsigned a, used = 0;
-    for (a = 0; a < CHUNK_CELLS; a++) used += c->terrain[a] || c->region[a];
+    for (a = 0; a < CHUNK_LOCATIONS; a++) used += c->terrain[a] || c->region[a];
     if (used) buf_addf(out, "chunk %d %d %d: %lx %lx\n", c->cx, c->cy, c->cz, (unsigned long)crc32_of(c->terrain, sizeof c->terrain), (unsigned long)crc32_of(c->region, sizeof c->region));
   }
   for (k = 0; k < OBJECTS; k++) buf_addf(out, "%s %lu\n", p->o[k]->name->data, UL(p->o[k]->ref_total));
@@ -144,7 +144,7 @@ static void check_stored(place *p)
 
 /* Random changes ----------------------------------------------------------- */
 
-static const cellpos spots[] = {
+static const location spots[] = {
   { 0, 0, 0 }, { -1, -1, 0 }, { 5, 5, 0 }, { 31, 31, 0 }, { 32, 31, 0 }, { 32, 32, 0 }, { -33, 3, 0 }, { 200, -200, 0 }, { 0, 0, -1 }, { 8388607, 8388607, 8191 }
 };
 
@@ -152,7 +152,7 @@ static container *any_place(place *p)
 {
   container *c;
   if (test_below(4) == 0) return p->player[test_below(2)].body;
-  if (cell_container(&p->w, &spots[test_below(ARRAY_LEN(spots))], &c) != ERR_OK) return NULL;
+  if (location_container(&p->w, &spots[test_below(ARRAY_LEN(spots))], &c) != ERR_OK) return NULL;
   while (c->refs && test_below(2)) {
     ref *r = c->first;
     uint64_t skip = test_below(c->refs);
@@ -189,7 +189,7 @@ static err change(void *ctx)
   while (n-- && e == ERR_OK) {
     container *in = any_place(p);
     ref *r = any_copy(p), *made;
-    cellpos at = spots[test_below(ARRAY_LEN(spots))];
+    location at = spots[test_below(ARRAY_LEN(spots))];
     if (!in) return ERR_NOMEM;
     at.x -= (int32_t)test_below(3);
     if (w->refs.count > 400 && r) { e = ref_delete(w, r); continue; }
@@ -200,9 +200,9 @@ static err change(void *ctx)
       case 6: if (r) e = set_int(w, &r, test_below(2) ? "a" : "b", (int64_t)test_below(5)); break;
       case 7: if (r) e = ref_timer(w, &r, test_below(3) ? w->now_ms + test_below(100000) : 0); break;
       case 8: if (r && r->count == 1) e = ref_spawn(w, r, p->o[COIN], NULL, &made); break;
-      case 9: e = cell_set_terrain(w, &at, p->o[test_below(2) ? WALL : FLOOR], NULL);
-              if (e == ERR_OK && test_below(2)) { e = cell_terrain_ref(w, &at, &made); if (e == ERR_OK) e = set_int(w, &made, "a", (int64_t)test_below(9)); } break;
-      case 10: e = cell_set_region(w, &at, test_below(3) ? p->o[test_below(2) ? WALL : FLOOR] : NULL); break;
+      case 9: e = location_set_terrain(w, &at, p->o[test_below(2) ? WALL : FLOOR], NULL);
+              if (e == ERR_OK && test_below(2)) { e = location_terrain_ref(w, &at, &made); if (e == ERR_OK) e = set_int(w, &made, "a", (int64_t)test_below(9)); } break;
+      case 10: e = location_set_region(w, &at, test_below(3) ? p->o[test_below(2) ? WALL : FLOOR] : NULL); break;
       default: e = pc_move(w, &p->player[test_below(2)], &at); break;
     }
     if (e == ERR_DEPTH || e == ERR_FULL || e == ERR_ARG || e == ERR_LIMIT) return e;       /* and all of it is taken back */
@@ -293,7 +293,7 @@ static void t_unload(void)
 /* Never what is unsaved, what is on its way, or what is next to a player. */
 static void t_keep(void)
 {
-  static const cellpos far_away = { 200, -200, 0 }, near = { 40, 0, 0 };
+  static const location far_away = { 200, -200, 0 }, near = { 40, 0, 0 };
   place p;
   uint64_t sword;
   ref *r;
@@ -304,10 +304,10 @@ static void t_keep(void)
   CHECK_OK(open_again(&p));
   p.w.now_ms += 1000;
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &r));
   CHECK_OK(ref_create(&p.w, r->owns, p.o[COIN], NULL, 5, &r));
-  CHECK_OK(cell_container(&p.w, &near, &c));
+  CHECK_OK(location_container(&p.w, &near, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[COIN], NULL, 5, &r));
   world_commit(&p.w, m);
   p.w.now_ms += 1000000;
@@ -318,7 +318,7 @@ static void t_keep(void)
   CHECK(db_wait_idle(p.d, 20000));
   /* A change deep inside, though the chunk itself is as it was. */
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(ref_create(&p.w, c->first->owns, p.o[SWORD], NULL, 1, &r));
   sword = r->by_id.id;
   world_commit(&p.w, m);
@@ -330,7 +330,7 @@ static void t_keep(void)
   (void)store_unload(&p.s, 1000);
   CHECK(chunk_loaded(&p.w, &far_away) == NULL && chunk_loaded(&p.w, &near) != NULL);
   CHECK(world_ref(&p.w, sword) == NULL);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));           /* all of it is there again */
+  CHECK_OK(location_container(&p.w, &far_away, &c));           /* all of it is there again */
   CHECK(c->refs == 1 && c->first->owns->refs == 2 && c->first->owns->first->count == 5);
   place_close(&p);
   finish();
@@ -341,7 +341,7 @@ static void t_keep(void)
 /* The fuller the memory, the sooner and the more often idle parts go. */
 static void t_short(void)
 {
-  static const cellpos far_away = { 200, -200, 0 };
+  static const location far_away = { 200, -200, 0 };
   static const unsigned long idle[] = { 1, 9999, 10001, 299999, 300001 }, ago[] = { 0, 99, 100, 999, 1000 }, percent[] = { 50, 74, 76, 86, 89, 101 };
   const size_t row = test_row();
   const unsigned long i = idle[row % 5], a = ago[row / 5 % 5], full = percent[row / 25];
@@ -356,7 +356,7 @@ static void t_short(void)
   CHECK_U(p.w.cfg->v[CFG_WORLD_UNLOAD_SEC], 300);
   p.w.now_ms = 1000000;
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &r));
   world_commit(&p.w, m);
   CHECK_OK(store_flush(&p.s, 20000));
@@ -365,7 +365,7 @@ static void t_short(void)
   store_tick(&p.s, p.s.looked_ms + a);
   if (!chunk_loaded(&p.w, &far_away) != (a >= every && i > needs)) { fprintf(stderr, "  %lu%% full, idle for %lu ms, looked %lu ms ago\n", full, i, a); CHECK(0); }
   mem_set_limit(MEM_WORLD, 0);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK(c->first && c->first->obj == p.o[BAG]);
   place_close(&p);
   finish();
@@ -389,7 +389,7 @@ static err fire_due(void *ctx)
 
 static void t_timers(void)
 {
-  static const cellpos far_away = { 200, -200, 0 };
+  static const location far_away = { 200, -200, 0 };
   place p;
   ref *r;
   container *c;
@@ -400,7 +400,7 @@ static void t_timers(void)
   CHECK_OK(open_again(&p));
   p.w.now_ms = 1000000;
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[CLOCK], NULL, 1, &r));
   CHECK_OK(ref_timer(&p.w, &r, 1005000));
   CHECK_OK(ref_create(&p.w, p.player[0].body, p.o[BAG], NULL, 1, &r));
@@ -414,7 +414,7 @@ static void t_timers(void)
   p.w.run_handler = on_heard;
   CHECK(world_command(&p.w, 0, 0, fire_due, &p.w) == ERR_NOT_FOUND);
   p.w.now_ms = 1020000;
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(world_command(&p.w, 0, 0, fire_due, &p.w));
   CHECK(heard == 1 && heard_late == 15000);
   CHECK(world_command(&p.w, 0, 0, fire_due, &p.w) == ERR_NOT_FOUND);
@@ -468,15 +468,15 @@ static void t_timers(void)
 static unsigned troubles;
 static void on_trouble(void *ctx, const char *text) { (void)ctx; CHECK(text[0]); troubles++; }
 
-/* Thirty chunks in which no two cells are alike. */
+/* Thirty chunks in which no two locations are alike. */
 static err much(void *ctx)
 {
   place *p = ctx;
-  cellpos at;
+  location at;
   err e = ERR_OK;
   at.z = 5;
   for (at.y = 0; at.y < CHUNK_SIDE && e == ERR_OK; at.y++)
-    for (at.x = 0; at.x < 30 * CHUNK_SIDE && e == ERR_OK; at.x++) e = cell_set_terrain(&p->w, &at, p->o[at.x % 2 ? WALL : FLOOR], NULL);
+    for (at.x = 0; at.x < 30 * CHUNK_SIDE && e == ERR_OK; at.x++) e = location_set_terrain(&p->w, &at, p->o[at.x % 2 ? WALL : FLOOR], NULL);
   return e;
 }
 
@@ -527,7 +527,7 @@ static void t_retry(void)
   finish();
 }
 
-typedef struct placing { place *p; const char *object; cellpos at; int fail; } placing;
+typedef struct placing { place *p; const char *object; location at; int fail; } placing;
 static err place_it(void *ctx)
 {
   placing *g = ctx;
@@ -543,7 +543,7 @@ static err place_it(void *ctx)
 static int was_placed(place *p, const char *map, const char *object, int32_t x)
 {
   str *name = str_new(object, strlen(object));
-  cellpos at;
+  location at;
   int yes;
   CHECK(name != NULL);
   at.x = x;
@@ -598,19 +598,19 @@ static void fix_checksum(buffer *b)
 
 /* Data whose checksum is right and whose contents are not, one lie at a time. */
 #define KIND(k, n) ((uint64_t)(k) << 62 | (n))
-#define A_CELL KIND(ID_TERRAIN, 5)
+#define A_LOCATION KIND(ID_TERRAIN, 5)
 enum { M_COUNT = 1, M_SPAWNED = 2, M_OWNS = 4, M_SPAWNER = 8, M_TIMER = 16, M_MODS = 32, M_TERRAIN = 64 };
 typedef struct made { int on_map; unsigned has; uint64_t id; unsigned obj, count; uint64_t owns, due; int mods, good; } made;
 static const made mades[] = {
   { 0, 0, 5, 7, 0, 0, 0, 0, 1 }, { 0, 0, 0, 7, 0, 0, 0, 0, 0 }, { 0, 0, 5, 0, 0, 0, 0, 0, 0 }, { 0, 128, 5, 7, 0, 0, 0, 0, 0 }, { 1, 0, 5, 7, 0, 0, 0, 0, 1 }, { 1, 128, 5, 7, 0, 0, 0, 0, 0 },
-  { 0, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, A_CELL, 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, A_CELL, 7, 0, 0, 0, 0, 0 },
+  { 0, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, KIND(ID_LOCATION, 5), 7, 0, 0, 0, 0, 0 }, { 0, 0, A_LOCATION, 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, KIND(ID_LOCATION, 5), 7, 0, 0, 0, 0, 0 }, { 1, 0, A_LOCATION, 7, 0, 0, 0, 0, 0 },
   { 0, M_COUNT, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_COUNT, 5, 7, 1, 0, 0, 0, 1 }, { 0, M_COUNT, 5, 7, 2, 0, 0, 0, 1 }, { 0, M_COUNT, 5, 7, 0xffffffffu, 0, 0, 0, 1 },
-  { 0, M_SPAWNED, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_SPAWNER, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 9, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_CELL, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_REGION, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_TERRAIN, 9), 0, 0, 0 },
+  { 0, M_SPAWNED, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_SPAWNER, 5, 7, 0, 0, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 9, 0, 0, 1 }, { 0, M_OWNS, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_LOCATION, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_REGION, 9), 0, 0, 0 }, { 0, M_OWNS, 5, 7, 0, KIND(ID_TERRAIN, 9), 0, 0, 0 },
   { 0, M_TIMER, 5, 7, 0, 0, 1, 0, 1 }, { 0, M_TIMER, 5, 7, 0, 0, 0, 0, 0 }, { 0, M_MODS, 5, 7, 0, 0, 0, 1, 1 }, { 0, M_MODS, 5, 7, 0, 0, 0, 2, 0 }, { 0, M_MODS, 5, 7, 0, 0, 0, 0, 1 },
   { 0, M_COUNT | M_OWNS, 5, 7, 2, 9, 0, 0, 0 }, { 0, M_COUNT | M_OWNS, 5, 7, 1, 9, 0, 0, 1 }, { 0, M_COUNT | M_TIMER, 5, 7, 2, 0, 1, 0, 0 }, { 0, M_COUNT | M_TIMER, 5, 7, 1, 0, 1, 0, 1 }, { 0, M_COUNT | M_SPAWNER, 5, 7, 2, 0, 0, 0, 0 }, { 0, M_COUNT | M_SPAWNER, 5, 7, 1, 0, 0, 0, 1 },
   { 0, M_COUNT | M_SPAWNED, 5, 7, 2, 0, 0, 0, 0 }, { 0, M_COUNT | M_SPAWNED, 5, 7, 1, 0, 0, 0, 1 }, { 0, M_COUNT | M_MODS, 5, 7, 2, 0, 0, 1, 1 }, { 0, M_COUNT | M_MODS, 5, 7, 2, 0, 0, 2, 0 },
-  { 0, M_TERRAIN, A_CELL, 7, 0, 0, 0, 0, 0 }, { 0, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, A_CELL, 7, 0, 0, 0, 0, 1 }, { 1, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_CELL, 5), 7, 0, 0, 0, 0, 0 },
-  { 1, M_TERRAIN | M_COUNT, A_CELL, 7, 2, 0, 0, 0, 0 }, { 1, M_TERRAIN | M_COUNT, A_CELL, 7, 1, 0, 0, 0, 1 }, { 1, M_TERRAIN | M_OWNS, A_CELL, 7, 0, 9, 0, 0, 0 }, { 1, M_TERRAIN | M_MODS, A_CELL, 7, 0, 0, 0, 1, 1 }, { 1, M_TERRAIN | M_TIMER, A_CELL, 7, 0, 0, 1, 0, 1 },
+  { 0, M_TERRAIN, A_LOCATION, 7, 0, 0, 0, 0, 0 }, { 0, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, A_LOCATION, 7, 0, 0, 0, 0, 1 }, { 1, M_TERRAIN, 5, 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_REGION, 5), 7, 0, 0, 0, 0, 0 }, { 1, M_TERRAIN, KIND(ID_LOCATION, 5), 7, 0, 0, 0, 0, 0 },
+  { 1, M_TERRAIN | M_COUNT, A_LOCATION, 7, 2, 0, 0, 0, 0 }, { 1, M_TERRAIN | M_COUNT, A_LOCATION, 7, 1, 0, 0, 0, 1 }, { 1, M_TERRAIN | M_OWNS, A_LOCATION, 7, 0, 9, 0, 0, 0 }, { 1, M_TERRAIN | M_MODS, A_LOCATION, 7, 0, 0, 0, 1, 1 }, { 1, M_TERRAIN | M_TIMER, A_LOCATION, 7, 0, 0, 1, 0, 1 },
   { 1, M_COUNT | M_SPAWNED | M_OWNS | M_SPAWNER | M_TIMER | M_MODS, 5, 7, 1, 9, 1, 1, 1 }
 };
 
@@ -623,7 +623,7 @@ static void make_ref(enc *e, const made *m)
   if (m->has & M_COUNT) buf_add_u32(&e->body, m->count);
   if (m->has & M_SPAWNED) buf_add_u32(&e->body, 3);
   if (m->has & M_OWNS) buf_add_u64(&e->body, m->owns);
-  if (m->has & M_SPAWNER) { buf_add_u64(&e->body, 11); buf_add_u64(&e->body, KIND(ID_CELL, 1)); }
+  if (m->has & M_SPAWNER) { buf_add_u64(&e->body, 11); buf_add_u64(&e->body, KIND(ID_LOCATION, 1)); }
   if (m->has & M_TIMER) { buf_add_u64(&e->body, m->due); buf_add_u64(&e->body, 0); }
   if (!(m->has & M_MODS)) return;
   if (m->mods) {
@@ -638,11 +638,11 @@ static void make_ref(enc *e, const made *m)
 }
 
 /* What a chunk or a container around the references says: right, or how it is wrong. */
-enum { AS_IT_IS, TOO_MANY, TOO_FEW, MORE_BEHIND, TWICE, CELL_AGAIN, CELL_BEFORE, CELL_OUTSIDE, NO_RUN, LONG_RUN, SHORT_RUNS, OTHER_PLACE, OTHER_KIND, WAYS };
+enum { AS_IT_IS, TOO_MANY, TOO_FEW, MORE_BEHIND, TWICE, LOCATION_AGAIN, LOCATION_BEFORE, LOCATION_OUTSIDE, NO_RUN, LONG_RUN, SHORT_RUNS, OTHER_PLACE, OTHER_KIND, WAYS };
 
 static void t_handmade(void)
 {
-  static uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
+  static uint32_t terrain[CHUNK_LOCATIONS], region[CHUNK_LOCATIONS];
   const made *m = &mades[test_row()];
   int how;
   for (how = AS_IT_IS; how < WAYS; how++) {
@@ -652,7 +652,7 @@ static void t_handmade(void)
     uint64_t left = 0;
     err got;
     int good = m->good && (how == AS_IT_IS || (how == TWICE && !(m->has & M_TERRAIN)));
-    if (!m->on_map && how >= CELL_AGAIN && how <= SHORT_RUNS) continue;
+    if (!m->on_map && how >= LOCATION_AGAIN && how <= SHORT_RUNS) continue;
     enc_init(&e);
     if (m->on_map) {
       buf_add_u32(&e.body, 0);
@@ -660,16 +660,16 @@ static void t_handmade(void)
       buf_add_u32(&e.body, how == OTHER_PLACE ? 1u : 0u);
       for (i = 0; i < 2; i++) {                            /* terrain, region */
         if (how == NO_RUN && i) { buf_add_u16(&e.body, 0); buf_add_u32(&e.body, 0); }
-        buf_add_u16(&e.body, how == LONG_RUN && i ? CHUNK_CELLS + 1u : how == SHORT_RUNS && i ? CHUNK_CELLS - 1u : CHUNK_CELLS);
+        buf_add_u16(&e.body, how == LONG_RUN && i ? CHUNK_LOCATIONS + 1u : how == SHORT_RUNS && i ? CHUNK_LOCATIONS - 1u : CHUNK_LOCATIONS);
         buf_add_u32(&e.body, 0);
       }
-      buf_add_u16(&e.body, how == CELL_AGAIN || how == CELL_BEFORE ? 2 : 1);
-      buf_add_u16(&e.body, how == CELL_OUTSIDE ? CHUNK_CELLS : 5);
+      buf_add_u16(&e.body, how == LOCATION_AGAIN || how == LOCATION_BEFORE ? 2 : 1);
+      buf_add_u16(&e.body, how == LOCATION_OUTSIDE ? CHUNK_LOCATIONS : 5);
     } else { buf_add_u64(&e.body, how == OTHER_PLACE ? 100u : 99u); buf_add_u64(&e.body, 0); }
     buf_add_u32(&e.body, n);
     make_ref(&e, m);
     if (how == TWICE) make_ref(&e, m);
-    if (how == CELL_AGAIN || how == CELL_BEFORE) { buf_add_u16(&e.body, how == CELL_AGAIN ? 5 : 4); buf_add_u32(&e.body, 1); make_ref(&e, m); }
+    if (how == LOCATION_AGAIN || how == LOCATION_BEFORE) { buf_add_u16(&e.body, how == LOCATION_AGAIN ? 5 : 4); buf_add_u32(&e.body, 1); make_ref(&e, m); }
     if (how == MORE_BEHIND) buf_add_u8(&e.body, 0);
     buf_init(&b, MEM_GENERAL, 0);
     CHECK_OK(enc_finish(&e, (uint16_t)((m->on_map ? 2 : 1) ^ (how == OTHER_KIND ? 3 : 0)), &b));
@@ -683,7 +683,7 @@ static void t_handmade(void)
 /* A chunk and a chest, bent in every way: an answer, never a crash. */
 static void t_blobs(void)
 {
-  static uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
+  static uint32_t terrain[CHUNK_LOCATIONS], region[CHUNK_LOCATIONS];
   place p;
   const chunk *ch;
   buffer good[2], bad;
@@ -761,7 +761,7 @@ static void t_altered(void)
   place p;
   buffer good, bad, now;
   int i, broken = 0;
-  const cellpos *zero = &spots[0];
+  const location *zero = &spots[0];
   prepare();
   memset(&p, 0, sizeof p);
   CHECK_OK(open_again(&p));
@@ -788,10 +788,10 @@ static void t_altered(void)
     if (!ch->broken) { CHECK_OK(load_all(&p)); continue; }
     broken++;
     m = world_begin(&p.w);
-    CHECK_OK(cell_container(&p.w, zero, &c));
+    CHECK_OK(location_container(&p.w, zero, &c));
     CHECK(ref_create(&p.w, c, p.o[COIN], NULL, 1, &r) == ERR_CORRUPT);
-    CHECK(cell_set_terrain(&p.w, zero, p.o[WALL], NULL) == ERR_CORRUPT);
-    CHECK(cell_set_region(&p.w, zero, p.o[WALL]) == ERR_CORRUPT);
+    CHECK(location_set_terrain(&p.w, zero, p.o[WALL], NULL) == ERR_CORRUPT);
+    CHECK(location_set_region(&p.w, zero, p.o[WALL]) == ERR_CORRUPT);
     world_rollback(&p.w, m);
     p.w.meta_dirty = 1;
     CHECK_OK(store_flush(&p.s, 20000));
@@ -809,7 +809,7 @@ static void t_altered(void)
 /* Rows that are sound by themselves and do not fit together. */
 static void t_mixed_up(void)
 {
-  static const cellpos a = { 0, 0, 0 }, b = { 200, -200, 0 };
+  static const location a = { 0, 0, 0 }, b = { 200, -200, 0 };
   place p;
   container *c;
   ref *bag, *r;
@@ -824,10 +824,10 @@ static void t_mixed_up(void)
   buf_init(&one, MEM_GENERAL, 0);
   CHECK_OK(open_again(&p));
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &b, &c));
+  CHECK_OK(location_container(&p.w, &b, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &bag));
   CHECK_OK(ref_create(&p.w, bag->owns, p.o[COIN], NULL, 7, &r));
-  CHECK_OK(cell_container(&p.w, &a, &c));
+  CHECK_OK(location_container(&p.w, &a, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[COIN], NULL, 7, &r));
   world_commit(&p.w, m);
   inside = bag->owns->by_id.id;
@@ -849,7 +849,7 @@ static void t_mixed_up(void)
   CHECK(system(sql) == 0);
   CHECK_OK(open_again(&p));
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &b, &c));
+  CHECK_OK(location_container(&p.w, &b, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &bag));
   CHECK_OK(ref_create(&p.w, bag->owns, p.o[COIN], NULL, 7, &r));
   world_commit(&p.w, m);
@@ -922,7 +922,7 @@ static void t_mixed_up(void)
 /* A script that is gone keeps its copies: they wait for it. */
 static void t_placeholder(void)
 {
-  static const cellpos far_away = { 200, -200, 0 };
+  static const location far_away = { 200, -200, 0 };
   place p;
   world w;
   store s;
@@ -937,7 +937,7 @@ static void t_placeholder(void)
   memset(&p, 0, sizeof p);
   CHECK_OK(open_again(&p));
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(location_container(&p.w, &far_away, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[SWORD], NULL, 1, &r));
   CHECK_OK(set_int(&p.w, &r, "b", 4));
   id = r->by_id.id;
@@ -948,7 +948,7 @@ static void t_placeholder(void)
   CHECK_OK(world_init(&w, &cfg));
   CHECK_OK(db_open(&d, dir, NULL, &why));
   CHECK_OK(store_open(&s, &w, d, &why));
-  CHECK_OK(cell_container(&w, &far_away, &c));
+  CHECK_OK(location_container(&w, &far_away, &c));
   CHECK(c->refs == 1 && c->first->by_id.id == id && !c->first->obj->has_def && get_int(c->first, "b") == 4);
   m = world_begin(&w);
   r = c->first;
@@ -1103,7 +1103,7 @@ static const foreign foreigns[] = {
 
 static void t_foreign(void)
 {
-  static const cellpos far = { 200, -200, 0 };
+  static const location far = { 200, -200, 0 };
   const foreign *f = &foreigns[test_row()];
   place p;
   container *c;
@@ -1111,7 +1111,7 @@ static void t_foreign(void)
   ref *bag, *r;
   undo_mark m;
   uint64_t numbers[THERE - NEXT + 1];
-  cellpos at;
+  location at;
   uint64_t id;
   buffer b, was, report;
   made x;
@@ -1128,7 +1128,7 @@ static void t_foreign(void)
   buf_init(&report, MEM_GENERAL, 0);
   CHECK_OK(open_again(&p));
   m = world_begin(&p.w);
-  CHECK_OK(cell_container(&p.w, &far, &c));
+  CHECK_OK(location_container(&p.w, &far, &c));
   CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &bag));
   CHECK_OK(ref_create(&p.w, bag->owns, p.o[COIN], NULL, 7, &r));
   CHECK_OK(ref_create(&p.w, p.player[0].body, p.o[COIN], NULL, 1, &r));
@@ -1148,12 +1148,12 @@ static void t_foreign(void)
   numbers[FREE - NEXT] = p.w.next_id - 50;
   numbers[LOST - NEXT] = p.w.next_id - 40;
   numbers[HIGHEST - NEXT] = ((uint64_t)1 << 62) - 1;
-  at.x = 6 * CHUNK_SIDE + 5;                               /* cell 5 of the chunk */
+  at.x = 6 * CHUNK_SIDE + 5;                               /* location 5 of the chunk */
   at.y = -7 * CHUNK_SIDE;
   at.z = 0;
-  numbers[HERE - NEXT] = cell_id(ID_TERRAIN, &at);
+  numbers[HERE - NEXT] = location_id(ID_TERRAIN, &at);
   at.x++;
-  numbers[THERE - NEXT] = cell_id(ID_TERRAIN, &at);
+  numbers[THERE - NEXT] = location_id(ID_TERRAIN, &at);
   memset(&x, 0, sizeof x);
   x.has = f->has;
   x.id = id = f->id >= NEXT ? numbers[f->id - NEXT] : f->id;
@@ -1166,9 +1166,9 @@ static void t_foreign(void)
   buf_add_u32(&e.body, 6);
   buf_add_u32(&e.body, (uint32_t)-7);
   buf_add_u32(&e.body, 0);
-  buf_add_u16(&e.body, CHUNK_CELLS);
+  buf_add_u16(&e.body, CHUNK_LOCATIONS);
   buf_add_u32(&e.body, f->terrain);
-  buf_add_u16(&e.body, CHUNK_CELLS);
+  buf_add_u16(&e.body, CHUNK_LOCATIONS);
   buf_add_u32(&e.body, f->region);
   buf_add_u16(&e.body, 1);
   buf_add_u16(&e.body, 5);
@@ -1193,7 +1193,7 @@ static void t_foreign(void)
   CHECK((reasons > 0) == (f->want != OPEN));
   /* Whatever happens next to it, what cannot be read stays as it was. */
   m = world_begin(&p.w);
-  if (f->want == CLOSED) CHECK(cell_container(&p.w, &far, &c) == ERR_CORRUPT || ref_create(&p.w, c, p.o[COIN], NULL, 1, &r) == ERR_CORRUPT);
+  if (f->want == CLOSED) CHECK(location_container(&p.w, &far, &c) == ERR_CORRUPT || ref_create(&p.w, c, p.o[COIN], NULL, 1, &r) == ERR_CORRUPT);
   CHECK_OK(ref_create(&p.w, p.player[1].body, p.o[COIN], NULL, 3, &r));
   world_commit(&p.w, m);
   facts_clear(&p.w);
@@ -1225,7 +1225,7 @@ static const struct { unsigned deep; int loop, good; } chains[] = {
 
 static void t_chains(void)
 {
-  static const cellpos far = { 192, -224, 0 };
+  static const location far = { 192, -224, 0 };
   unsigned deep = chains[test_row()].deep, i;
   int loop = chains[test_row()].loop;
   buffer b, report;
@@ -1252,9 +1252,9 @@ static void t_chains(void)
       buf_add_u32(&e.body, 6);
       buf_add_u32(&e.body, (uint32_t)-7);
       buf_add_u32(&e.body, 0);
-      buf_add_u16(&e.body, CHUNK_CELLS);
+      buf_add_u16(&e.body, CHUNK_LOCATIONS);
       buf_add_u32(&e.body, OBJ(FLOOR));
-      buf_add_u16(&e.body, CHUNK_CELLS);
+      buf_add_u16(&e.body, CHUNK_LOCATIONS);
       buf_add_u32(&e.body, 0);
       buf_add_u16(&e.body, 1);
       buf_add_u16(&e.body, 0);

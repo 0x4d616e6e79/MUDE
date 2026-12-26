@@ -77,7 +77,7 @@ static err define_objects(place *p)
 static err add_player(place *p, int i, int32_t x, int32_t y)
 {
   pc *q = &p->player[i];
-  cellpos at;
+  location at;
   err e;
   at.x = x;
   at.y = y;
@@ -94,18 +94,18 @@ static err add_player(place *p, int i, int32_t x, int32_t y)
 static err paint(void *ctx)
 {
   place *p = ctx;
-  cellpos at;
+  location at;
   err e = ERR_OK;
   at.z = 0;
   for (at.y = -6; at.y <= 6 && e == ERR_OK; at.y++)
-    for (at.x = -6; at.x <= 6 && e == ERR_OK; at.x++) e = cell_set_terrain(&p->w, &at, p->o[FLOOR], NULL);
+    for (at.x = -6; at.x <= 6 && e == ERR_OK; at.x++) e = location_set_terrain(&p->w, &at, p->o[FLOOR], NULL);
   if (e == ERR_OK) e = add_player(p, 0, 0, 0);
   if (e == ERR_OK) e = add_player(p, 1, -1, -1);
   return e;
 }
 
 /* Brings a stored player back. */
-typedef struct coming { place *p; int i; cellpos at; } coming;
+typedef struct coming { place *p; int i; location at; } coming;
 static err come(void *ctx) { coming *c = ctx; return pc_enter(&c->p->w, &c->p->player[c->i], &c->at); }
 
 err player_return(place *p, int i)
@@ -224,14 +224,14 @@ err place_open_stored(place *p, const char *dir, buffer *why)
   return e == ERR_OK ? store_flush(&p->s, 20000) : e;
 }
 
-container *cell(place *p, int32_t x, int32_t y)
+container *loc(place *p, int32_t x, int32_t y)
 {
-  cellpos at;
+  location at;
   container *c;
   at.x = x;
   at.y = y;
   at.z = 0;
-  return cell_container(&p->w, &at, &c) == ERR_OK ? c : NULL;
+  return location_container(&p->w, &at, &c) == ERR_OK ? c : NULL;
 }
 
 err set_int(world *w, ref **r, const char *key, int64_t n)

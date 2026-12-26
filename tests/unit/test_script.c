@@ -147,8 +147,8 @@ static void t_mistyped(void)
     { "pc:draw_map{ marks = { { glyph = 'x' } } }", "at must be a location, a character or a reference" },
     { "pc:draw_map{ marks = { { at = pc, icon = 'x' } } }", "a mark has no 'icon', only: at, glyph" },
     { "pc:draw_map{ marks = { { at = pc, glyph = 'xy' } } }", "glyph must be one character" },
-    { "pc:draw_map{ cells = { 5 } }", "a cell must be a location" },
-    { "pc:draw_map{ cells = pc.location }", "cells must be a list of locations" },
+    { "pc:draw_map{ locations = { 5 } }", "everything in locations must be a location" },
+    { "pc:draw_map{ locations = pc.location }", "locations must be a list of locations" },
     { "pc:draw_map{ sight = 'no' }", "sight must be true or false" },
     { "pc:draw_map{ pixels = true }", "draw_map has no 'pixels'" },
     { "text.draw_map{}", "draw_map needs at = a location here" },
@@ -353,7 +353,7 @@ static const char *const codes[] = {
     "for i = 1, 1e9 do world.find{} end",
     "for i = 1, 1e9 do pc:tell('spam') end",
     "for i = 1, 1e9 do pc:box(('spam '):rep(200)) end",
-    "for i = 1, 1e9 do world.cells_in_range(pc, 20) end",
+    "for i = 1, 1e9 do world.locations_in_range(pc, 20) end",
     "for i = 1, 1e9 do world.path(pc, world.location(1000, 1000), 1000) end",
     "for i = 1, 1e9 do start(function() end) end",
     "for i = 1, 1e9 do pc:run('go') end",
@@ -593,7 +593,7 @@ static void t_loading(void)
     { "objects/x.lua", "object { id = 'x', carries = { 'x' } }", "holds itself" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handler = 'no' }", "must define function no" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', handlr = 'no' }", "listen has no 'handlr'" },
-    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'no' }", "scope must be self, here, reach or a number of cells" },
+    { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 'far', handler = 'no' }", "scope must be self, here, reach or a number of locations" },
     { "objects/x.lua", "object { id = 'x' } listen { activity = 'a', scope = 99, handler = 'no' }", "scope" },
     { "objects/x.lua", "object { id = 'x' } while true do end", "stopped" },
     { "objects/x.lua", "object { id = 'x' } local t = {} while true do t[#t + 1] = ('x'):rep(100000) end", "objects/x.lua: " },
@@ -754,7 +754,7 @@ static void t_prompt(void)
 
 /* Character generation ----------------------------------------------------- */
 
-typedef struct made { int calls, good; char name[24]; uint32_t version, supplies; cellpos at; } made;
+typedef struct made { int calls, good; char name[24]; uint32_t version, supplies; location at; } made;
 
 static void on_made(void *ctx, uint64_t id, const chargen_result *m)
 {
@@ -969,7 +969,7 @@ static void t_limits(void)
   g.cfg.v[CFG_OBJ_REFS_MAX] = 20;
   CHECK_U(most(&g, "for r in pc:each() do r:delete() end for i = 1, %ld do pc:create('thing', { k = i }) end pc:tell('ok')", 60), 20);
   g.cfg.v[CFG_OBJ_REFS_MAX] = 1000;
-  /* What a chunk may hold, over all of its cells. Within it things still move; what somebody carries does not count. */
+  /* What a chunk may hold, over all of its locations. Within it things still move; what somebody carries does not count. */
   g.cfg.v[CFG_OBJ_CHUNK_MAX] = 30;
   CHECK_TEXT(run(&g, "for r in pc.location:each() do r:delete() end pc:tell('ok')"), "ok");
   CHECK_U(most(&g, "for i = 1, %ld do world.location(i %% 32, i %% 7, 0):create('thing', { k = i }) end pc:tell('ok') for x = 0, 31 do for y = 0, 6 do for r in world.location(x, y, 0):each() do r:delete() end end end", 90), 30);

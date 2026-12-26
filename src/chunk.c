@@ -12,38 +12,38 @@ static const signed char step_x[DIR_COUNT] = { 0, 1, 1, 1, 0, -1, -1, -1, 0, 0 }
 static const signed char step_y[DIR_COUNT] = { -1, -1, 0, 1, 1, 1, 0, -1, 0, 0 };
 static const signed char step_z[DIR_COUNT] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, -1 };
 
-int cell_valid(const cellpos *p)
+int location_valid(const location *p)
 {
   return p->x >= -WORLD_XY_LIMIT && p->x < WORLD_XY_LIMIT && p->y >= -WORLD_XY_LIMIT && p->y < WORLD_XY_LIMIT &&
          p->z >= -WORLD_Z_LIMIT && p->z < WORLD_Z_LIMIT;
 }
 
-uint64_t cell_id(unsigned kind, const cellpos *p)
+uint64_t location_id(unsigned kind, const location *p)
 {
   uint64_t x = (uint64_t)(uint32_t)(p->x + WORLD_XY_LIMIT), y = (uint64_t)(uint32_t)(p->y + WORLD_XY_LIMIT);
   uint64_t z = (uint64_t)(uint32_t)(p->z + WORLD_Z_LIMIT);
   return (uint64_t)kind << 62 | z << 48 | y << 24 | x;
 }
 
-cellpos cell_of_id(uint64_t id)
+location location_of_id(uint64_t id)
 {
-  cellpos p;
+  location p;
   p.x = (int32_t)(id & 0xffffffu) - WORLD_XY_LIMIT;
   p.y = (int32_t)(id >> 24 & 0xffffffu) - WORLD_XY_LIMIT;
   p.z = (int32_t)(id >> 48 & 0x3fffu) - WORLD_Z_LIMIT;
   return p;
 }
 
-int cell_same(const cellpos *a, const cellpos *b) { return a->x == b->x && a->y == b->y && a->z == b->z; }
+int location_same(const location *a, const location *b) { return a->x == b->x && a->y == b->y && a->z == b->z; }
 
-int cell_step(const cellpos *from, int dir, cellpos *to)
+int location_step(const location *from, int dir, location *to)
 {
   *to = *from;
   if (dir < 0 || dir >= DIR_COUNT) return 0;
   to->x += step_x[dir];
   to->y += step_y[dir];
   to->z += step_z[dir];
-  return cell_valid(to);
+  return location_valid(to);
 }
 
 static const char *const dir_names[DIR_COUNT] = {
@@ -73,14 +73,14 @@ int dir_opposite(int dir)
   return dir >= 0 && dir < 8 ? (dir + 4) % 8 : dir;
 }
 
-unsigned cell_distance(const cellpos *a, const cellpos *b)
+unsigned location_distance(const location *a, const location *b)
 {
   double dx = (double)a->x - b->x, dy = (double)a->y - b->y;
   if (a->z != b->z) return LEVELS_APART;
   return (unsigned)floor(sqrt(dx * dx + dy * dy) + 0.5);
 }
 
-int cell_direction(const cellpos *a, const cellpos *b)
+int location_direction(const location *a, const location *b)
 {
   double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
   int octant;
@@ -99,31 +99,31 @@ static uint64_t chunk_key(int32_t cx, int32_t cy, int32_t cz)
          (uint64_t)(uint32_t)(cx + WORLD_XY_LIMIT);
 }
 
-unsigned chunk_index(const cellpos *p)
+unsigned chunk_index(const location *p)
 {
   return ((unsigned)p->y & (CHUNK_SIDE - 1u)) * CHUNK_SIDE + ((unsigned)p->x & (CHUNK_SIDE - 1u));
 }
 
-cellpos chunk_cell(const chunk *c, unsigned index)
+location chunk_location(const chunk *c, unsigned index)
 {
-  cellpos p;
+  location p;
   p.x = c->cx * CHUNK_SIDE + (int32_t)(index % CHUNK_SIDE);
   p.y = c->cy * CHUNK_SIDE + (int32_t)(index / CHUNK_SIDE);
   p.z = c->cz;
   return p;
 }
 
-chunk *chunk_loaded(const world *w, const cellpos *p)
+chunk *chunk_loaded(const world *w, const location *p)
 {
   return (chunk *)(void *)idmap_find(&w->chunks, chunk_key(chunk_of(p->x), chunk_of(p->y), p->z));
 }
 
-err chunk_get(world *w, const cellpos *p, chunk **out)
+err chunk_get(world *w, const location *p, chunk **out)
 {
   chunk *c;
   err e;
   *out = NULL;
-  if (!cell_valid(p)) return ERR_ARG;
+  if (!location_valid(p)) return ERR_ARG;
   c = chunk_loaded(w, p);
   if (!c) {
     if (world_tired(w, 100000)) return ERR_TIMEOUT;     /* it may be read from the disk */
@@ -149,34 +149,34 @@ void chunk_discard(world *w, chunk *c)
 {
   unsigned i;
   ASSERT(!c->pcs);
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) container_discard(w, c->at[i]);
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i]) container_discard(w, c->at[i]);
   idmap_remove(&w->chunks, &c->by_id);
   link_remove(&c->dirty);
   mem_free(c);
 }
 
-/* Cells -------------------------------------------------------------------- */
+/* Locations ---------------------------------------------------------------- */
 
-object *cell_terrain(world *w, const chunk *c, unsigned i) { return c->terrain[i] ? object_by_id(w, c->terrain[i]) : NULL; }
-object *cell_region(world *w, const chunk *c, unsigned i) { return c->region[i] ? object_by_id(w, c->region[i]) : NULL; }
+object *location_terrain(world *w, const chunk *c, unsigned i) { return c->terrain[i] ? object_by_id(w, c->terrain[i]) : NULL; }
+object *location_region(world *w, const chunk *c, unsigned i) { return c->region[i] ? object_by_id(w, c->region[i]) : NULL; }
 
-err cell_restore(world *w, chunk *ch, unsigned i, container **out)
+err location_restore(world *w, chunk *ch, unsigned i, container **out)
 {
-  cellpos p = chunk_cell(ch, i);
+  location p = chunk_location(ch, i);
   container *c = mem_zalloc(MEM_WORLD, sizeof *c);
   *out = c;
   if (!c) return ERR_NOMEM;
-  c->by_id.id = cell_id(ID_CELL, &p);
+  c->by_id.id = location_id(ID_LOCATION, &p);
   c->kind = CONT_LOCATION;
   c->home = ch;
-  c->cell = (uint16_t)i;
+  c->loc = (uint16_t)i;
   c->mask_epoch = w->mask_epoch;
   idmap_add(&w->containers, &c->by_id);
   ch->at[i] = c;
   return ERR_OK;
 }
 
-err cell_container(world *w, const cellpos *p, container **out)
+err location_container(world *w, const location *p, container **out)
 {
   chunk *ch;
   container *c;
@@ -188,7 +188,7 @@ err cell_container(world *w, const cellpos *p, container **out)
   if (!ch->at[i]) {
     /* Not a change to the world, so there is nothing to undo: an empty record
      * goes away by itself when the command ends. */
-    e = cell_restore(w, ch, i, &c);
+    e = location_restore(w, ch, i, &c);
     if (e != ERR_OK) return e;
     link_add(&w->touched, &c->touched);
   }
@@ -196,9 +196,9 @@ err cell_container(world *w, const cellpos *p, container **out)
   return ERR_OK;
 }
 
-typedef struct undo_cell { chunk *c; uint32_t index, old; int region; } undo_cell;
+typedef struct undo_location { chunk *c; uint32_t index, old; int region; } undo_location;
 
-static void count_cell(world *w, uint32_t object_id, int by)
+static void count_location(world *w, uint32_t object_id, int by)
 {
   object *o = object_id ? object_by_id(w, object_id) : NULL;
   if (!o) return;
@@ -206,24 +206,24 @@ static void count_cell(world *w, uint32_t object_id, int by)
   object_dirty(w, o);
 }
 
-static void put_cell(world *w, chunk *c, unsigned i, int region, uint32_t object_id)
+static void put_location(world *w, chunk *c, unsigned i, int region, uint32_t object_id)
 {
   uint32_t *at = region ? &c->region[i] : &c->terrain[i];
-  count_cell(w, *at, -1);
+  count_location(w, *at, -1);
   *at = object_id;
-  count_cell(w, object_id, 1);
+  count_location(w, object_id, 1);
 }
 
-static void cell_back(void *ctx, void *payload)
+static void location_back(void *ctx, void *payload)
 {
-  undo_cell *u = payload;
-  put_cell(ctx, u->c, u->index, u->region, u->old);
+  undo_location *u = payload;
+  put_location(ctx, u->c, u->index, u->region, u->old);
 }
 
-static err change_cell(world *w, chunk *c, unsigned i, int region, object *o)
+static err change_location(world *w, chunk *c, unsigned i, int region, object *o)
 {
-  static const undo_ops ops = { cell_back, NULL };
-  undo_cell *u;
+  static const undo_ops ops = { location_back, NULL };
+  undo_location *u;
   if (c->broken) return ERR_CORRUPT;
   if (o && !o->has_def) return ERR_NOT_FOUND;
   if (o && o->def.max_copies && o->ref_total >= o->def.max_copies) return ERR_FULL;
@@ -233,7 +233,7 @@ static err change_cell(world *w, chunk *c, unsigned i, int region, object *o)
   u->index = i;
   u->region = region;
   u->old = region ? c->region[i] : c->terrain[i];
-  put_cell(w, c, i, region, o ? (uint32_t)o->by_id.id : 0);
+  put_location(w, c, i, region, o ? (uint32_t)o->by_id.id : 0);
   chunk_dirty(w, c);
   return ERR_OK;
 }
@@ -258,7 +258,7 @@ static void terrain_ref_done(void *ctx, void *payload)
   mem_free(r);
 }
 
-err cell_set_terrain(world *w, const cellpos *p, object *o, vtable *mods)
+err location_set_terrain(world *w, const location *p, object *o, vtable *mods)
 {
   static const undo_ops ops = { terrain_ref_back, terrain_ref_done };
   chunk *c;
@@ -282,12 +282,12 @@ err cell_set_terrain(world *w, const cellpos *p, object *o, vtable *mods)
     r->in = NULL;
     link_add(&w->touched, &at->touched);
   }
-  e = change_cell(w, c, i, 0, o);
+  e = change_location(w, c, i, 0, o);
   if (e != ERR_OK || !o) return e;
   if (mods && mods->count > 0) {
     uint32_t k;
     ref *r;
-    e = cell_terrain_ref(w, p, &r);
+    e = location_terrain_ref(w, p, &r);
     for (k = 0; k < mods->count && e == ERR_OK; k++) {
       /* Set quietly: this is how it was made, not a change to it. */
       vtable *next;
@@ -299,16 +299,16 @@ err cell_set_terrain(world *w, const cellpos *p, object *o, vtable *mods)
   event_init(&ev);
   ev.activity = ACT_CREATE;
   ev.subject_kind = SUBJ_REF;
-  ev.subject = cell_id(ID_TERRAIN, p);
-  ev.origin = cell_id(ID_CELL, p);
+  ev.subject = location_id(ID_TERRAIN, p);
+  ev.origin = location_id(ID_LOCATION, p);
   return fact_push(w, &ev);
 }
 
-err cell_set_region(world *w, const cellpos *p, object *o)
+err location_set_region(world *w, const location *p, object *o)
 {
   chunk *c;
   err e = chunk_get(w, p, &c);
-  return e == ERR_OK ? change_cell(w, c, chunk_index(p), 1, o) : e;
+  return e == ERR_OK ? change_location(w, c, chunk_index(p), 1, o) : e;
 }
 
 /* Blocking ----------------------------------------------------------------- */
@@ -322,7 +322,7 @@ static unsigned ref_blocks(const ref *r)
   return b;
 }
 
-err cell_blocks(world *w, const cellpos *p, unsigned *blocks)
+err location_blocks(world *w, const location *p, unsigned *blocks)
 {
   chunk *c;
   container *at;
@@ -331,11 +331,11 @@ err cell_blocks(world *w, const cellpos *p, unsigned *blocks)
   unsigned i;
   err e;
   *blocks = BLOCKS_MOVE | BLOCKS_ACTIONS;
-  if (!cell_valid(p)) return ERR_OK;
+  if (!location_valid(p)) return ERR_OK;
   e = chunk_get(w, p, &c);
   if (e != ERR_OK) return e;
   i = chunk_index(p);
-  t = cell_terrain(w, c, i);
+  t = location_terrain(w, c, i);
   if (c->broken || !t || !t->has_def) return ERR_OK;       /* nothing is there to stand on */
   at = c->at[i];
   *blocks = at && at->terrain ? ref_blocks(at->terrain) : t->blocks;
@@ -346,21 +346,21 @@ err cell_blocks(world *w, const cellpos *p, unsigned *blocks)
   return ERR_OK;
 }
 
-err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok)
+err step_allowed(world *w, const location *from, int dir, location *to, int *ok)
 {
   unsigned b;
   err e;
   *ok = 0;
-  if (!cell_step(from, dir, to)) return ERR_OK;
-  e = cell_blocks(w, to, &b);
+  if (!location_step(from, dir, to)) return ERR_OK;
+  e = location_blocks(w, to, &b);
   if (e != ERR_OK || (b & BLOCKS_MOVE)) return e;
   if (dir < 8 && dir % 2 == 1) {                           /* no squeezing between two corners */
-    cellpos a, c;
+    location a, c;
     unsigned ba, bc;
-    (void)cell_step(from, (dir + 7) % 8, &a);
-    (void)cell_step(from, (dir + 1) % 8, &c);
-    e = cell_blocks(w, &a, &ba);
-    if (e == ERR_OK) e = cell_blocks(w, &c, &bc);
+    (void)location_step(from, (dir + 7) % 8, &a);
+    (void)location_step(from, (dir + 1) % 8, &c);
+    e = location_blocks(w, &a, &ba);
+    if (e == ERR_OK) e = location_blocks(w, &c, &bc);
     if (e != ERR_OK || ((ba & BLOCKS_MOVE) && (bc & BLOCKS_MOVE))) return e;
   }
   *ok = 1;
@@ -369,7 +369,7 @@ err step_allowed(world *w, const cellpos *from, int dir, cellpos *to, int *ok)
 
 /* Players ------------------------------------------------------------------ */
 
-typedef struct undo_pc { pc *p; chunk *home; cellpos at; uint64_t left_ms, shift; } undo_pc;
+typedef struct undo_pc { pc *p; chunk *home; location at; uint64_t left_ms, shift; } undo_pc;
 
 static void pc_link(world *w, pc *p, chunk *c)
 {
@@ -470,21 +470,21 @@ static void go_away(world *w, pc *p)
   pc_dirty(w, p);
 }
 
-static err pc_fact(world *w, uint32_t activity, const pc *p, const cellpos *at, uint32_t region)
+static err pc_fact(world *w, uint32_t activity, const pc *p, const location *at, uint32_t region)
 {
   event ev;
   event_init(&ev);
   ev.activity = activity;
   ev.subject_kind = SUBJ_CHARACTER;
   ev.subject = p->body->by_id.id;
-  ev.origin = cell_id(ID_CELL, at);
-  ev.region = region ? cell_id(ID_REGION, at) : 0;
+  ev.origin = location_id(ID_LOCATION, at);
+  ev.region = region ? location_id(ID_REGION, at) : 0;
   return fact_push(w, &ev);
 }
 
-static uint32_t region_at(const chunk *c, const cellpos *p) { return c ? c->region[chunk_index(p)] : 0; }
+static uint32_t region_at(const chunk *c, const location *p) { return c ? c->region[chunk_index(p)] : 0; }
 
-err pc_enter(world *w, pc *p, const cellpos *at)
+err pc_enter(world *w, pc *p, const location *at)
 {
   static const undo_ops ops = { pc_entered_back, NULL };
   undo_pc *u;
@@ -518,7 +518,7 @@ err pc_leave(world *w, pc *p)
 {
   static const undo_ops ops = { pc_left_back, NULL };
   undo_pc *u;
-  cellpos at = p->at;
+  location at = p->at;
   uint32_t region = region_at(p->home, &at);
   if (p->gone) return ERR_NOT_FOUND;
   u = undo_push(&w->log, &ops, sizeof *u);
@@ -544,16 +544,16 @@ void pc_remove(world *w, pc *p)
   go_away(w, p);
 }
 
-err pc_move(world *w, pc *p, const cellpos *to)
+err pc_move(world *w, pc *p, const location *to)
 {
   static const undo_ops ops = { pc_moved_back, NULL };
   undo_pc *u;
-  cellpos from = p->at;
+  location from = p->at;
   chunk *c;
   uint32_t left, entered;
   err e;
   if (p->gone) return ERR_NOT_FOUND;
-  if (cell_same(&from, to)) return ERR_OK;
+  if (location_same(&from, to)) return ERR_OK;
   e = chunk_get(w, to, &c);
   if (e != ERR_OK) return e;
   if (c->broken) return ERR_CORRUPT;

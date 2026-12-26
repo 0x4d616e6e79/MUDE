@@ -316,16 +316,16 @@ static void t_codec_depth(void)
 
 /* Undo --------------------------------------------------------------------- */
 
-typedef struct cell { int *at; int old; } cell;
+typedef struct loc { int *at; int old; } loc;
 static int commits;
-static void put_back(void *ctx, void *p) { cell *c = p; (void)ctx; *c->at = c->old; }
-static void count_commit(void *ctx, void *p) { cell *c = p; CHECK(ctx == &commits); CHECK(c->old == commits); commits++; }
+static void put_back(void *ctx, void *p) { loc *c = p; (void)ctx; *c->at = c->old; }
+static void count_commit(void *ctx, void *p) { loc *c = p; CHECK(ctx == &commits); CHECK(c->old == commits); commits++; }
 static const undo_ops set_ops = { put_back, NULL };
 static const undo_ops commit_ops = { NULL, count_commit };
 
 static err set(undo *u, int *at, int v)
 {
-  cell *c = undo_push(u, &set_ops, sizeof *c);
+  loc *c = undo_push(u, &set_ops, sizeof *c);
   if (!c) return ERR_NOMEM;
   c->at = at;
   c->old = *at;
@@ -352,7 +352,7 @@ static void t_undo_nesting(void)
   CHECK(x == 1 && y == 1);
   a = undo_begin(&u);
   for (i = 0; i < 5000; i++) {
-    cell *c = undo_push(&u, &commit_ops, sizeof *c);
+    loc *c = undo_push(&u, &commit_ops, sizeof *c);
     if (!c) { CHECK(test_sweeping()); break; }
     c->old = i;
   }
@@ -366,23 +366,23 @@ static void t_undo_random(void)
 {
   undo u;
   undo_mark marks[12];
-  static int cells[64], saved[12][64];
+  static int locs[64], saved[12][64];
   int depth = 0, i;
   CHECK_OK(undo_init(&u, NULL));
   for (i = 0; i < 200000; i++) {
     uint64_t r = test_below(100);
     if (depth == 0 || (r < 5 && depth < 12)) {
-      memcpy(saved[depth], cells, sizeof cells);
+      memcpy(saved[depth], locs, sizeof locs);
       marks[depth++] = undo_begin(&u);
     } else if (r < 8) {
       undo_rollback(&u, marks[--depth]);
-      CHECK(memcmp(saved[depth], cells, sizeof cells) == 0);
+      CHECK(memcmp(saved[depth], locs, sizeof locs) == 0);
     } else if (r < 11) undo_commit(&u, marks[--depth]);
-    else CHECK_OK(set(&u, &cells[test_below(64)], (int)test_below(1000)));
+    else CHECK_OK(set(&u, &locs[test_below(64)], (int)test_below(1000)));
   }
   if (depth > 0) {                                         /* or the last thing was the commit of everything */
     while (depth > 0) undo_rollback(&u, marks[--depth]);
-    CHECK(memcmp(saved[0], cells, sizeof cells) == 0);
+    CHECK(memcmp(saved[0], locs, sizeof locs) == 0);
   }
   undo_free(&u);
 }

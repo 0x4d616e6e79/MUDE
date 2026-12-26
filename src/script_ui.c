@@ -749,7 +749,7 @@ void build_compass(lua_State *L, int arg, const viewer *v)
   if (lua_isnoneornil(L, arg)) {
     world *w = need_world(L);
     const container *c = v->self ? world_container(w, v->self) : NULL;
-    cellpos at, to;
+    location at, to;
     int ok;
     if (!c) luaL_error(L, "compass needs a list of directions here, such as { \"north\", \"up\" }");
     if (!container_where(c, &at)) luaL_error(L, "this character is not on the map");
@@ -859,8 +859,8 @@ void build_checklist(lua_State *L, int arg, const viewer *v)
 
 #define MAP_MARKS_MAX 1000
 
-/* The value at the top as a cell of the map; it stays there. */
-static void need_cell_of(lua_State *L, const char *key, cellpos *at)
+/* The value at the top as a location of the map; it stays there. */
+static void need_location_of(lua_State *L, const char *key, location *at)
 {
   const proxy *p = to_proxy(L, -1);
   need_option(L, p && (p->kind == P_LOCATION || p->kind == P_CHARACTER || p->kind == P_REF), key, "a location, a character or a reference");
@@ -887,10 +887,10 @@ static void read_map_marks(lua_State *L, int opts, map_opts *o, keeper *k)
     v[i].glyph.n = 1;
     v[i].color.p = "bright_yellow";
     v[i].color.n = 13;
-    if (!is_table) { need_cell_of(L, "a mark", &v[i].at); lua_settop(L, top); continue; }
+    if (!is_table) { need_location_of(L, "a mark", &v[i].at); lua_settop(L, top); continue; }
     only_options(L, top + 1, names, "a mark");
     (void)lua_getfield(L, top + 1, "at");
-    need_cell_of(L, "at", &v[i].at);
+    need_location_of(L, "at", &v[i].at);
     if (lua_getfield(L, top + 1, "glyph") != LUA_TNIL) v[i].glyph = keep_glyph(L, k, 1); else lua_pop(L, 1);
     if (lua_getfield(L, top + 1, "color") != LUA_TNIL) v[i].color = keep_style(L, k); else lua_pop(L, 1);
     (void)lua_getfield(L, top + 1, "name");
@@ -902,23 +902,23 @@ static void read_map_marks(lua_State *L, int opts, map_opts *o, keeper *k)
   o->mark_count = n;
 }
 
-/* cells = a list of locations: only these, whether they can be seen or not. */
-static void read_map_cells(lua_State *L, int opts, map_opts *o)
+/* locations = a list of locations: only these, whether they can be seen or not. */
+static void read_map_locations(lua_State *L, int opts, map_opts *o)
 {
   int list;
   size_t i, n, side = 2u * (size_t)o->radius + 1;
   unsigned char *only;
-  if (lua_getfield(L, opts, "cells") == LUA_TNIL) return;
-  need_option(L, lua_istable(L, -1), "cells", "a list of locations");
+  if (lua_getfield(L, opts, "locations") == LUA_TNIL) return;
+  need_option(L, lua_istable(L, -1), "locations", "a list of locations");
   list = lua_gettop(L);
-  n = need_list(L, list, CELLS_MAX, "cells");
+  n = need_list(L, list, CELLS_MAX, "locations");
   only = list_of(L, side * side, 1);
   luaL_checkstack(L, 10, NULL);
   for (i = 0; i < n; i++) {
-    cellpos at;
+    location at;
     lua_Integer x, y;
     (void)lua_geti(L, list, (lua_Integer)i + 1);
-    need_cell_of(L, "a cell", &at);
+    need_location_of(L, "everything in locations", &at);
     lua_pop(L, 1);
     (void)script_work(script_of(L), 300);
     x = (lua_Integer)at.x - o->at.x + o->radius;
@@ -930,8 +930,8 @@ static void read_map_cells(lua_State *L, int opts, map_opts *o)
 
 static void build_map(lua_State *L, int opts, const viewer *v, int small)
 {
-  static const char *const names[] = { "distance", "at", "marks", "sight", "cells", "title", "border", "color", "pixels", NULL };
-  static const char *const fewer[] = { "distance", "at", "marks", "sight", "cells", "title", "border", "color", NULL };
+  static const char *const names[] = { "distance", "at", "marks", "sight", "locations", "title", "border", "color", "pixels", NULL };
+  static const char *const fewer[] = { "distance", "at", "marks", "sight", "locations", "title", "border", "color", NULL };
   script *s = script_of(L);
   world *w = need_world(L);
   int words = v->caps.reader || v->caps.no_map;
@@ -952,7 +952,7 @@ static void build_map(lua_State *L, int opts, const viewer *v, int small)
     const container *c = v->self ? world_container(w, v->self) : NULL;     /* only now: the options may have deleted it */
     if (!c) luaL_error(L, "%s needs at = a location here", small ? "minimap" : "draw_map");
     if (!container_where(c, &o.at)) luaL_error(L, "this character is not on the map");
-  } else need_cell_of(L, "at", &o.at);
+  } else need_location_of(L, "at", &o.at);
   if (lua_istable(L, opts)) {
     if (lua_getfield(L, opts, "distance") != LUA_TNIL) {
       int whole;
@@ -966,7 +966,7 @@ static void build_map(lua_State *L, int opts, const viewer *v, int small)
   if (radius > s->cfg->v[CFG_ACT_DISTANCE_MAX]) radius = (lua_Integer)s->cfg->v[CFG_ACT_DISTANCE_MAX];
   o.radius = (unsigned)radius;
   if (!words && o.radius > map_fits(&v->caps, &o, a.border != BORDER_NONE)) o.radius = map_fits(&v->caps, &o, a.border != BORDER_NONE);
-  if (lua_istable(L, opts)) { read_map_marks(L, opts, &o, &k); read_map_cells(L, opts, &o); }
+  if (lua_istable(L, opts)) { read_map_marks(L, opts, &o, &k); read_map_locations(L, opts, &o); }
   e = words ? map_describe(w, &o, canvas(L)) : map_draw(w, &o, v->caps.utf8, canvas(L));
   if (e != ERR_OK) raise_err(L, e, "cannot draw the map");
   push_framed(L, &a, &as);

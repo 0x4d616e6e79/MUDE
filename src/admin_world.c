@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* The world: cells, references, objects, maps and chunks. */
+/* The world: locations, references, objects, maps and chunks. */
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -79,13 +79,13 @@ void add_contents(buffer *out, const world *w, const container *c)
 static void add_owner(buffer *out, const container *c)
 {
   const container *root = container_root(c);
-  cellpos at;
+  location at;
   if (c->owner) { buf_add_z(out, "in "); add_ref(out, c->owner); buf_add_z(out, ", "); }
   if (root->player) { buf_addf(out, "carried by %s, ", root->player->name->data); }
   if (container_where(c, &at)) { buf_add_z(out, "at "); add_place(out, &at); } else buf_add_z(out, "nowhere on the map");
 }
 
-/* Cells -------------------------------------------------------------------- */
+/* Locations ---------------------------------------------------------------- */
 
 static err prepare_place(op *o) { return word_place(o, 0, &o->at); }
 
@@ -99,25 +99,25 @@ static void run_look(op *o)
   unsigned i, blocks;
   buffer b;
   err e = chunk_get(w, &o->at, &c);
-  if (e == ERR_OK) e = cell_blocks(w, &o->at, &blocks);
+  if (e == ERR_OK) e = location_blocks(w, &o->at, &blocks);
   if (e != ERR_OK) { op_end(o, e); return; }
   i = chunk_index(&o->at);
   at = c->at[i];
-  t = cell_terrain(w, c, i);
-  region = cell_region(w, c, i);
+  t = location_terrain(w, c, i);
+  region = location_region(w, c, i);
   buf_init(&b, MEM_GENERAL, 0);
   buf_add_z(&b, "Place\t");
   add_place(&b, &o->at);
   if (c->broken) buf_add_z(&b, " {bold red}this chunk cannot be read{/}");
   buf_add_z(&b, "\nTerrain\t");
   if (at && at->terrain) add_ref(&b, at->terrain);
-  else if (t) buf_addf(&b, "{cyan}#%lu{/} %s", UL(cell_id(ID_TERRAIN, &o->at)), t->name->data);
+  else if (t) buf_addf(&b, "{cyan}#%lu{/} %s", UL(location_id(ID_TERRAIN, &o->at)), t->name->data);
   else buf_add_z(&b, "none");
   buf_add_c(&b, '\n');
   buf_addf(&b, "Region\t%s\n", region ? region->name->data : "none");
   buf_addf(&b, "Blocks\t%s%s%s\n", blocks & BLOCKS_MOVE ? "movement" : "", blocks == (BLOCKS_MOVE | BLOCKS_ACTIONS) ? " and " : blocks ? "" : "nothing", blocks & BLOCKS_ACTIONS ? "actions" : "");
   buf_add_z(&b, "Characters\t");
-  for (p = c->pcs, i = 0; p; p = p->next) if (cell_same(&p->at, &o->at)) buf_addf(&b, "%s%s #%lu", i++ ? ", " : "", p->name->data, UL(p->by_id.id));
+  for (p = c->pcs, i = 0; p; p = p->next) if (location_same(&p->at, &o->at)) buf_addf(&b, "%s%s #%lu", i++ ? ", " : "", p->name->data, UL(p->by_id.id));
   buf_add_z(&b, i ? "\n" : "none\n");
   if (buf_err(&b) == ERR_OK) add_table(o, NULL, b.data, b.len);
   buf_free(&b);
@@ -126,7 +126,7 @@ static void run_look(op *o)
   op_end(o, ERR_OK);
 }
 
-static err prepare_cell(op *o)
+static err prepare_location(op *o)
 {
   object *thing;
   err e = word_object(o, 0, &thing);
@@ -137,8 +137,8 @@ static err prepare_cell(op *o)
   return ERR_OK;
 }
 
-static err set_terrain(void *ctx) { op *o = ctx; return cell_set_terrain(o->a->w, &o->at, object_by_id(o->a->w, o->object), NULL); }
-static err set_region(void *ctx) { op *o = ctx; return cell_set_region(o->a->w, &o->at, object_by_id(o->a->w, o->object)); }
+static err set_terrain(void *ctx) { op *o = ctx; return location_set_terrain(o->a->w, &o->at, object_by_id(o->a->w, o->object), NULL); }
+static err set_region(void *ctx) { op *o = ctx; return location_set_region(o->a->w, &o->at, object_by_id(o->a->w, o->object)); }
 static void run_terrain(op *o) { op_world(o, 0, set_terrain); }
 static void run_region(op *o) { op_world(o, 0, set_region); }
 
@@ -290,7 +290,7 @@ static err set_value(void *ctx)
   str *key;
   ref *r;
   err e = world_view(w, o->id, &v);
-  if (e == ERR_OK && !v.r) e = cell_terrain_ref(w, &v.at, &v.r);
+  if (e == ERR_OK && !v.r) e = location_terrain_ref(w, &v.at, &v.r);
   if (e == ERR_OK && o->words > 2) e = read_value(o, 2, &x);
   if (e != ERR_OK) return e;
   key = str_new(o->word[1].p, o->word[1].n);
@@ -309,7 +309,7 @@ static err thing(op *o, size_t i, view *v)
 {
   err e = word_ref(o, i, &o->id);
   if (e == ERR_OK) e = world_view(o->a->w, o->id, v);
-  if (e == ERR_OK && (!v->r || v->r->terrain)) e = op_say(o, ERR_ARG, "That is a part of a cell. Use @terrain set or @region set.");
+  if (e == ERR_OK && (!v->r || v->r->terrain)) e = op_say(o, ERR_ARG, "That is a part of a location. Use @terrain set or @region set.");
   if (e == ERR_OK && o->id == WORLD_DATA_REF) e = op_say(o, ERR_DENIED, "That holds what the scripts remember. It stays where it is.");
   return e;
 }
@@ -329,7 +329,7 @@ static err move_ref(void *ctx)
   container *to = NULL;
   err e = r ? ERR_OK : ERR_NOT_FOUND;
   if (e == ERR_OK && o->c.id) { const pc *p = world_pc(w, o->c.id); if (p) to = p->body; else e = ERR_NOT_FOUND; }
-  else if (e == ERR_OK) e = cell_container(w, &o->at, &to);
+  else if (e == ERR_OK) e = location_container(w, &o->at, &to);
   return e == ERR_OK ? ref_move(w, r, to) : e;
 }
 
@@ -380,7 +380,7 @@ static err spawn(void *ctx)
   object *what = object_by_id(w, o->object);
   container *c;
   ref *r;
-  err e = what ? cell_container(w, &o->at, &c) : ERR_NOT_FOUND;
+  err e = what ? location_container(w, &o->at, &c) : ERR_NOT_FOUND;
   if (e == ERR_OK) e = ref_create(w, c, what, NULL, (uint64_t)o->number, &r);
   return e;
 }
@@ -441,7 +441,7 @@ static void show_object(op *o)
     const listener *l = &x->def.listeners[i];
     const str *a = activity_name(w, l->activity);
     buf_addf(&b, "Listener\t%s, ", a ? a->data : "?");
-    if (l->scope == SCOPE_CELLS) buf_addf(&b, l->cells == 1 ? "within %u cell" : "within %u cells", l->cells);
+    if (l->scope == SCOPE_WITHIN) buf_addf(&b, l->within == 1 ? "within %u location" : "within %u locations", l->within);
     else buf_add_z(&b, scopes[l->scope < 3 ? l->scope : 0]);
     buf_addf(&b, "%s\n", actors[l->actor < 3 ? l->actor : 0]);
   }
@@ -454,7 +454,7 @@ static void find_object(op *o)
 {
   const world *w = o->a->w;
   const idnode *n = NULL;
-  uint64_t copies = 0, cells = 0;
+  uint64_t copies = 0, locs = 0;
   unsigned shown = 0;
   while ((n = idmap_next(&w->refs, n)) != NULL) {
     const ref *r = (const ref *)(const void *)n;
@@ -469,21 +469,21 @@ static void find_object(op *o)
   while ((n = idmap_next(&w->chunks, n)) != NULL) {
     const chunk *c = (const chunk *)(const void *)n;
     unsigned i;
-    for (i = 0; i < CHUNK_CELLS; i++) if (c->terrain[i] == o->object || c->region[i] == o->object) cells++;
+    for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->terrain[i] == o->object || c->region[i] == o->object) locs++;
   }
   if (shown > 200) (void)op_say(o, ERR_OK, "and %u more.", shown - 200);
-  (void)op_say(o, ERR_OK, "Loaded: %lu copies, and %lu cells of terrain or region. In the whole world: %lu.", UL(copies), UL(cells),
+  (void)op_say(o, ERR_OK, "Loaded: %lu copies, and %lu locations of terrain or region. In the whole world: %lu.", UL(copies), UL(locs),
                UL(object_by_id(w, o->object) ? object_by_id(w, o->object)->ref_total : 0));
   op_end(o, ERR_OK);
 }
 
-/* Only what lies in a cell itself. Nothing is said about what a character carries. */
+/* Only what lies in a location itself. Nothing is said about what a character carries. */
 static uint64_t copies_in(const chunk *c, uint32_t object_id)
 {
   uint64_t n = 0;
   const ref *r;
   unsigned i;
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) for (r = c->at[i]->first; r; r = r->next) if (r->obj->by_id.id == object_id) n += r->count;
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i]) for (r = c->at[i]->first; r; r = r->next) if (r->obj->by_id.id == object_id) n += r->count;
   return n;
 }
 
@@ -491,7 +491,7 @@ static err prepare_clear(op *o)
 {
   object *what;
   chunk *c;
-  cellpos low, high;
+  location low, high;
   uint64_t n;
   err e = word_object(o, 0, &what);
   if (e == ERR_OK) e = word_place(o, 1, &o->at);
@@ -501,9 +501,9 @@ static err prepare_clear(op *o)
   if (e != ERR_OK) return op_place_fails(o, e);
   o->object = (uint32_t)what->by_id.id;
   n = copies_in(c, o->object);
-  if (n == 0) return op_say(o, ERR_NOT_FOUND, "There is no %s in the cells of that chunk.", what->name->data);
-  low = chunk_cell(c, 0);
-  high = chunk_cell(c, CHUNK_CELLS - 1);
+  if (n == 0) return op_say(o, ERR_NOT_FOUND, "There is no %s in the locations of that chunk.", what->name->data);
+  low = chunk_location(c, 0);
+  high = chunk_location(c, CHUNK_LOCATIONS - 1);
   buf_addf(&o->effect, "This is deleted, with everything in it: %lu of %s, from ", UL(n), what->name->data);
   add_place(&o->effect, &low);
   buf_add_z(&o->effect, " to ");
@@ -516,7 +516,7 @@ static err prepare_clear(op *o)
  * for the undo log, nor for those who hear of it, nor for those who wait. */
 typedef struct clearing { op *o; uint64_t copies, stay; unsigned most, done, untold; } clearing;
 
-static err clear_cells(clearing *k)
+static err clear_locations(clearing *k)
 {
   op *o = k->o;
   world *w = o->a->w;
@@ -525,7 +525,7 @@ static err clear_cells(clearing *k)
   chunk *c;
   unsigned i;
   err e = chunk_get(w, &o->at, &c);
-  for (i = 0; i < CHUNK_CELLS && e == ERR_OK; i++) {
+  for (i = 0; i < CHUNK_LOCATIONS && e == ERR_OK; i++) {
     ref *r, *next;
     for (r = c->at[i] ? c->at[i]->first : NULL; r && e == ERR_OK; r = next) {
       uint32_t count = r->count;
@@ -550,7 +550,7 @@ static err clear_some(void *ctx)
   k->copies = k->stay = k->done = 0;
   w->untold = 0;
   w->clearing = 1;
-  e = clear_cells(k);
+  e = clear_locations(k);
   w->clearing = 0;
   k->untold = w->untold;
   return e;
@@ -679,7 +679,7 @@ static void measure(const chunk *c, unsigned *used, unsigned long *refs)
   unsigned i;
   *used = 0;
   *refs = 0;
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) { ++*used; *refs += c->at[i]->refs; }
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i]) { ++*used; *refs += c->at[i]->refs; }
 }
 
 static void add_chunk(buffer *b, const world *w, const chunk *c)
@@ -694,7 +694,7 @@ static void add_chunk(buffer *b, const world *w, const chunk *c)
   buf_addf(b, "\t%s%s\n", c->broken ? "{bold red}cannot be read{/}" : c->stored ? "" : "new", c->dirty.next ? " to be saved" : "");
 }
 
-#define CHUNK_HEAD "Chunk\tCells with things\tReferences\tCharacters\tIdle\tState"
+#define CHUNK_HEAD "Chunk\tLocations with things\tReferences\tCharacters\tIdle\tState"
 
 static void list_chunks(op *o)
 {
@@ -711,43 +711,43 @@ static void list_chunks(op *o)
 static void show_chunk(op *o)
 {
   const chunk *c = chunk_loaded(o->a->w, &o->at);
-  unsigned char shown[CHUNK_CELLS];
-  cellpos low, high;
+  unsigned char shown[CHUNK_LOCATIONS];
+  location low, high;
   buffer b;
   unsigned i, k;
-  if (!c) { op_end(o, op_say(o, ERR_NOT_FOUND, "The chunk with that cell is not loaded.")); return; }
+  if (!c) { op_end(o, op_say(o, ERR_NOT_FOUND, "The chunk with that location is not loaded.")); return; }
   memset(shown, 0, sizeof shown);
   buf_init(&b, MEM_GENERAL, 0);
   add_chunk(&b, o->a->w, c);
   add_table(o, CHUNK_HEAD, b.data, b.len);
   buf_clear(&b);
-  low = chunk_cell(c, 0);
-  high = chunk_cell(c, CHUNK_CELLS - 1);
-  buf_add_z(&o->out, "Cells ");
+  low = chunk_location(c, 0);
+  high = chunk_location(c, CHUNK_LOCATIONS - 1);
+  buf_add_z(&o->out, "Locations ");
   add_place(&o->out, &low);
   buf_add_z(&o->out, " to ");
   add_place(&o->out, &high);
   buf_add_c(&o->out, '\n');
-  for (k = 0; k < 10; k++) {                              /* the fullest cells */
-    cellpos at;
-    unsigned best = CHUNK_CELLS;
-    for (i = 0; i < CHUNK_CELLS; i++) {
+  for (k = 0; k < 10; k++) {                              /* the fullest locations */
+    location at;
+    unsigned best = CHUNK_LOCATIONS;
+    for (i = 0; i < CHUNK_LOCATIONS; i++) {
       if (!c->at[i] || !c->at[i]->refs || shown[i]) continue;
-      if (best == CHUNK_CELLS || c->at[i]->refs > c->at[best]->refs) best = i;
+      if (best == CHUNK_LOCATIONS || c->at[i]->refs > c->at[best]->refs) best = i;
     }
-    if (best == CHUNK_CELLS) break;
+    if (best == CHUNK_LOCATIONS) break;
     shown[best] = 1;
-    at = chunk_cell(c, best);
+    at = chunk_location(c, best);
     add_place(&b, &at);
     buf_addf(&b, "\t%lu\n", UL(c->at[best]->refs));
   }
-  add_table(o, "Fullest cells\tReferences", b.data, b.len);
+  add_table(o, "Fullest locations\tReferences", b.data, b.len);
   buf_free(&b);
   op_end(o, ERR_OK);
 }
 
 const admin_command world_commands[] = {
-  { "look", NULL, A_VIEW, 0, 3, "[here|x y z]", "Everything about a cell, with the number of every reference.", "@look 98 38 0", prepare_place, run_look },
+  { "look", NULL, A_VIEW, 0, 3, "[here|x y z]", "Everything about a location, with the number of every reference.", "@look 98 38 0", prepare_place, run_look },
   { "goto", NULL, A_PLAY, 1, 3, "<char|x y z>", "Moves you there.", "@goto Bob", prepare_goto, run_goto },
   { "summon", NULL, A_PLAY, 1, 1, "<char>", "Brings a character to you.", "@summon Bob", prepare_summon, run_summon },
   { "ref", "show", A_VIEW, 1, 1, "<ref>", "Everything about one reference.", "@ref show #1234", prepare_ref, show_ref },
@@ -759,14 +759,14 @@ const admin_command world_commands[] = {
   { "object", "list", A_VIEW, 0, 1, "[part of a name]", "The objects and how many copies there are.", "@object list door", NULL, list_objects },
   { "object", "show", A_VIEW, 1, 1, "<object>", "Values, tags, limits and listeners.", "@object show goblin", prepare_object, show_object },
   { "object", "find", A_VIEW, 1, 1, "<object>", "Where its loaded copies are.", "@object find goblin", prepare_object, find_object },
-  { "object", "clear", A_ASK, 1, 4, "<object> [here|x y z]", "Deletes the copies that lie in the cells of that chunk, with everything in them.", "@object clear goblin 98 38 0", prepare_clear, run_clear },
+  { "object", "clear", A_ASK, 1, 4, "<object> [here|x y z]", "Deletes the copies that lie in the locations of that chunk, with everything in them.", "@object clear goblin 98 38 0", prepare_clear, run_clear },
   { "object", "delete", A_ASK | A_PASS, 1, 1, "<object>", "Forgets an object that nobody uses and whose script is gone.", NULL, prepare_object_delete, run_object_delete },
-  { "terrain", "set", 0, 1, 4, "<object> [x y z]", "Changes the terrain of a cell.", "@terrain set plank_floor 98 38 0", prepare_cell, run_terrain },
-  { "region", "set", 0, 1, 4, "<object> [x y z]", "Changes the region of a cell.", "@region set the_docks", prepare_cell, run_region },
+  { "terrain", "set", 0, 1, 4, "<object> [x y z]", "Changes the terrain of a location.", "@terrain set plank_floor 98 38 0", prepare_location, run_terrain },
+  { "region", "set", 0, 1, 4, "<object> [x y z]", "Changes the region of a location.", "@region set the_docks", prepare_location, run_region },
   { "map", "list", A_VIEW, 0, 0, "", "The maps that can be imported.", NULL, NULL, list_maps },
   { "map", "check", A_VIEW, 1, 1, "<map>", "Tells what an import would change.", "@map check harbor", NULL, check_map },
   { "map", "import", A_ASK, 1, 1, "<map>", "Imports it. What was placed before is not placed again.", "@map import harbor", prepare_import, import_map },
   { "chunk", "list", A_VIEW, 0, 0, "", "The loaded chunks.", NULL, NULL, list_chunks },
-  { "chunk", "show", A_VIEW, 0, 3, "[x y z]", "The chunk of a cell, and its fullest cells.", "@chunk show 98 38 0", prepare_place, show_chunk },
+  { "chunk", "show", A_VIEW, 0, 3, "[x y z]", "The chunk of a location, and its fullest locations.", "@chunk show 98 38 0", prepare_place, show_chunk },
   { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 };

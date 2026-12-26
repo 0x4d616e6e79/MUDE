@@ -144,7 +144,7 @@ err character_make(characters *cs, const character_plan *plan, character **out)
 /* Coming and going --------------------------------------------------------- */
 
 /* What is wrong with a row of READ_CHARACTER_BY_ID, or NULL. */
-static const char *row_problem(const db_rows *q, cellpos *at)
+static const char *row_problem(const db_rows *q, location *at)
 {
   size_t n;
   const char *name = db_text(q, 7, &n);
@@ -157,7 +157,7 @@ static const char *row_problem(const db_rows *q, cellpos *at)
   if (!player_name_valid(name, n)) return "has a name that is not possible";
   if (!db_int(q, 8)) return "has no account, or a container that is not its own";
   for (i = 0; i < 3; i++) if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) return "is outside of the world";
-  return cell_valid(at) ? NULL : "is outside of the world";
+  return location_valid(at) ? NULL : "is outside of the world";
 }
 
 err character_check(db_conn *c, buffer *report)
@@ -170,7 +170,7 @@ err character_check(db_conn *c, buffer *report)
   (void)strcpy(f.where, "characters");
   db_ask(&q, c, READ_ALL_CHARACTERS);
   while ((e = db_next(&q)) == ERR_OK) {
-    cellpos at;
+    location at;
     const char *what = row_problem(&q, &at);
     if (what) found_wrong(&f, what, (uint64_t)db_int(&q, 0));
   }
@@ -221,7 +221,7 @@ typedef struct going { world *w; pc *p; } going;
 static err enter(void *ctx)
 {
   going *g = ctx;
-  cellpos at = g->p->at;
+  location at = g->p->at;
   g->w->actor = g->p->by_id.id;
   return pc_enter(g->w, g->p, &at);
 }
@@ -365,7 +365,7 @@ void character_give_to(characters *cs, character *c, uint64_t account_id)
   pc_dirty(cs->w, &c->p);
 }
 
-void character_put_at(characters *cs, character *c, const cellpos *at)
+void character_put_at(characters *cs, character *c, const location *at)
 {
   ASSERT(c->p.gone);
   c->p.at = *at;

@@ -138,24 +138,24 @@ Rules:
 1. Reads fall through: `sword.damage` is the copy's modifier if it has one, otherwise the object's value.
 2. Plain writes go to the copy. `sword.durability = 9` changes one sword. `sword.base.damage = 12` changes every sword until the object's script is next loaded.
 3. Copies stack. A reference has a `count`. Writing a modifier to a stack first splits off one copy with a new ID. References with the same object and identical modifiers merge when they meet in a container, unless they own a container, have a timer, came from a spawner or have spawned something. Merging happens when the outermost command commits, never while a script is running, so a script never sees a copy it holds disappear into a stack.
-4. Reference and container IDs are 64-bit and never reused. A stale ID is simply not found. IDs with either of the top two bits set are not allocated: they name a map cell directly (its location, its terrain or its region), so a bare cell needs no record.
+4. Reference and container IDs are 64-bit and never reused. A stale ID is simply not found. IDs with either of the top two bits set are not allocated: they name a location on the map directly (the location itself, its terrain or its region), so a bare location needs no record.
 5. Deleting a reference deletes the container it owns and everything in it.
-6. An object can be deleted only when no reference to it exists anywhere, loaded or not (`ref_total` is zero). A cell whose terrain or region is the object counts as a copy.
+6. An object can be deleted only when no reference to it exists anywhere, loaded or not (`ref_total` is zero). A location whose terrain or region is the object counts as a copy.
 7. An object can set `max_copies`. Creating one more fails.
 
 ### 5.2 Containers
 
-There are exactly two kinds, and every reference is in exactly one container.
+There are exactly two kinds of container, characters and locations. Both hold objects, and every reference is in exactly one container.
 
 | Kind | Holds | Belongs to |
 | --- | --- | --- |
 | Character | Stats, skills, afflictions, inventory | A player character, or an NPC reference |
-| Location | Items, NPCs, spawners, doors | A map cell, or a chest, bag or corpse reference (off the map) |
+| Location | Items, NPCs, spawners, doors | A place on the map, or a chest, bag or corpse reference (off the map) |
 
 1. Stats are objects too. A character's strength is a reference to the shared `strength` object with the modifier `value = 14`.
 2. An NPC is a reference in a location that owns a character container. A chest is a reference that owns a location container.
 3. Players use the same character container as NPCs. Only a player's is linked to an account.
-4. Player characters are not references and are never listed in a location. A separate index maps cells to the characters standing there.
+4. Player characters are not references and are never listed among the things in a location. A separate index says which characters stand where.
 5. Moving a reference is one operation, so a copy can never be in two containers or in none. It emits `leave` in the old container and `enter` in the new one.
 6. The core must refuse to put a container inside itself, or to nest deeper than `obj.nest_max`.
 7. Containers support a fixed set of queries: by tag, by object, by reference ID, by value, and iterate.
@@ -208,7 +208,7 @@ typedef struct container {
   uint8_t is_dirty;
   uint32_t version;            /* for migrate() */
   uint64_t owner_ref;          /* NPC or chest that owns it, 0 if none */
-  int32_t x, y, z;             /* map cells only */
+  int32_t x, y, z;             /* only on the map */
   uint64_t tag_mask;           /* union of tags inside, to skip fast */
   uint64_t activity_mask;      /* activity names heard inside, hashed to 64 bits */
   reference *first;
@@ -229,13 +229,13 @@ The core has no built-in effects. `act` returns whether the request was allowed,
 | Property | Meaning |
 | --- | --- |
 | `action` | The name |
-| `distance` | How far it spreads, in cells. 0 is the character's own cell, and the default |
+| `distance` | How far it spreads, in locations. 0 is the character's own location, and the default |
 | `direction` | One of eight compass directions, `up`, `down`, or `all` |
 | `filter` | Tags; an object must have at least one to be reached |
 | `target` | Optional: one reference or character. Replaces distance, direction and filter |
 | `data` | Optional: any value (section 5.3). Listeners read it as `event.data` |
 
-Area actions spread by symmetric shadowcasting out to `distance`. The distance between two cells is Euclidean, rounded to the nearest whole cell, so all eight neighbors are at distance 1. A direction limits this to a cone of `act.cone_degrees`. A cell that blocks actions is itself reached, but nothing behind it is. A directional action does not reach the character's own cell. `up` and `down` reach only the cell directly above or below.
+Area actions spread by symmetric shadowcasting out to `distance`. The distance between two locations is Euclidean, rounded to a whole number, so all eight neighbors are at distance 1. A direction limits this to a cone of `act.cone_degrees`. A location that blocks actions is itself reached, but nothing behind it is. A directional action does not reach the character's own location. `up` and `down` reach only the location directly above or below.
 
 Area actions reach references in locations. They do not reach carried items. A targeted action reaches the target and, if the target is or owns a character container, the references inside it, so armor can react to an attack.
 
@@ -246,7 +246,7 @@ A listener belongs to the shared object, so every copy listens the same way. Its
 | Field | Values | Default |
 | --- | --- | --- |
 | `activity` | A request or fact name | Required |
-| `scope` | `self`, `here`, `reach`, or a number of cells | `reach` |
+| `scope` | `self`, `here`, `reach`, or a number of locations | `reach` |
 | `actor` | `pc`, `npc`, `any` | `any` |
 | `actor_tag` | The actor must hold an object with this tag | None |
 | `handler` | Function name in the same file | Required |
@@ -256,14 +256,14 @@ A listener belongs to the shared object, so every copy listens the same way. Its
 | `self` | Activity about this reference: its timer, its creation, a change to its values |
 | `here` | Activity that takes place in the container this reference is in |
 | `reach` | Any activity that reaches this reference |
-| A number | Activity that reaches it and began within that many cells |
+| A number | Activity that reaches it and began within that many locations |
 
 Activity inside an owned container also reaches the owner, as `self`. A chest hears a coin dropped into it, and a goblin hears the timer of the poison it carries. A handler that cares which one it was compares `event.subject` with `self`. This is about facts: a request with a target reaches what section 6.1 says and nothing else, so a command that takes something out of a chest asks the chest too.
 
 ### 6.3 Processing order
 
 1. Build the event. Facts have distance 0 unless the script gives one.
-2. Find the cells or containers it reaches, and skip any whose `activity_mask` lacks this activity.
+2. Find the containers it reaches, and skip any whose `activity_mask` lacks this activity.
 3. Collect every match before running any handler. Order by distance, then reference ID. Whoever is reached in two ways, such as the owner of a container that an activity starts in and also passes, hears it once.
 4. Run each handler in protected mode inside its own undo mark. Skip references that no longer exist.
 5. If a handler fails, roll back its changes, log the error, and continue. If the activity is a request, a failed handler also cancels it, so a broken lock stays locked.
@@ -320,9 +320,9 @@ Anything done with a character, location or reference returns it, so calls can b
 | --- | --- |
 | `x`, `y`, `z` | Position; nil for a chest or bag |
 | `terrain`, `region` | References, or nil |
-| `set_terrain(object, mods)`, `set_region(object)` | Change the cell |
+| `set_terrain(object, mods)`, `set_region(object)` | Change the location |
 | `characters()` | Every character here, players and NPCs |
-| `neighbor(dir)`, `exits()` | The next cell; a list of the directions a character could step |
+| `neighbor(dir)`, `exits()` | The next location; a list of the directions a character could step |
 | `blocks_move`, `blocks_actions` | Whether anything here blocks |
 
 **Characters** add:
@@ -354,11 +354,11 @@ These names cannot be used for values, on objects or as modifiers; the loader an
 
 | Member | Does |
 | --- | --- |
-| `location(x, y, z)`, `object(name)`, `objects(tag)` | A cell; an object's shared values; a list of object names |
+| `location(x, y, z)`, `object(name)`, `objects(tag)` | A location; an object's shared values; a list of object names |
 | `find{ }` | Search every loaded container. Takes `limit`, 100 by default |
 | `ref(id)` | The reference with that ID, or nil |
 | `pcs()`, `find_pc(name)`, `pcs_in_range(location, distance)` | Players in the world |
-| `cells_in_range(location, distance)`, `can_see(a, b)` | The same spreading rules as actions, so walls stop speech |
+| `locations_in_range(location, distance)`, `can_see(a, b)` | The same spreading rules as actions, so walls stop speech |
 | `distance(a, b)`, `direction(a, b)`, `path(a, b, max)` | Geometry; `path` returns a list of directions or nil |
 | `tell_all(text, except)` | Write to every player |
 | `time()`, `date()` | World seconds; the real date and time as a table |
@@ -403,7 +403,7 @@ These are easy to miss, and testing against Lua 5.4 confirmed them all:
 
 - **Standard `pcall` swallows the limit.** A script looping on `pcall(function() while true do end end)` survives every trip. Replace `pcall` and `xpcall` with versions that re-raise when a "limit tripped" flag is set. A trip of a command limit stays set until the next command. A trip of a handler limit is cleared by the core, and only the core, once that handler has been rolled back.
 - **Library loops run inside C, where the hook never fires.** `string.find(("a"):rep(200), ("a-"):rep(4) .. "b")` ran for about 18 seconds. Patterns are not the only case. Each of these also hung: `(""):rep(1e15)`; a plain `find` of a long string in a longer one; `table.move({}, 1, 1e15, 2)`; `table.insert`, `remove`, `sort` and `concat` on a table whose `__len` lies. Count steps in all of these loops, charge them to the current command, and raise an error past `script.pattern_steps`.
-- **Single operations on long operands add up.** A thousand instructions may compare, convert or measure a thousand strings of 2 MB each, or walk an emptied table of 200,000 places with `next`. So everything in C that a script can make long adds its size to `work`: allocation; comparing strings and looking up long ones; `tonumber`; every function of `utf8`; passing on many arguments; and in the core every value copied, cell looked at, reference searched, listener asked and text laid out. To charge too much costs nothing but a look at the clock, a millionth of the time it guards; to charge nothing is a way to hold up everybody. The rule for a new function: if a script can make it take more than about 50 microseconds, it charges for it.
+- **Single operations on long operands add up.** A thousand instructions may compare, convert or measure a thousand strings of 2 MB each, or walk an emptied table of 200,000 places with `next`. So everything in C that a script can make long adds its size to `work`: allocation; comparing strings and looking up long ones; `tonumber`; every function of `utf8`; passing on many arguments; and in the core every value copied, location looked at, reference searched, listener asked and text laid out. To charge too much costs nothing but a look at the clock, a millionth of the time it guards; to charge nothing is a way to hold up everybody. The rule for a new function: if a script can make it take more than about 50 microseconds, it charges for it.
 - **Some sizes need an end of their own**, because one call must not take long either. A numeral longer than 1,000 characters is not a number. Strings are compared by their bytes, not by `strcoll`. The text functions take 64 KiB at once, all cells together, and make at most 1 MiB. A value is measured while it is copied and refused as soon as it passes `value.bytes_max`: a table that contains itself twice, twenty levels deep, would otherwise become a million tables first.
 - **`xpcall` runs its message handler inside the hook.** When the count hook raises the error, Lua calls the script's handler at once, while hooks are switched off. `xpcall(function() while true do end end, function() while true do end end)` then never ends. Once a limit has tripped, no handler of a script is called.
 - **Big strings are slow between hooks.** A thousand instructions is enough for hundreds of 4 MiB `rep` calls, over two seconds of work. That is why the allocator counts as `work` too.
@@ -463,8 +463,8 @@ Colors are converted to the nearest one the client has: 24-bit, 256, 16 or none.
 | `spark(values, { color, min, max, width })` | A list of numbers as one small line: `▁▃▂▅█` |
 | `graph(values, { height, width, min, max, color, title, border })` | The same as columns with a scale beside them, which begins at 0 unless a value is below |
 | `grid(rows, { legend, marks, key, labels, wide, x, y, width, height, alt, title, border, color })` | A picture made of characters: a board, a floor plan, a screen of a game. See below |
-| `draw_map{ distance, at, marks, sight, cells, title, border, color }` | The map around the character, or around `at`; section 10.5 |
-| `minimap{ distance, at, marks, sight, cells, title, border, color, pixels }` | The same in half the width, for a corner |
+| `draw_map{ distance, at, marks, sight, locations, title, border, color }` | The map around the character, or around `at`; section 10.5 |
+| `minimap{ distance, at, marks, sight, locations, title, border, color, pixels }` | The same in half the width, for a corner |
 | `compass(exits, { color })` | The ways out as a rose. Without a list, those from where the character stands |
 | `panels(list, { gap, border, color, align, width })` | Up to 32 boxes side by side, in as many rows as they need. Each is text or `{ text, title, width, border, color, align }` with names for all but the first |
 | `tree(list, { width })` | Branches: a text, or `{ text, branch, branch }`, at most 16 deep |
@@ -696,32 +696,32 @@ An object with `carries` owns a character container. An object with `holds` (sam
 
 ## 9. Map, chunks and movement
 
-The world is a grid of cells at (x, y, z), stored in chunks of 32 × 32 cells on one level. x and y run from −8,388,608 to 8,388,607 and z from −8,192 to 8,191. Nothing exists outside, and a step there is refused.
+The world is a grid of locations. Each is one place at (x, y, z), and they are stored in chunks of 32 × 32 on one level. x and y run from −8,388,608 to 8,388,607 and z from −8,192 to 8,191. Nothing exists outside, and a step there is refused.
 
 ```c
 #define CHUNK_SIDE 32
-#define CHUNK_CELLS (CHUNK_SIDE * CHUNK_SIDE)
+#define CHUNK_LOCATIONS (CHUNK_SIDE * CHUNK_SIDE)
 
 typedef struct chunk {
   int32_t cx, cy, cz;
   uint8_t is_dirty;
   uint64_t last_used_ms;
-  uint32_t terrain[CHUNK_CELLS];             /* object ID; 0 = nothing, blocks */
-  uint32_t region[CHUNK_CELLS];              /* object ID; 0 = none */
-  struct container *location[CHUNK_CELLS];   /* NULL while bare terrain */
+  uint32_t terrain[CHUNK_LOCATIONS];       /* object ID; 0 = nothing, blocks */
+  uint32_t region[CHUNK_LOCATIONS];        /* object ID; 0 = none */
+  struct container *at[CHUNK_LOCATIONS];   /* the locations; NULL while bare terrain */
 } chunk;
 ```
 
-1. **Terrain is one object per cell.** Walls are terrain.
-2. **Locations are created on demand.** A bare cell has no container record. One is made when something is placed there and freed when it is empty again. A script that looks at a place far from everybody sees what lies there: its chunk is loaded first.
-3. **Terrain can listen.** Its handler gets a temporary reference for that cell. It becomes a real stored reference only if the script gives it a modifier or a timer. Replacing it changes the cell's terrain.
-4. **Regions are objects**, painted on cells. When a character crosses between regions, the old one receives `leave` and the new one `enter`.
-5. **Blocking.** A cell blocks movement if its terrain or anything in it has `blocks_move`, and blocks actions likewise with `blocks_actions`. Both are ordinary values, so an open door sets its own modifier to `false`. Iron bars block only movement; a curtain blocks only actions.
-6. **Movement.** `step(dir)` checks the cell, moves the character, and emits `leave` and `enter`. A diagonal step is refused when both adjoining cells block. Any number of characters may share a cell. NPCs move the same way.
+1. **Terrain is one object per location.** Walls are terrain.
+2. **Every place on the map is a location, but an empty one takes no memory.** Its record is made when something is placed there and freed when it is empty again. A script that looks at a place far from everybody sees what lies there: its chunk is loaded first.
+3. **Terrain can listen.** Its handler gets a temporary reference for that location. It becomes a real stored reference only if the script gives it a modifier or a timer. Replacing it changes the location's terrain.
+4. **Regions are objects**, painted on locations. When a character crosses between regions, the old one receives `leave` and the new one `enter`.
+5. **Blocking.** A location blocks movement if its terrain or anything in it has `blocks_move`, and blocks actions likewise with `blocks_actions`. Both are ordinary values, so an open door sets its own modifier to `false`. Iron bars block only movement; a curtain blocks only actions.
+6. **Movement.** `step(dir)` checks the location, moves the character, and emits `leave` and `enter`. A diagonal step is refused when both adjoining locations block. Any number of characters may share a location. NPCs move the same way.
 
 Loading:
 
-- A chunk loads when a character enters it or a script asks for a cell in it. If it is not in memory, the main thread reads it at once, so scripts never see a half-loaded world.
+- A chunk loads when a character enters it or a script asks for a location in it. If it is not in memory, the main thread reads it at once, so scripts never see a half-loaded world.
 - A loader thread reads the chunks around a player early and throws the result away, so that the disk's data is in the system's cache when the main thread needs it. Because nothing it reads is used, it can never hand over something old.
 - A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved, that of the containers in it included. Containers owned by its NPCs and chests go with it. When world memory is three quarters full, 10 seconds are enough. When it is seven eighths full, nothing has to wait: ten times a second everything goes that nobody is near. A player or admin who needed a new chunk in that moment is told that memory is short, and can try again right away.
 - A stored reference ID finds nothing while its chunk is not in memory. A script that keeps one must keep the place as well, and ask for something at that place first.
@@ -751,10 +751,10 @@ map {
 }
 ```
 
-`origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the cell alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before. Terrain that is the same object is laid anew when it lacks a value that the map gives it; other values it got in play stay.
+`origin` is the position of the first character of the first row. x grows to the east and y to the south. A space leaves the location alone. The first name for a symbol is terrain; the rest are placed on it. Importing again updates terrain and regions, and places objects only where this map has not placed them before. Terrain that is the same object is laid anew when it lacks a value that the map gives it; other values it got in play stay.
 
 - A file may contain several `map { }` blocks, for example one per floor. An entry in the legend may be written like one in `carries`: `{ "dagger", { damage = 6 }, count = 3 }`.
-- Everything is checked first: unknown objects, symbols missing from the legend and cells outside the world are reported with their row and column, and nothing changes. An object that is missing is reported once, where its symbol stands first.
+- Everything is checked first: unknown objects, symbols missing from the legend and locations outside the world are reported with their row and column, and nothing changes. An object that is missing is reported once, where its symbol stands first.
 - The import is one command, with more time and room for events than a player's. It happens completely or not at all. A handler that fails while objects are placed is undone alone, as always; one that sets off an endless chain of events takes the whole import back.
 - When the server starts with an empty database, it imports every map in `maps/`, so a new game can be played at once.
 
@@ -816,10 +816,10 @@ Typing is visible when the client refuses ECHO, or when it has never answered an
 - **Text that came from a player must never be read as markup.** The API gives scripts player text already escaped, and escaping happens once.
 - Byte 255 is sent doubled.
 - Output waits in a per-session buffer. Past `net.output_max`, disconnect that session. A script never waits for the network.
-- `draw_map()` prints the cells around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`. The character itself is `@` in white, others are `@` in cyan.
-- `marks` are drawn on top of everything: a location, a character or a reference, or `{ at, glyph, color, name, edge }`; without glyph and color it is a bright yellow `*`. One that is too far away is left out, or with `edge = true` shown at the rim in its direction. `cells` is a list of locations: only these are drawn, seen or not, which makes a map of what a character remembers. `sight = false` draws everything within the distance. The core decides nothing here about cheating: that is up to the script.
-- `minimap()` takes one column for each cell. With `pixels = true` each character shows two cells in the colors of what is there, on clients with UTF-8 and 256 colors; others get the characters.
-- Each cell takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A `glyph` or `glyph_wide` that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
+- `draw_map()` prints the locations around the character, using the same visibility as actions. The top layer shows: character, creature, item, terrain. Objects give `glyph`, optional `glyph_wide` (UTF-8) and `color`. The character itself is `@` in white, others are `@` in cyan.
+- `marks` are drawn on top of everything: a location, a character or a reference, or `{ at, glyph, color, name, edge }`; without glyph and color it is a bright yellow `*`. One that is too far away is left out, or with `edge = true` shown at the rim in its direction. `locations` is a list of locations: only these are drawn, seen or not, which makes a map of what a character remembers. `sight = false` draws everything within the distance. The core decides nothing here about cheating: that is up to the script.
+- `minimap()` takes one column for each location. With `pixels = true` each character shows two locations in the colors of what is there, on clients with UTF-8 and 256 colors; others get the characters.
+- Each location takes two columns, so rooms keep their shape; walls that touch are drawn without a gap. The distance shrinks to what the screen can show. A `glyph` or `glyph_wide` that is not exactly one printable character is ignored, so no object can break the picture, and an object without a glyph is not meant to be seen.
 - **A line that grows.** `progress()` never moves the cursor: it only adds to the end of its line. If anything else was written since, or the player pressed Enter, the whole bar starts again on a line of its own. The prompt waits until the line is finished, however slowly it grows. Of two such lines at once, one grows and the other is shown when it is done; while a question is open none grows. A screen reader is told how long it takes, and that it is done.
 - Characters which a client without UTF-8 lacks are replaced by one that looks like them: blocks by `#`, lines by `+-|`, small bars by `_.-=+*%#`, others by `?`.
 - The prompt comes after the output of a command, and not before the next question of a command that is still running.
@@ -984,7 +984,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 
 | Command | Does | |
 | --- | --- | --- |
-| `@look [here\|x y z]` | A cell in full: terrain, region, blocking, every reference with its ID | *play* for `here` |
+| `@look [here\|x y z]` | A location in full: terrain, region, blocking, every reference with its ID | *play* for `here` |
 | `@goto <char\|x y z>` | Move yourself there | *play* |
 | `@summon <char>` | Bring a character to you | *play* |
 | `@ref show <ref>` | One reference: values, container, contents, timer, spawner | |
@@ -994,9 +994,9 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@spawn <object> [count] [here\|x y z]` | Create references | |
 | `@object list [filter]` / `@object show <object>` | Objects, copy counts, limits, listeners | |
 | `@object find <object>` | Where its loaded copies are | |
-| `@object clear <object> [here\|x y z]` | Delete the copies that lie in the cells of that chunk, with everything in them. It stops after a while, says how many are left, and can be given again. If memory is too short to load the spawner they came from, they go without it being told | C |
+| `@object clear <object> [here\|x y z]` | Delete the copies that lie in the locations of that chunk, with everything in them. It stops after a while, says how many are left, and can be given again. If memory is too short to load the spawner they came from, they go without it being told | C |
 | `@object delete <object>` | Remove an unused object whose script is gone | C P |
-| `@terrain set <object> [x y z]` / `@region set <object> [x y z]` | Change a cell | |
+| `@terrain set <object> [x y z]` / `@region set <object> [x y z]` | Change a location | |
 | `@map list` / `@map check <map>` | Maps, and a trial run that reports what an import would change | |
 | `@map import <map>` | Import | C |
 | `@chunk list` / `@chunk show [x y z]` | Loaded chunks, their size and activity | |
@@ -1173,7 +1173,7 @@ CREATE INDEX audit_account ON audit (account, at);
 
 **Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. The same goes for one that is sound by itself but does not fit the rest: a copy that exists twice, an ID that was never given out, a container inside itself, a wrong owner. The owner of such a container can be moved, but not deleted or replaced, until it is repaired. A character without its account, or with a container that is not its own, cannot be played: SQLite would refuse to save it, and with it the whole batch, every time.
 
-**The whole check.** `admin_check` reads everything that is stored and reports, one line for each, what the server would refuse now or once it needs it: whoever sees no problem can start and play. `store_check` does the world: copies in two places, containers with no owner or two or inside themselves, IDs never given out, changed terrain that belongs to another cell, objects that do not exist, totals and counters that cannot be. The rest are accounts nobody could sign in to, characters that could not be played, settings, bans, and SQLite's own `integrity_check` and `foreign_key_check`. The rules are the same functions that loading uses. `--check-db` and `@db check` run it for admins, and tests after every kill and at the end of every game. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
+**The whole check.** `admin_check` reads everything that is stored and reports, one line for each, what the server would refuse now or once it needs it: whoever sees no problem can start and play. `store_check` does the world: copies in two places, containers with no owner or two or inside themselves, IDs never given out, changed terrain that belongs to another location, objects that do not exist, totals and counters that cannot be. The rest are accounts nobody could sign in to, characters that could not be played, settings, bans, and SQLite's own `integrity_check` and `foreign_key_check`. The rules are the same functions that loading uses. `--check-db` and `@db check` run it for admins, and tests after every kill and at the end of every game. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
@@ -1243,7 +1243,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `act.depth_max` / `act.queue_max` | 16 / 1000 | Chain limits per command |
 | `obj.mods_max` | 32 | Modifiers per reference |
 | `obj.refs_max` | 1000 | References per container |
-| `obj.chunk_max` | 10000 | References lying in the cells of one chunk, so that a script that makes things without end cannot fill the world from one place |
+| `obj.chunk_max` | 10000 | References lying in the locations of one chunk, so that a script that makes things without end cannot fill the world from one place |
 | `obj.nest_max` | 8 | Containers inside containers |
 | `value.bytes_max` / `value.depth_max` | 4096 / 8 | Size and depth of one value. A number or a reference counts as 9 bytes, `true` and `false` as 1, text as its length and 5 more, a table as 5 and everything in it, names too |
 | `script.handler_instr` | 200000 | Instructions per handler |

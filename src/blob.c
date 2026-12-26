@@ -22,7 +22,7 @@ static void put_ref(enc *e, const ref *r)
   if (has & HAS_COUNT) buf_add_u32(b, r->count);
   if (has & HAS_SPAWNED) buf_add_u32(b, r->spawned);
   if (has & HAS_OWNS) buf_add_u64(b, r->owns->by_id.id);
-  if (has & HAS_SPAWNER) { buf_add_u64(b, r->spawner_id); buf_add_u64(b, r->spawner_cell); }
+  if (has & HAS_SPAWNER) { buf_add_u64(b, r->spawner_id); buf_add_u64(b, r->spawner_location); }
   if (has & HAS_TIMER) { buf_add_u64(b, r->due_ms); buf_add_u64(b, r->timer_by); }
   if (has & HAS_MODS) enc_table(e, r->mods);
 }
@@ -48,12 +48,12 @@ err blob_put_container(const container *c, buffer *out)
   return r;
 }
 
-/* Most cells are like their neighbors, so runs are short work. */
+/* Most locations are like their neighbors, so runs are short work. */
 static void put_runs(enc *e, const uint32_t *v)
 {
   unsigned i = 0, n;
-  while (i < CHUNK_CELLS) {
-    for (n = 1; i + n < CHUNK_CELLS && v[i + n] == v[i]; n++) {}
+  while (i < CHUNK_LOCATIONS) {
+    for (n = 1; i + n < CHUNK_LOCATIONS && v[i + n] == v[i]; n++) {}
     buf_add_u16(&e->body, n);
     buf_add_u32(&e->body, v[i]);
     i += n;
@@ -71,9 +71,9 @@ err blob_put_chunk(const chunk *c, buffer *out)
   buf_add_u32(&e.body, (uint32_t)c->cz);
   put_runs(&e, c->terrain);
   put_runs(&e, c->region);
-  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i] && (c->at[i]->first || c->at[i]->terrain)) used++;
+  for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i] && (c->at[i]->first || c->at[i]->terrain)) used++;
   buf_add_u16(&e.body, used);
-  for (i = 0; i < CHUNK_CELLS; i++) {
+  for (i = 0; i < CHUNK_LOCATIONS; i++) {
     if (!c->at[i] || !(c->at[i]->first || c->at[i]->terrain)) continue;
     buf_add_u16(&e.body, i);
     put_refs(&e, c->at[i]);
@@ -97,7 +97,7 @@ static err get_ref(dec *d, stored_ref *r)
   r->count = has & HAS_COUNT ? dec_u32(d) : 1;
   if (has & HAS_SPAWNED) r->spawned = dec_u32(d);
   if (has & HAS_OWNS) r->owns = dec_u64(d);
-  if (has & HAS_SPAWNER) { r->spawner_id = dec_u64(d); r->spawner_cell = dec_u64(d); }
+  if (has & HAS_SPAWNER) { r->spawner_id = dec_u64(d); r->spawner_location = dec_u64(d); }
   if (has & HAS_TIMER) { r->due_ms = dec_u64(d); r->timer_by = dec_u64(d); }
   r->terrain = (has & IS_TERRAIN) != 0;
   if (d->bad || r->id == 0 || r->obj == 0 || r->count == 0) return ERR_CORRUPT;
@@ -114,7 +114,7 @@ static err get_ref(dec *d, stored_ref *r)
   return e;
 }
 
-static err get_refs(dec *d, unsigned cell, int on_map, blob_ref_fn fn, void *ctx)
+static err get_refs(dec *d, unsigned loc, int on_map, blob_ref_fn fn, void *ctx)
 {
   uint32_t n = dec_u32(d), i;
   err e = ERR_OK;
@@ -124,7 +124,7 @@ static err get_refs(dec *d, unsigned cell, int on_map, blob_ref_fn fn, void *ctx
     e = get_ref(d, &r);
     if (e != ERR_OK) return e;
     if (r.terrain && (!on_map || i > 0)) e = ERR_CORRUPT;
-    if (e == ERR_OK) e = fn(ctx, cell, &r);
+    if (e == ERR_OK) e = fn(ctx, loc, &r);
     vtable_unref(r.mods);
   }
   return e;
@@ -146,11 +146,11 @@ err blob_get_container(const void *data, size_t n, uint64_t id, uint64_t *left_m
 static err get_runs(dec *d, uint32_t *v)
 {
   unsigned i = 0, n;
-  while (i < CHUNK_CELLS) {
+  while (i < CHUNK_LOCATIONS) {
     uint32_t id;
     n = dec_u16(d);
     id = dec_u32(d);
-    if (d->bad || n == 0 || n > CHUNK_CELLS - i) return ERR_CORRUPT;
+    if (d->bad || n == 0 || n > CHUNK_LOCATIONS - i) return ERR_CORRUPT;
     while (n--) v[i++] = id;
   }
   return ERR_OK;
@@ -169,10 +169,10 @@ err blob_get_chunk(const void *data, size_t n, int32_t cx, int32_t cy, int32_t c
   if (e == ERR_OK) e = get_runs(&d, region);
   used = dec_u16(&d);
   for (i = 0; i < used && e == ERR_OK; i++) {
-    int cell = (int)dec_u16(&d);
-    if (d.bad || cell <= last || cell >= CHUNK_CELLS) { e = ERR_CORRUPT; break; }
-    last = cell;
-    e = get_refs(&d, (unsigned)cell, 1, fn, ctx);
+    int loc = (int)dec_u16(&d);
+    if (d.bad || loc <= last || loc >= CHUNK_LOCATIONS) { e = ERR_CORRUPT; break; }
+    last = loc;
+    e = get_refs(&d, (unsigned)loc, 1, fn, ctx);
   }
   if (e == ERR_OK && (d.bad || dec_left(&d) > 0)) e = ERR_CORRUPT;
   dec_free(&d);

@@ -85,7 +85,7 @@ static const api apis[] = {
   { "world.pcs", "", NULL },
   { "world.find_pc", "'Bob'", NULL },
   { "world.pcs_in_range", "here, 3", NULL },
-  { "world.cells_in_range", "here, 3", NULL },
+  { "world.locations_in_range", "here, 3", NULL },
   { "world.can_see", "pc, there", NULL },
   { "world.distance", "pc, there", NULL },
   { "world.direction", "pc, there", NULL },
@@ -124,13 +124,13 @@ static const api apis[] = {
   { "pc.compass", "pc, { 'north', 'up' }, { color = 'red' }", "color x" },
   { "pc.tree", "pc, { 'a', { 'b', 'c', { 'd', 'e' } } }, { width = 30 }", "width x" },
   { "pc.checklist", "pc, { 'a', { 'b', true } }, { width = 30 }", "width x" },
-  { "pc.minimap", "pc, { distance = 3, at = here, cells = { here, there }, pixels = true }", "distance at marks sight cells title border color pixels x" },
+  { "pc.minimap", "pc, { distance = 3, at = here, locations = { here, there }, pixels = true }", "distance at marks sight locations title border color pixels x" },
   { "pc.progress", "pc, 'Dig', 0.3, { width = 5, stop = function() return false end }", "width color stop x" },
   { "pc.rule", "pc, 'title', { color = 'red' }", "color width x" },
   { "pc.page", "pc, 'hello'", NULL },
   { "pc.clear", "pc", NULL },
   { "pc.bell", "pc", NULL },
-  { "pc.draw_map", "pc, { distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight cells title border color x" },
+  { "pc.draw_map", "pc, { distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight locations title border color x" },
   { "pc.set_screen", "pc, { width = 60 }", "width height colors utf8 reader map x" },
   /* Reading. */
   { "pc.ask", "pc, 'What? ', { max = 20 }", "default max timeout secret x" },
@@ -153,8 +153,8 @@ static const api apis[] = {
   { "text.compass", "{ 'north', 'up' }, { color = 'red' }", "color x" },
   { "text.tree", "{ 'a', { 'b', 'c', { 'd', 'e' } } }, { width = 30 }", "width x" },
   { "text.checklist", "{ 'a', { 'b', true } }, { width = 30 }", "width x" },
-  { "text.draw_map", "{ distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight cells title border color x" },
-  { "text.minimap", "{ distance = 3, at = here, cells = { here, there }, pixels = true }", "distance at marks sight cells title border color pixels x" },
+  { "text.draw_map", "{ distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight locations title border color x" },
+  { "text.minimap", "{ distance = 3, at = here, locations = { here, there }, pixels = true }", "distance at marks sight locations title border color pixels x" },
   { "pc.text.bars", "{ { 'HP', 5, 10, color = 'red' }, { 'MP', 3 } }, { title = 't', border = true }", "width color colors show glyphs title border x" },
   { "pc.text.spark", "{ 1, 3, 2 }, { color = 'red' }", "color min max width x" },
   { "pc.text.graph", "{ 1, 3, 2 }, { height = 4 }", "height width min max color title border x" },
@@ -163,8 +163,8 @@ static const api apis[] = {
   { "pc.text.compass", "{ 'north', 'up' }, { color = 'red' }", "color x" },
   { "pc.text.tree", "{ 'a', { 'b', 'c', { 'd', 'e' } } }, { width = 30 }", "width x" },
   { "pc.text.checklist", "{ 'a', { 'b', true } }, { width = 30 }", "width x" },
-  { "pc.text.draw_map", "{ distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight cells title border color x" },
-  { "pc.text.minimap", "{ distance = 3, at = here, cells = { here, there }, pixels = true }", "distance at marks sight cells title border color pixels x" },
+  { "pc.text.draw_map", "{ distance = 3, at = here, marks = { { at = there, name = 'n', edge = true }, here } }", "distance at marks sight locations title border color x" },
+  { "pc.text.minimap", "{ distance = 3, at = here, locations = { here, there }, pixels = true }", "distance at marks sight locations title border color pixels x" },
   { "pc.text.bar", "5, 10, { width = 20 }", "width color label colors show glyphs x" },
   { "pc.text.box", "'hello', { title = 't' }", "title color width border align x" },
   { "pc.text.table", "{ { 'a', 1 } }, { headers = { 'h', 'i' } }", "title headers align color border x" },
@@ -284,7 +284,7 @@ static uint64_t world_sum(const world *w)
   for (n = NULL; (n = idmap_next(&w->chunks, n)) != NULL;) {
     const chunk *c = (const chunk *)(const void *)((const char *)n - offsetof(chunk, by_id));
     unsigned i;
-    for (i = 0; i < CHUNK_CELLS; i++)
+    for (i = 0; i < CHUNK_LOCATIONS; i++)
       if (c->terrain[i] || c->region[i]) sum += hash_u64(c->terrain[i] + ((uint64_t)c->region[i] << 32)) * ((n->id ^ i) | 1);
   }
   for (n = NULL; (n = idmap_next(&w->refs, n)) != NULL;) {
@@ -303,7 +303,7 @@ static uint64_t world_sum(const world *w)
   }
   for (l = w->all_pcs.next; l != &w->all_pcs; l = l->next) {
     const pc *p = LINK_OWNER(const pc, all, l);
-    sum += hash_u64(cell_id(ID_CELL, &p->at)) * p->by_id.id;
+    sum += hash_u64(location_id(ID_LOCATION, &p->at)) * p->by_id.id;
   }
   buf_free(&b);
   return sum;

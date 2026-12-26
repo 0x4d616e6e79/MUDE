@@ -438,7 +438,7 @@ static const struct { const char *sql, *lines, *want; } repairs[] = {
   { TWO_IS_BAD, "@map import two", "two: nothing was changed: corrupt data" },
   { TWO_IS_BAD, "@goto 50 50 0", "Nothing was changed: corrupt data." },
   { TWO_IS_BAD, "@look 50 50 0", "this chunk cannot be read" },
-  { TWO_IS_BAD, "@chunk show 50 50 0", "The chunk with that cell is not loaded." },
+  { TWO_IS_BAD, "@chunk show 50 50 0", "The chunk with that location is not loaded." },
   { TWO_IS_BAD, "@spawn coin 3 50 50 0", "Nothing was changed: corrupt data." },
   { TWO_IS_BAD, "@terrain set floor 50 50 0", "Nothing was changed: corrupt data." },
   { TWO_IS_BAD, "@region set floor 50 50 0", "Nothing was changed: corrupt data." },

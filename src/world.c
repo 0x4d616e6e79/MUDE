@@ -152,15 +152,15 @@ err world_view(world *w, uint64_t id, view *out)
   out->r = world_ref(w, id);
   if (out->r) {
     out->obj = out->r->obj;
-    if (out->r->terrain) out->at = cell_of_id(id);
+    if (out->r->terrain) out->at = location_of_id(id);
     return ERR_OK;
   }
   if (ID_KIND(id) != ID_TERRAIN && ID_KIND(id) != ID_REGION) return ERR_NOT_FOUND;
-  out->at = cell_of_id(id);
+  out->at = location_of_id(id);
   e = chunk_get(w, &out->at, &c);
   if (e != ERR_OK) return e;
   i = chunk_index(&out->at);
-  out->obj = ID_KIND(id) == ID_TERRAIN ? cell_terrain(w, c, i) : cell_region(w, c, i);
+  out->obj = ID_KIND(id) == ID_TERRAIN ? location_terrain(w, c, i) : location_region(w, c, i);
   return out->obj ? ERR_OK : ERR_NOT_FOUND;
 }
 
@@ -187,8 +187,8 @@ static void check_container(tally *t, const container *c, unsigned deep)
   if (c->terrain) {
     t->refs++;
     if (c->terrain->due_ms) t->timers++;
-    if (!c->home || c->terrain->in != c || c->terrain->obj->by_id.id != c->home->terrain[c->cell])
-      wrong(t, "a stored terrain does not match its cell", c->by_id.id);
+    if (!c->home || c->terrain->in != c || c->terrain->obj->by_id.id != c->home->terrain[c->loc])
+      wrong(t, "a stored terrain does not match its location", c->by_id.id);
   }
   for (r = c->first; r; r = r->next) {
     n++;
@@ -240,8 +240,8 @@ int world_check(const world *w, char *problem, size_t cap)
   if (w->fact_count > w->fact_first) wrong(&t, "facts are still waiting", 0);
   for (n = idmap_next(&w->containers, NULL); n; n = idmap_next(&w->containers, n)) {
     const container *c = (const container *)(const void *)n;
-    if (c->home && c->home->at[c->cell] != c) wrong(&t, "a location is not in its chunk", c->by_id.id);
-    if (c->home && c->owner) wrong(&t, "a cell has an owner", c->by_id.id);
+    if (c->home && c->home->at[c->loc] != c) wrong(&t, "a location is not in its chunk", c->by_id.id);
+    if (c->home && c->owner) wrong(&t, "a location has an owner", c->by_id.id);
     t.away = c->player && c->player->gone;
     if (!c->owner) check_container(&t, c, 0);
   }
@@ -251,7 +251,7 @@ int world_check(const world *w, char *problem, size_t cap)
     const chunk *c = (const chunk *)(const void *)n;
     uint64_t refs = 0;
     unsigned i;
-    for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) refs += c->at[i]->refs;
+    for (i = 0; i < CHUNK_LOCATIONS; i++) if (c->at[i]) refs += c->at[i]->refs;
     if (t.ok && refs != c->refs) wrong(&t, "a chunk's count is wrong", c->by_id.id);
   }
   if (t.ok && check_heap(&t, w->timers, NULL) != t.timers) wrong(&t, "timers were lost", 0);
