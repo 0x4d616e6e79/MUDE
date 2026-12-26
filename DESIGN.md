@@ -1419,7 +1419,7 @@ On Linux, clang needs its sanitizer runtime (`libclang-rt-dev` on Debian and Ubu
 
 **Every push.** GitHub Actions builds both modes, runs every test and loads the content, on Linux and on macOS (`.github/workflows/tests.yml`). It does not run the fault sweep, ThreadSanitizer, the fuzzers or the soak.
 
-A second workflow (`service.yml`) installs the server on both systems with the very commands of `setup/README.md` (`tests/service.sh`). An admin signs in with the first password and plays. Then the process is killed, ended with `@restart` and with `@shutdown`, and started and stopped by systemd or launchd: it must come back when it should and only then, with everything still there.
+A second workflow (`service.yml`) installs the server on both systems with the very commands of `setup/README.md` (`tests/service.sh`). An admin signs in with the first password and plays. Then the process is killed, ended with `@restart` and with `@shutdown`, and started and stopped by systemd or launchd: it must come back when it should and only then, with everything still there. On Linux the admin plays through stunnel, too.
 
 ## 18. Tests
 

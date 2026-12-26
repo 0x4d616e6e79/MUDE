@@ -36,8 +36,9 @@ fail() {
 }
 
 # Types these lines all at once. What the server says is in seen.txt.
+client="nc localhost 4000"
 play() {
-  { sleep 3; for line; do printf '%s\r\n' "$line"; done; sleep 6; } | nc localhost 4000 > "$work/seen.txt" 2>&1 &
+  { sleep 3; for line; do printf '%s\r\n' "$line"; done; sleep 6; } | $client > "$work/seen.txt" 2>&1 &
   nc_job=$!
   sleep 10
   kill "$nc_job" 2>/dev/null || true
@@ -93,6 +94,18 @@ echo "ok    @shutdown ends it"
 
 begin
 comes_back 0 "started again"
+if [ "$(uname)" = Linux ]; then
+  # TLS as in the guide, with a certificate that nobody trusts.
+  apt-get install -y stunnel4 openssl > "$work/apt.txt" 2>&1 || fail "installing stunnel"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/stunnel/mud.key -out /etc/stunnel/mud.crt -days 2 -subj /CN=localhost 2> "$work/key.txt"
+  sed -e 's|^cert = .*|cert = /etc/stunnel/mud.crt|' -e 's|^key = .*|key = /etc/stunnel/mud.key|' setup/stunnel.conf > /etc/stunnel/mud.conf
+  [ -e /proc/net/if_inet6 ] || sed -i 's|^accept = .*|accept = 4002|' /etc/stunnel/mud.conf
+  systemctl enable --now stunnel@mud
+  client="openssl s_client -quiet -connect localhost:4002"
+  play yourname "$secret" 1 @who
+  saw "Yourname *Hero *playing *127.0.0.1" "TLS"
+  echo "ok    an admin plays through the TLS proxy"
+fi
 halt
 goes "stopped"
 is_good "stopped"
