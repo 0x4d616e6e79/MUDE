@@ -583,6 +583,35 @@ static void t_columns(void)
   }
 }
 
+/* Whatever a script writes, a plain client gets printable ASCII of the same
+ * width, or its lines would not fit. One row for each 65536 characters. */
+static void t_every_character(void)
+{
+  static const char *const alike[] = {
+    "\xe2\x96\xb2\xe2\x96\xbc\xe2\x97\x80\xe2\x96\xb6", "^v<>", "\xe2\x86\x90\xe2\x86\x91\xe2\x86\x92\xe2\x86\x93", "<^>v",
+    "\xe2\x86\x96\xe2\x86\x97\xe2\x86\x98\xe2\x86\x99", "\\/\\/", "\xe2\x9c\x93\xe2\x9c\x97", "vx", "\xe2\x97\x8b\xe2\x97\x8f", "o*"
+  };
+  term_caps c = caps(0, 0);
+  uint32_t cp, from = (uint32_t)test_row() << 16;
+  size_t i;
+  buffer b;
+  char text[8];
+  buf_init(&b, MEM_GENERAL, 0);
+  for (cp = from; cp < from + 0x10000u; cp++) {
+    size_t n;
+    if (cp == '\n' || cp == '{' || (cp >= 0xd800 && cp < 0xe000)) continue;
+    n = utf8_put(cp, text);
+    buf_clear(&b);
+    out_render(&b, &c, text, n);
+    for (i = 0; i < b.len && b.data[i] >= 0x20 && b.data[i] < 0x7f; i++) { }
+    if (i == b.len && b.len == (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) ? 1 : utf8_width(cp))) continue;
+    fprintf(stderr, "  U+%04lX becomes %lu bytes\n", UL(cp), UL(b.len));
+    CHECK(0);
+  }
+  for (i = 0; from == 0 && i < ARRAY_LEN(alike); i += 2) expect_render(0, 0, alike[i], alike[i + 1]);
+  buf_free(&b);
+}
+
 const test_case suite_output[] = {
   { "table_cols", t_table_cols, T_ROWS(TABLE_COLS_MAX + 1) },
   { "columns", t_columns, T_ROWS(20) },
@@ -596,5 +625,6 @@ const test_case suite_output[] = {
   { "layout_random", t_layout_random, T_PLAIN },
   { "layout_sweep", t_layout_sweep, T_SWEEP },
   { "colors", t_colors, T_PLAIN },
+  { "every_character", t_every_character, T_ROWS(17) },
   { NULL, NULL, 0 }
 };

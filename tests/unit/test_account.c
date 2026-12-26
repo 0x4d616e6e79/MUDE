@@ -445,8 +445,7 @@ static void t_guesses(void)
   CHECK_U(wrong + refused, 10000);
   /* 10,000 minutes are 167 hours: five guesses, six waits below an hour, then one an hour. */
   CHECK(wrong > 150 && wrong < 185);
-  rounds(&g, 50);
-  failed = ask_db(&g, "SELECT count(*) FROM audit WHERE account = 'Victim' AND outcome = 'failed'");
+  failed = ask_until(&g, "SELECT count(*) FROM audit WHERE account = 'Victim' AND outcome = 'failed'", wrong);
   CHECK_U(failed, wrong);
   CHECK_U(server_net(g.v)->count, 0);
   time_test_advance_ms(3600000);
@@ -834,8 +833,7 @@ static void t_rehash(void)
   CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE pass_hash LIKE '%m=128,%'"), 0);
   client_close(&c);
   sign_in(&g, &c, "anna");
-  rounds(&g, 20);
-  CHECK_U(ask_db(&g, "SELECT count(*) FROM accounts WHERE pass_hash LIKE '%m=128,%'"), 1);
+  CHECK_U(ask_until(&g, "SELECT count(*) FROM accounts WHERE pass_hash LIKE '%m=128,%'", 1), 1);
   expect(&g, &c, "4", "signed out");
   expect(&g, &c, "anna", "Password: ");
   expect(&g, &c, PASS, "Welcome back");
@@ -1162,8 +1160,7 @@ static void t_audit_late(void)
   CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action = 'command'"), 0);
   change_db(&g, "DROP TRIGGER no_audit; UPDATE accounts SET level = level");
   seconds(&g, 70);
-  rounds(&g, 20);
-  CHECK_U(ask_db(&g, "SELECT count(*) FROM audit WHERE action = 'command' AND target = '@save'"), 10);
+  CHECK_U(ask_until(&g, "SELECT count(*) FROM audit WHERE action = 'command' AND target = '@save'", 10), 10);
   client_close(&c);
   game_close(&g);
 }

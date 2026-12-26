@@ -53,5 +53,8 @@ void settle_log(game *g);
 session *newest(const game *g);
 int64_t count_rows(game *g, const char *table);
 int64_t ask_db(game *g, const char *sql);
+/* The answer as soon as it is want, or what it still is after a while: another
+ * thread writes, and a busy disk takes its time. */
+int64_t ask_until(game *g, const char *sql, int64_t want);
 
 #endif

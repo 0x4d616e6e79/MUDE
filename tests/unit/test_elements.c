@@ -63,6 +63,10 @@ static const shown words[] = {
   { "pc:grid({ '#######' }, { legend = { ['#'] = { name = 'wall' } } })", "wall 7 times\n" },
   { "pc:grid({ 'x o', '' , { false, 'x' } })", "1: x empty o\n2: empty\n3: empty x\n" },
   { "local t = {} for i = 1, 30 do t[i] = ('x'):rep(30) end pc:grid(t)", "A picture of 30 by 30.\n" },
+  { "pc:grid({ 'a.', '.b' }, { legend = { a = { name = 'chest' }, b = { name = 'king' } }, marks = { { x = 1, y = 2, name = 'you' }, { x = 2, y = 1, name = 'the door' }, { x = 0, y = 1, name = 'left' }, { x = 1, y = -5, name = 'up' }, { x = 1, y = 3, name = 'down' }, { x = 1, y = 1 } } })", "you at 1, 2, the door at 2, 1, chest at 1, 1, king at 2, 2\n" },
+  { "pc:grid({ 'ab', 'ba' }, { labels = { columns = { 'x' } }, legend = { a = { name = 'pawn' } } })", "pawn at 1, 1, pawn at 2, 2\n" },
+  { "pc:grid({ 'ab', 'cd' }, { labels = { rows = { 'x', 'y' } } })", "x: a b\ny: c d\n" },
+  { "local m = {} for i = 1, 30 do m[i] = { x = i, y = 1, name = 'n' .. i } end pc:tell((#pc.text.grid({ ('.'):rep(30) }, { marks = m }):gsub(' at %d+, 1', '')))", "109\n" },          /* 24 of them */
   { "pc:panels({ { 'a', title = 'One' }, 'b' })", "One\na\nb\n" },
   { "pc:compass({ 'up', 'north' })", "Ways: north, up.\n" },
   { "pc:compass({})", "There is no way out.\n" },
@@ -107,6 +111,8 @@ static const shown growing[] = {
   { "local rat = pc.location:create('rat').contents local t = world.time() rat:progress('Dig', 1) pc:tell(tostring(world.time() > t))", "true\n" },
   { "local rat = pc.location:create('rat') start(function() wait(0.5) rat:delete() end) pc:tell(tostring(rat.contents:progress('Dig', 60)))", "false\n" },
   { "world.find_pc('Bob'):progress('Dig', 1) pc:tell('Done.')", "Done.\n" },
+  /* Whose bar it is may be gone after the question whether to go on. */
+  { "local rat = pc.location:create('rat') pc:tell(tostring(rat.contents:progress('Dig', 60, { stop = function() rat:delete() end })))", "false\n" },
   /* It is only asked, and nothing is new: what others wrote is not answered with the same bar again. */
   { "start(function() wait(1) pc:tell('Rain.') end) pc:progress('Dig', 2.9, { width = 1, stop = function() end })", "Dig [\nRain.\nDig [" FULL "]\n" }
 };
@@ -157,6 +163,20 @@ static void t_narrow(void)
     CHECK(n && z[n - 1] == ']');
   }
   CHECK(longest <= g.at[ALICE].caps.width);
+  stage_close(&g);
+}
+
+/* However wide it is, a picture has an end. */
+static void t_wide(void)
+{
+  static const char rows[] = "local t = { ('x'):rep(1000) } for i = 2, 1000 do t[i] = 'y' end";
+  char code[300];
+  stage g;
+  open_with(&g, 0, 0, 200);
+  (void)snprintf(code, sizeof code, "%s local ok, why = pcall(pc.grid, pc, t) pc:tell(why)", rows);
+  CHECK_SEES(over(&g, code, 0), "the grid is too large");
+  (void)snprintf(code, sizeof code, "%s local s = pc.text.grid(t, { height = 500, y = 1000 }) pc:tell(#s .. s:sub(1, 3))", rows);
+  CHECK_TEXT(over(&g, code, 0), "999y\ny\n");               /* the last 500 rows, of one letter each */
   stage_close(&g);
 }
 
@@ -314,6 +334,7 @@ const test_case suite_elements[] = {
   { "too_much", t_too_much, T_ROWS(4) },
   { "interrupted", t_interrupted, T_PLAIN },
   { "line", t_line, T_PLAIN },
+  { "wide", t_wide, T_PLAIN },
   { "manual", t_manual, T_PLAIN },
   { "sweep", t_sweep, T_SWEEP | T_ROWS(ARRAY_LEN(swept)) },
   { NULL, NULL, 0 }

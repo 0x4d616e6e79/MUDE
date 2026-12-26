@@ -380,8 +380,10 @@ static void t_undo_random(void)
     } else if (r < 11) undo_commit(&u, marks[--depth]);
     else CHECK_OK(set(&u, &cells[test_below(64)], (int)test_below(1000)));
   }
-  while (depth > 0) undo_rollback(&u, marks[--depth]);
-  CHECK(memcmp(saved[0], cells, sizeof cells) == 0);
+  if (depth > 0) {                                         /* or the last thing was the commit of everything */
+    while (depth > 0) undo_rollback(&u, marks[--depth]);
+    CHECK(memcmp(saved[0], cells, sizeof cells) == 0);
+  }
   undo_free(&u);
 }
 

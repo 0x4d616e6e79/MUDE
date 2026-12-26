@@ -533,6 +533,8 @@ static const result results[] = {
   { "=> text.grid({ '{}{' })", "{}{", NULL },
   { "=> text.panels({ 'a', 'b\\nc' }, { border = 'ascii', gap = 2 })", "+---+  +---+\n| a |  | b |\n|   |  | c |\n+---+  +---+", NULL },
   { "=> text.panels({ 'a', 'b' }, { border = false }), text.panels({})", "a b", NULL },
+  { "pc:tell((pc.text.panels({ { 'a', color = 'red', border = 'ascii' }, { 'b', border = 'ascii' } }, { color = 'blue' }):gsub('{', '<')))",
+    "<1}+---+</} <4}+---+</}\n<1}|</} a <1}|</} <4}|</} b <4}|</}\n<1}+---+</} <4}+---+</}", NULL },
   { "=> text.panels({ { 'a', title = 'T', width = 9, border = 'ascii', align = 'right' }, { 'b', border = 'ascii' } }, { gap = 0 })", "+- T ---++---+\n|     a || b |\n+-------++---+", NULL },
   { "=> text.compass({ 'n', 'e' })", "   N\n   @ E\n", NULL },
   { "=> text.compass({})", "\n   @\n", NULL },

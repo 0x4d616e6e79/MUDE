@@ -129,6 +129,11 @@ static void t_mistyped(void)
     { "pc:grid({ 'a' }, { marks = { 5 } })", "mark 1 must be a table" },
     { "pc:grid({ 'a' }, { labels = { cols = {} } })", "labels has no 'cols', only: columns, rows" },
     { "pc:grid({ 'a' }, { wide = 1 })", "wide must be true or false" },
+    { "pc:grid({ ('x'):rep(1001) })", "a row can have at most 1000 cells" },
+    { "local r = {} for i = 1, 1001 do r[i] = 'x' end pc:grid({ r })", "a row can have at most 1000 cells" },
+    { "local t = {} for i = 1, 1001 do t[i] = 'x' end pc:grid(t)", "a grid can have at most 1000 entries" },
+    { "local r, t = ('x'):rep(1000), {} for i = 1, 101 do t[i] = r end pc:grid(t)", "the text is too long" },
+    { "local t = {} for y = 1, 5 do t[y] = {} for x = 1, 60 do t[y][x] = utf8.char(0x100 + y * 60 + x) end end pc:grid(t)", "a grid can have at most 256 different characters" },
     { "pc:panels({ { 'a', titel = 'x' } })", "panel 1 has no 'titel'" },
     { "pc:panels({ {} })", "the text of a panel must be text" },
     { "local t = {} for i = 1, 33 do t[i] = 'x' end pc:panels(t)", "panels can have at most 32 entries" },
@@ -759,6 +764,7 @@ static void on_made(void *ctx, uint64_t id, const chargen_result *m)
   if (!m) return;
   d->good++;
   memcpy(d->name, m->name->data, m->name->len);
+  d->name[m->name->len] = 0;
   d->version = m->version;
   d->supplies = m->supply_count;
   d->at = m->start;
@@ -774,9 +780,21 @@ static void t_chargen(void)
     "return { name = 'Zed', start = { x = 1, y = 1 }, version = -1 }",
     "return setmetatable({}, { __index = function() while true do end end })", "error('x')", "while true do end"
   };
+  static const char *const early[] = {
+    "version = 3", "function chargen(session)",
+    "  session:panels{ { session.text.bar(1, 2, { width = 4 }), color = 'red', title = 'You' }, session.text.spark({ 1, 2 }) }",
+    "  session:checklist({ { 'Name', true }, 'Race' }) session:compass({ 'up' })",
+    "  session:tell(tostring(session:progress('Rolling', 0, { width = 2 })))",
+    "  for _, f in ipairs{ 'compass', 'minimap', 'draw_map' } do",
+    "    local ok, why = pcall(session[f], session) session:tell(why) ok, why = pcall(session.text[f]) session:tell(why)",
+    "  end",
+    "  return { name = session:ask_name('Name? '), start = { x = 1, y = 2 } }", "end",
+    "function migrate(char, from) char:set('thing', from) end", NULL
+  };
   stage g;
   made d;
   size_t i;
+  const char *text;
   open_basic(&g);
   memset(&d, 0, sizeof d);
   stage_file(&g, "chargen.lua",
@@ -796,6 +814,20 @@ static void t_chargen(void)
   CHECK_U(d.calls, 1);
   CHECK_U(d.good, 1);
   CHECK(strcmp(d.name, "Zara") == 0 && d.version == 3 && d.supplies == 2 && d.at.y == 2 && d.at.z == 0);
+  /* Who has no character yet has a screen, and all that needs no place in the world. */
+  stage_lines(&g, "chargen.lua", early);
+  CHECK_OK(script_load(g.s, "chargen.lua", 1, &g.problems));
+  CHECK_OK(script_chargen(g.s, 1, on_made, &d));
+  text = type(&g, "zoe");
+  CHECK_SEES(text, "\xe2\x94\x8c\xe2\x94\x80 You \xe2\x94\x80");
+  CHECK_SEES(text, "] 1/2 \xe2\x94\x82 \xe2\x94\x82 \xe2\x96\x81\xe2\x96\x88 \xe2\x94\x82\n");
+  CHECK_SEES(text, "\n[x] Name\n[ ] Race\n");
+  CHECK_SEES(text, "Rolling [\xe2\x96\x88\xe2\x96\x88]\ntrue\n");
+  CHECK_SEES(text, "compass needs a list of directions here");
+  CHECK_SEES(text, "minimap needs at = a location here");
+  CHECK_SEES(text, "draw_map needs at = a location here");
+  CHECK(d.calls == 2 && d.good == 2 && strcmp(d.name, "Zoe") == 0);
+  d.calls = d.good = 1;
   /* Gone in the middle: nothing is left, and nobody is told. */
   CHECK_OK(script_chargen(g.s, 1, on_made, &d));
   script_chargen_end(g.s, 1);

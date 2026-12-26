@@ -201,6 +201,14 @@ int64_t ask_db(game *g, const char *sql)
   return v;
 }
 
+int64_t ask_until(game *g, const char *sql, int64_t want)
+{
+  int64_t v = ask_db(g, sql);
+  int i;
+  for (i = 0; i < 2000 && v != want; i++) { server_round(g->v, 5); v = ask_db(g, sql); }
+  return v;
+}
+
 int64_t count_rows(game *g, const char *table)
 {
   char sql[80];

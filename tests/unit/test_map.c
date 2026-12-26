@@ -342,6 +342,70 @@ static void t_bad_glyphs(void)
   stage_close(&g);
 }
 
+/* Two cells in one character, in the colors of what is there. */
+#define UP "\xe2\x96\x80"
+#define LOW "\xe2\x96\x84"
+static void t_pixels(void)
+{
+  /* What the script gets, with < for the braces. Alice is at (0, 0) and Bob at (1, 0). */
+  static const struct { const char *opts, *want; } shown[] = {
+    /* A name, a number, its own shade; a background is a color too; with neither, the one of its kind. */
+    { "distance = 1", "<1 on_#606060}" UP "</}<#0000ff on_15}" UP "</}<2 on_14}" UP "</}\n<200}" UP "</} <#606060}" UP "</}" },
+    /* The same color goes on, and nothing is drawn where nothing is. */
+    { "distance = 1, at = world.location(20, 21)", "<1 on_1}" UP UP "</}\n<1}" UP UP UP "</}" },
+    { "distance = 1, at = world.location(20, 20)", "<1 on_1}" UP UP "</}" },                          /* no empty rows */
+    { "distance = 1, at = world.location(20, 22)", "<1 on_1}" UP UP "</}<1}" LOW "</}" },             /* only the lower half */
+    { "distance = 1, at = world.location(500, 500)", "" },
+    /* Marks are pixels as well, with and without a color, and one that is far away stays at the edge. */
+    { "distance = 1, marks = { { at = world.location(-1, -1), color = 'gold' }, { at = world.location(0, 1) }, { at = world.location(-900, 0), edge = true, color = 'on_#010203' } }",
+      "<#ffd700 on_#010203}" UP "</}<#0000ff on_15}" UP "</}<2 on_14}" UP "</}\n<200}" UP "</}<11}" UP "</}<#606060}" UP "</}" },
+    { "distance = 1, cells = { pc }", " <15}" UP "</}" },
+    { "distance = 1, cells = {}", "" },
+    { "distance = 1, cells = {}, marks = { { at = pc, color = 'black' } }", " <0}" UP "</}" },
+    { "distance = 1, cells = {}, marks = { { at = pc, color = 'dim' } }", " <#ff4040}" UP "</}" }
+  };
+  static const char *const plain[] = {
+    "pc:set_screen{ colors = 16 }", "pc:set_screen{ colors = 0 }", "pc:set_screen{ utf8 = false }", "pc:set_screen{ reader = true }"
+  };
+  size_t i;
+  char code[600];
+  stage g;
+  CHECK_OK(stage_open(&g));
+  stage_file(&g, "objects/n.lua", "object { id = 'n', tags = { 'terrain' }, glyph = '.', color = 'red' }");
+  stage_file(&g, "objects/s.lua", "object { id = 's', tags = { 'terrain' }, glyph = '.', color = 'bold #00f' }");
+  stage_file(&g, "objects/b.lua", "object { id = 'b', tags = { 'terrain' }, glyph = '.', color = 'on_green' }");
+  stage_file(&g, "objects/d.lua", "object { id = 'd', tags = { 'terrain' }, glyph = '.' }");
+  stage_file(&g, "objects/w.lua", "object { id = 'w', tags = { 'terrain' }, glyph = '.', color = 'dim' }");
+  stage_file(&g, "objects/i.lua", "object { id = 'i', tags = { 'terrain' }, glyph = '.', color = '200' }");
+  stage_file(&g, "objects/cup.lua", "object { id = 'cup', glyph = 'u' }");
+  stage_file(&g, "maps/room.lua", "map { origin = { x = -1, y = -1 }, legend = { n = 'n', s = 's', b = 'b', d = 'd', w = 'w', i = 'i' }, rows = { 'nsb', 'ddd', 'i w' } }");
+  stage_file(&g, "maps/field.lua", "map { origin = { x = 19, y = 20 }, legend = { n = 'n' }, rows = { 'nn', 'nn', 'nnn' } }");
+  stage_must_load(&g);
+  CHECK_OK(import_as(&g, "room", 1, NULL, NULL));
+  CHECK_OK(import_as(&g, "field", 1, NULL, NULL));
+  g.at[0].tn.caps.colors = 256;
+  g.at[0].tn.caps.utf8 = 1;
+  session_refresh_caps(&g.at[0]);
+  for (i = 0; i < ARRAY_LEN(shown); i++) {
+    (void)snprintf(code, sizeof code, "pc:tell((pc.text.minimap{ sight = false, pixels = true, %s }:gsub('{', '<')))", shown[i].opts);
+    fprintf(stderr, "  %s\n", shown[i].opts);
+    CHECK_TEXT(stage_run(&g, code), shown[i].want);
+  }
+  /* A single thing may say nonsense; then it looks like any thing. */
+  (void)stage_run(&g, "world.location(500, 500):create('cup', { color = 'red} {clear' }) world.location(501, 500):create('cup', { color = 'on_' }) world.location(502, 500):create('cup', { color = 7 })");
+  CHECK_TEXT(stage_run(&g, "pc:tell((pc.text.minimap{ sight = false, pixels = true, distance = 1, at = world.location(501, 500) }:gsub('{', '<')))"), "<#c0c0c0}" UP UP UP "</}");
+  /* On the screen itself: the upper cell is the letter, the lower one what is behind it. */
+  CHECK_SEES(stage_run(&g, "pc:minimap{ distance = 1, sight = false, pixels = true }"), "\033[0;31;48;5;");
+  /* Who cannot see pixels gets the letters, exactly as without the option. */
+  for (i = 0; i < ARRAY_LEN(plain); i++) {
+    fprintf(stderr, "  %s\n", plain[i]);
+    (void)stage_run(&g, "pc:set_screen{ colors = 256, utf8 = true, reader = false }");
+    (void)stage_run(&g, plain[i]);
+    CHECK_TEXT(stage_run(&g, "local o = { distance = 1, sight = false } local a = pc.text.minimap(o) o.pixels = true pc:tell(tostring(a == pc.text.minimap(o) and #a > 5))"), "true");
+  }
+  stage_close(&g);
+}
+
 /* Every problem has its place, each thing that is missing is told once, and
  * nothing has changed. */
 static void t_where_wrong(void)
@@ -494,6 +558,7 @@ const test_case suite_map[] = {
   { "large_map", t_large_map, T_PLAIN },
   { "import_sweep", t_sweep_import, T_SWEEP },
   { "draw", t_draw, T_PLAIN },
+  { "pixels", t_pixels, T_PLAIN },
   { "bad_glyphs", t_bad_glyphs, T_PLAIN },
   { "small_screens", t_small_screens, T_PLAIN },
   { "in_words", t_in_words, T_PLAIN },
