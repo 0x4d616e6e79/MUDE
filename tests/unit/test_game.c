@@ -432,13 +432,23 @@ static int ends_with(const buffer *b, const char *z)
   return yes;
 }
 
-static int whole_lines(const buffer *b)                    /* the finished bars, or -1 */
+/* The finished bars, or -1. Behind a question the line only goes on when she
+ * pressed Enter, which her own client shows: at most enters times. */
+static int whole_lines(const buffer *b, unsigned enters)
 {
-  size_t i, from = 0, bars = 0;
+  static const char *const asked[] = { "Well? ", "-- Enter for more, q to stop -- " };
+  size_t i, k, from = 0, bars = 0;
   const char *p = b->data;
   for (i = 0; i < b->len; i++) {
     size_t at = i;
     if (p[i] == '\n') { from = i + 1; continue; }
+    for (k = 0; i == from && k < ARRAY_LEN(asked); k++) {
+      size_t n = strlen(asked[k]);
+      if (b->len - i <= n || memcmp(p + i, asked[k], n) != 0 || p[i + n] == '\r') continue;
+      if (enters-- == 0) { fprintf(stderr, "  something behind a question\n"); goto wrong; }
+      from = i = at = i + n;
+      k = (size_t)-1;                                      /* perhaps the next question */
+    }
     if (p[i] == '>' && i + 1 < b->len && p[i + 1] == ' ' && i != from) { fprintf(stderr, "  a prompt in a line\n"); goto wrong; }
     if (p[i] != '[') continue;
     while (i + 1 < b->len && p[i + 1] == '#') i++;
@@ -478,7 +488,7 @@ static void t_growing_storm(void)
   client a, b;
   int step, k, bars;
   unsigned questions = 0;
-  size_t was;
+  size_t was, answered = 0;
   buffer screen;
   game_config(&g);
   bag_content(&g);
@@ -504,7 +514,7 @@ static void t_growing_storm(void)
       if (test_below(3) == 0) time_test_advance_ms(test_below(900));
       if (test_below(40) == 0) time_test_advance_ms(5000);
     } else time_test_advance_ms(250);                      /* in the end, all of it is over */
-    /* Until nothing is on its way any more, or her Enter would come too late for what she saw. */
+    /* Until nothing seems to be on its way any more. */
     do {
       was = a.in.len;
       time_sleep_ms(1);
@@ -513,15 +523,15 @@ static void t_growing_storm(void)
       client_read(&b);
     } while (a.in.len > was);
     buf_clear(&b.in);
-    if (!ends_with(&a.in, "Well?") && !ends_with(&a.in, "q to stop --")) continue;
+    if (a.in.len == answered || (!ends_with(&a.in, "Well?") && !ends_with(&a.in, "q to stop --"))) continue;
     SEND(&a, "\r\n");
-    buf_add(&a.in, "\r\n", 2);
+    answered = a.in.len;
     questions++;
     rounds(&g, 3);
   }
   buf_init(&screen, MEM_GENERAL, 0);
   as_seen(&screen, &a.in);
-  bars = whole_lines(&screen);
+  bars = whole_lines(&screen, questions);
   fprintf(stderr, "  %d bars, %u questions\n", bars, questions);
   CHECK(bars >= 10 && questions > 0);
   CHECK(screen.len > 2 && memcmp(screen.data + screen.len - 2, "> ", 2) == 0);
