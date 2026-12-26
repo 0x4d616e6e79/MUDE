@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "program.h"
 
+#include "console.h"
 #include "dump.h"
 #include "platform_time.h"
 
@@ -202,6 +203,8 @@ void program_try(stage *g, buffer *code, unsigned lines, int cut, int at_end, in
   check_whole(&g->w, code->data);
   ticks(g, 1 + (unsigned)chosen(10));
   is_text(seen_by(g, ALICE), code->data);
+  /* A timer may have shown her a long text, and that would swallow the next command. */
+  for (pages = 0; !tasks && console_waiting(&g->at[ALICE]) && pages < 100; pages++) (void)type(g, "q");
   is_text(seen_by(g, BOB), code->data);
   check_whole(&g->w, code->data);
   g->cfg.v[CFG_SCRIPT_COMMAND_INSTR] = usual;
