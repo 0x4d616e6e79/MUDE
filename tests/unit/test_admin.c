@@ -1128,6 +1128,8 @@ static unsigned count_backups(const game *g)
   return backups_seen;
 }
 
+static err see_made(void *ctx, const char *name) { backups_seen += strncmp(name, ctx, strlen(ctx)) == 0; return ERR_OK; }
+
 static void t_backup(void)
 {
   game g, old;
@@ -1198,6 +1200,50 @@ static void t_backup(void)
   game_close(&g);
   buf_init(&why, MEM_GENERAL, 0);
   buf_free(&why);
+}
+
+/* The clock was wrong for some time: there are backups from years to come. They
+ * keep neither the daily one from being made nor a new one from being kept. */
+static void t_backup_clock(void)
+{
+  static const char *const names[] = {
+    "mud-20200101-000000.db", "mud-20210101-000000.db", "mud-20980101-000000.db", "mud-20980102-000000.db", "mud-20980103-000000.db", "mud-20980104-000000.db", "mud-99991231-235959.db"
+  };
+  static const char *const others[] = { "mud-20981301-000000.db", "mud-00000000-000000.db", "mud-20980101-000000.db.old", "mud-2098010a-000000.db", "mud.db", "mud-20980101_000000.db" };
+  const unsigned later = (unsigned)test_row();             /* so many of those from the future */
+  game g;
+  client a;
+  char path[700], made[80];
+  unsigned i, k;
+  game_config(&g);
+  small_content(&g);
+  g.cfg.v[CFG_DB_BACKUP_KEEP] = 3;
+  (void)snprintf(path, sizeof path, "%s/backups", g.cfg.var_dir);
+  CHECK_OK(dir_make(g.cfg.var_dir));
+  CHECK_OK(dir_make(path));
+  for (i = 0; i < 2 + later; i++) { (void)snprintf(path, sizeof path, "%s/backups/%s", g.cfg.var_dir, names[i]); CHECK_OK(file_write_all(path, "x", 1)); }
+  for (i = 0; i < ARRAY_LEN(others); i++) { (void)snprintf(path, sizeof path, "%s/backups/%s", g.cfg.var_dir, others[i]); CHECK_OK(file_write_all(path, "x", 1)); }
+  CHECK_OK(game_open(&g));
+  boss(&g, &a, "boss");
+  CHECK_U(count_backups(&g), 2 + later + ARRAY_LEN(others));
+  seconds(&g, 70);                                         /* the daily one is due, whatever the names say */
+  for (i = 0; i < 2000 && (server_admin(g.v)->backing_up || !server_admin(g.v)->backup_tried); i++) server_round(g.v, 2);
+  for (k = 0; k < 6; k++) {
+    int64_t at = server_admin(g.v)->backup_at;
+    wall_date d;
+    CHECK(at > 0 && at <= time_wall_sec());
+    time_utc(at, &d);
+    (void)snprintf(made, sizeof made, "mud-%04d%02d%02d-", d.year, d.month, d.day);
+    (void)snprintf(path, sizeof path, "%s/backups", g.cfg.var_dir);
+    backups_seen = 0;
+    CHECK_OK(dir_each(path, ".db", see_made, made));
+    if (backups_seen != (k + 1 < 3 ? k + 1 : 3)) { fprintf(stderr, "  after %u: %u of today are kept\n", k + 1, backups_seen); CHECK(0); }
+    CHECK_U(count_backups(&g), 3 + ARRAY_LEN(others));
+    time_test_advance_ms(2000);
+    expect(&g, &a, "@backup now", "The backup is ready: ");
+  }
+  client_close(&a);
+  game_close(&g);
 }
 
 static int times_seen(const client *c, const char *z)
@@ -2712,6 +2758,7 @@ const test_case suite_admin[] = {
   { "settings", t_settings, T_PLAIN },
   { "countdown", t_countdown, T_PLAIN },
   { "backup", t_backup, T_PLAIN },
+  { "backup_clock", t_backup_clock, T_ROWS(6) },
   { "backup_fails", t_backup_fails, T_PLAIN },
   { "garbage", t_garbage, T_LONG },
   { "examples", t_examples, T_ROWS(ORDERS) },

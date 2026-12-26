@@ -1198,7 +1198,7 @@ CREATE INDEX audit_account ON audit (account, at);
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
-**Backups** use SQLite's backup API daily and on request, keep the last `db.backup_keep`, and are opened and checked after writing. They are `var/backups/mud-YYYYMMDD-HHMMSS.db` (UTC), written under another name until they are good. The first is due a minute after the start if the last is a day old.
+**Backups** use SQLite's backup API daily and on request, keep the last `db.backup_keep`, and are opened and checked after writing. They are `var/backups/mud-YYYYMMDD-HHMMSS.db` (UTC), written under another name until they are good. The first is due a minute after the start if the last is a day old. Backups that seem to come from the future were made while the clock was wrong. They keep no new one from being made, and they are the first to go.
 
 ## 15. Errors and recovery
 

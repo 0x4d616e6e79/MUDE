@@ -43,7 +43,10 @@ static int64_t backup_date(const char *name)
   return date_sec(v[0], v[1], v[2], v[3], v[4], v[5]);
 }
 
-typedef struct backups { const char *dir; unsigned count, drop; int64_t newest; buffer *rows; } backups;
+/* made is the date of the one that was just made. Those that seem to be newer
+ * come from a clock that was wrong: they go before the oldest, or no new one
+ * would last. */
+typedef struct backups { const char *dir; unsigned count, later, drop, drop_later; int64_t made, newest; buffer *rows; } backups;
 
 static err see_backup(void *ctx, const char *name)
 {
@@ -54,6 +57,11 @@ static err see_backup(void *ctx, const char *name)
   b->count++;
   if (date > b->newest) b->newest = date;
   (void)snprintf(path, sizeof path, "%s/%s", b->dir, name);
+  if (b->made && date > b->made) {
+    b->later++;
+    if (b->drop_later > 0) { b->drop_later--; return file_remove(path); }
+    return ERR_OK;
+  }
   if (b->drop > 0) { b->drop--; return file_remove(path); }           /* the oldest come first */
   if (b->rows) {
     char when[TIME_TEXT_MAX];
@@ -103,11 +111,11 @@ static err make_backup(db_job *j, db_conn *c)
   buf_addf(&j->report, "%s, %ld KB, checked", strrchr(path, '/') + 1, (long)(file_size(path) / 1024));
   memset(&b, 0, sizeof b);
   b.dir = dir;
+  b.made = backup_date(strrchr(path, '/') + 1);
   if (look_at_backups(dir, &b) == ERR_OK && b.count > j->tag) {
     unsigned drop = b.count - (unsigned)j->tag;
-    memset(&b, 0, sizeof b);
-    b.dir = dir;
-    b.drop = drop;
+    b.drop_later = drop < b.later ? drop : b.later;
+    b.drop = drop - b.drop_later;
     (void)look_at_backups(dir, &b);                       /* the backup is good, whatever happens to the old ones */
   }
   return ERR_OK;
