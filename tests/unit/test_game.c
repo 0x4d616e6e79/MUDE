@@ -171,8 +171,8 @@ static void t_two_players(void)
   expect(&g, &a, "s", "> ");
   expect(&g, &a, "s", "You push the door open.");
   expect(&g, &a, "who", "Bob");
-  expect(&g, &a, "screen", "Choose 1-6: ");
-  expect(&g, &a, "4", "Do you use a screen reader?");
+  expect(&g, &a, "screen", "Choose 1-7: ");
+  expect(&g, &a, "5", "Do you use a screen reader?");
   CHECK(!client_saw(&a, "20/20"));                        /* no prompt of the game in between */
   expect(&g, &a, "y", "> ");
   expect(&g, &a, "l", "Ways: ");
@@ -219,7 +219,7 @@ static void t_leaving(void)
   hang_up(&g, &c[4]);
   SEND(&c[0], "quit\r\nlook\r\nlook\r\n");
   hang_up(&g, &c[1]);                                      /* the line breaks */
-  expect(&g, &c[2], "screen", "Choose 1-6: ");             /* in the middle of a question */
+  expect(&g, &c[2], "screen", "Choose 1-7: ");             /* in the middle of a question */
   for (i = 0; i < 1500 && player(&g, "Adama"); i++) server_round(g.v, 2);
   CHECK(!player(&g, "Adama") && player(&g, "Adamb") && player(&g, "Adamc"));
   hang_up(&g, &c[2]);

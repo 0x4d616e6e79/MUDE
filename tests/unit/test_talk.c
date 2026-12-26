@@ -152,7 +152,7 @@ static const talk orders[] = {
 /* $P is everybody's password. */
 static const talk visits[] = {
   /* The name */
-  { "", "Account name, or new: |~letters" }, { "   ", "Account name, or new: |~letters" }, { "x", "The name of an account has 3 to 16 letters and nothing else. Type new if you have no account yet." }, { "abcdefghijklmnopq", "3 to 16 letters" }, { "bob1", "3 to 16 letters" }, { "bob smith", "3 to 16 letters" }, { "b\xc3\xb6""b", "3 to 16 letters" },
+  { "", "Account name, or new: |~letters" }, { "   ", "Account name, or new: |~letters" }, { "x", "The name of an account has 3 to 16 letters and nothing else. Type new if you have no account yet." }, { "abcdefghijklmnopq", "3 to 16 letters" }, { "bob1", "3 to 16 letters" }, { "bob smith", "3 to 16 letters" }, { "b\xc3\xb6""b", "Only the letters A to Z" },
   { "all", "3 to 16 letters" }, { "HERE", "3 to 16 letters" }, { "none", "3 to 16 letters" }, { "quit", "Password: |~Goodbye" }, { "@who", "3 to 16 letters|~Alice" }, { "@help", "3 to 16 letters|~@status" }, { "bob|", "That name and that password do not belong together." }, { "  BOB  |$P", "Welcome back, Bob. You were last here on|~BOB" }, { "nobody|$P", "That name and that password do not belong together.|~nobody" },
   { "bob|bob", "That name and that password do not belong together." }, { "bob|$P ", "That name and that password do not belong together." }, { "bob| $P", "That name and that password do not belong together." }, { "bob|x|bob|$P", "do not belong together.|Welcome back, Bob." }, { "$P", "3 to 16 letters|~$P" }, { "bob|@help", "do not belong together.|~@status" },
   /* Too many wrong passwords */

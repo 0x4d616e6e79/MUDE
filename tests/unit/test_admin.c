@@ -90,6 +90,18 @@ static int64_t audited(game *g, const char *action, const char *outcome)
   return ask_db(g, sql);
 }
 
+/* It can be written again, and is tried again after a minute at the latest. */
+static void audit_again(game *g)
+{
+  int i;
+  for (i = 0; i < 5 && (i == 0 || server_admin(g->v)->log->failed); i++) {
+    rounds(g, 20);                                         /* what failed before may not be known yet */
+    time_test_advance_ms(70000);
+    settle_log(g);
+  }
+  CHECK(!server_admin(g->v)->log->failed && !server_admin(g->v)->log->next);
+}
+
 static session *of(game *g, const char *name) { pc *p = player(g, name); CHECK(p != NULL && p->user != NULL); return p->user; }
 
 /* What it is for ----------------------------------------------------------- */
@@ -672,7 +684,7 @@ static void t_no_audit(void)
   /* These store nothing, and without them nobody could look after it. */
   static const char *const work[][2] = {
     { "@say Hello", "Hello" }, { "@config set rate.cmd_per_sec 500", "Type yes" }, { "yes", "Done" }, { "@char show anna", "coin" }, { "@save", "saved" }, { "@shutdown 5", "Type yes" }, { "yes", "" },
-    { "@shutdown cancel", "cancel" }, { "@session watch anna", "You see what" }, { "@session stop", "Done" }, { "@session hold anna 1m", "Done" }, { "@session release anna", "Done" }, { "@audit Boss", "" }
+    { "@shutdown cancel", "cancel" }, { "@session watch anna", "You see what" }, { "@session stop", "Done" }, { "@session hold anna 1m", "Done" }, { "@session release anna", "Done" }, { "@audit Boss", "sign-in" }
   };
   static const char *const later[] = { "@say", "@config set", "@char show", "@save", "@shutdown", "@shutdown cancel", "@session watch", "@session stop", "@session hold", "@session release", "@audit" };
   game g;
@@ -691,9 +703,8 @@ static void t_no_audit(void)
     if (which == 0) (void)ask_db(&g, "CREATE TRIGGER no_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'full'); END");
     else {
       (void)ask_db(&g, "DROP TRIGGER no_audit");
-      time_test_advance_ms(70000);                         /* it is tried again after a minute at the latest */
       settle(&g);
-      settle_log(&g);
+      audit_again(&g);
       /* What was done without an entry has one now. */
       for (i = 0; i < ARRAY_LEN(later); i++) if (audited(&g, later[i], "succeeded") != 1) { fprintf(stderr, "  %s is on record %ld times, %ld entries\n", later[i], (long)audited(&g, later[i], "%"), (long)count_rows(&g, "audit")); CHECK(0); }
       CHECK(audited(&g, "@account%", "succeeded") == 0 && audited(&g, "@spawn", "succeeded") == 0 && audited(&g, "@%", "started") == 0);
@@ -1914,7 +1925,7 @@ static void t_saving_fails(void)
   (void)ask_db(&g, "DROP TRIGGER no_save");
   (void)ask_db(&g, "DROP TRIGGER no_save_2");
   if (test_row()) (void)ask_db(&g, "DROP TRIGGER no_save_3");
-  time_test_advance_ms(70000);
+  audit_again(&g);
   settle(&g);
   expect(&g, &a, "@motd set Hello", "Everybody who signs in sees");
   expect(&g, &a, "@spawn coin 5", "Done.");
