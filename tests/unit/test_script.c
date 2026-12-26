@@ -209,6 +209,10 @@ static void t_terminal(void)
   CHECK_SEES(run(&g, "pc:page(('line\\n'):rep(100)) pc:tell(pc:ask('Then? '))"), "-- Enter for more");
   CHECK_TEXT(type(&g, "q"), "Then? ");
   CHECK_TEXT(type(&g, "done"), "done");
+  CHECK_SEES(run(&g, "pc:page(('line\\n'):rep(100)) pc:tell(pc:ask('Then? '))"), "-- Enter for more");
+  CHECK_SEES(type(&g, "xq"), "-- Enter for more");
+  CHECK_TEXT(type(&g, "Quit"), "Then? ");
+  CHECK_TEXT(type(&g, "q"), "q");
   CHECK_TEXT(run(&g, "pc:tell(text.list{ 'a', 'b', 'c' } .. text.plural(2, 'wolf') .. text.article('owl') .. text.capital('x') .. text.width('{red}ab') .. text.strip('{red}ab') .. text.cut('abcdef', 3) .. text.pad('a', 3, 'right'))"), "a, b and c2 wolvesan owlX2abab…  a");
   stage_close(&g);
 }
@@ -1040,7 +1044,49 @@ done:
   stage_close(&g);
 }
 
+/* One mark at the start of a line: ":smiles" is ": smiles". */
+static void t_marks(void)
+{
+  static const char *const lines[][2] = {                  /* what is typed, and verb, text and words, or what else is answered */
+    { ":smiles", "me|:|smiles|1" }, { ": smiles", "me|:|smiles|1" }, { ":smiles at bob", "me|:|smiles at bob|3" }, { "  :smiles", "me|:|smiles|1" }, { ":", "me|:||0" }, { ":   ", "me|:||0" }, { "me smiles", "me|me|smiles|1" },
+    { "::", "me|:|:|1" }, { ":::::", "me|:|::::|1" }, { ":SMILES", "me|:|SMILES|1" }, { ":'x", "me|:|'x|1" }, { "':x", "say|'|:x|1" }, { "'hello there'", "say|'|hello there'|2" }, { "\"x", "say|\"|x|1" }, { ":{red}x", "me|:|{red}x|1" }, { ":{", "me|:|{|1" },
+    { ":\303\244rgert sich", "me|:|\303\244rgert sich|2" }, { ":\360\237\230\200", "me|:|\360\237\230\200|1" }, { ":%s%n", "me|:|%s%n|1" }, { ":north", "me|:|north|1" }, { ":1", "me|:|1|1" }, { ":@save", "me|:|@save|1" },
+    /* Whole words come first, and what only begins so does not count. */
+    { ":)", "grin|:)||0" }, { ":) x", "grin|:)|x|1" }, { ":)x", "me|:|)x|1" }, { ":))", "me|:|))|1" }, { ":( x", "me|:|( x|2" }, { ":)) x", "me|:|)) x|2" }, { ";", "wink|;-)||0" }, { ";x", "Unknown command." }, { ";-", "wink|;-)||0" }, { ";-x", "Unknown command." },
+    /* Not for these. */
+    { "mesmiles", "Unknown command." }, { "xsmiles", "Unknown command." }, { "x smiles", "ex|x|smiles|1" }, { "7up", "Unknown command." }, { "7 up", "ex|7|up|1" }, { "!x", "Unknown command." }, { "! x", "Unknown command." }, { "!", "Unknown command." }, { ".x", "Unknown command." },
+    { "{x", "Unknown command." }, { "\303\244", "Unknown command." }, { "@:x", "Unknown command." }, { "\\x", "Unknown command." }
+  };
+  stage g;
+  char line[600];
+  size_t i, n;
+  stage_basic(&g);
+#define TELLS(NAME, ALIASES, MORE) stage_file(&g, "commands/" NAME ".lua", "command { aliases = { " ALIASES " }" MORE " } function cmd_" NAME "(pc, args) pc:tell('" NAME "|' .. args.verb .. '|' .. args.text .. '|' .. #args.words) end")
+  TELLS("me", "':'", "");
+  TELLS("say", "\"'\", '\"'", "");
+  TELLS("grin", "':)'", "");
+  TELLS("wink", "';-)'", "");
+  TELLS("ex", "'x', '7'", "");
+  TELLS("secret", "'!'", ", level = 50");
+  stage_must_load(&g);
+  for (i = 0; i < ARRAY_LEN(lines); i++) {
+    const char *seen = type(&g, lines[i][0]);
+    if (strcmp(lines[i][0], ";") == 0 || strcmp(lines[i][0], ";-") == 0) { CHECK(strstr(seen, "wink|;")); continue; }          /* the start of a longer one */
+    if (strncmp(seen, lines[i][1], strlen(lines[i][1])) != 0 || strcspn(seen, "\n") != strlen(lines[i][1])) { fprintf(stderr, "  typed: %s\n  seen: %s\n  want: %s\n", lines[i][0], seen, lines[i][1]); CHECK(0); }
+  }
+  /* A word may be longer than any command, and is no command without the mark. */
+  for (n = 60; n < 500; n += n < 70 ? 1 : 97) {
+    memset(line, 'h', n);
+    line[n] = 0;
+    CHECK_SEES(type(&g, line), "Unknown command.");
+    line[0] = ':';
+    CHECK_SEES(type(&g, line), "me|:|hhhhhhhhhh");           /* and all of it, over several lines */
+  }
+  stage_close(&g);
+}
+
 const test_case suite_script[] = {
+  { "marks", t_marks, T_PLAIN },
   { "waiting", t_waiting, T_PLAIN },
   { "handlers", t_handlers, T_PLAIN },
   { "timers", t_timers, T_PLAIN },

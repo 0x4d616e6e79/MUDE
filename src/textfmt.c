@@ -559,12 +559,13 @@ static int lower_at(const char *p, size_t n, size_t from_end)
 
 static int is_vowel(int c) { return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'; }
 
-static int ends_with(const char *p, size_t n, const char *z)
+/* whole: only as a word of its own, or a mongoose would become mongeese. */
+static int ends_with(const char *p, size_t n, const char *z, int whole)
 {
   size_t len = strlen(z), i;
   if (n < len) return 0;
   for (i = 0; i < len; i++) if (tolower((unsigned char)p[n - len + i]) != z[i]) return 0;
-  return n == len || !isalpha((unsigned char)p[n - len - 1]);
+  return !whole || n == len || !isalpha((unsigned char)p[n - len - 1]);
 }
 
 /* Up to the word that counts: "sack of flour", "man in black". */
@@ -581,21 +582,24 @@ static size_t head_noun(const char *p, size_t n)
 
 static void plural_noun(buffer *out, const char *p, size_t n)
 {
-  static const char *const odd[][2] = {
-    { "man", "men" }, { "woman", "women" }, { "child", "children" }, { "foot", "feet" },
-    { "tooth", "teeth" }, { "goose", "geese" }, { "mouse", "mice" }, { "sheep", "sheep" },
-    { "fish", "fish" }, { "deer", "deer" }, { "wolf", "wolves" }, { "knife", "knives" },
-    { "elf", "elves" }, { "dwarf", "dwarves" }, { "thief", "thieves" }, { "shelf", "shelves" },
-    { "loaf", "loaves" }, { "leaf", "leaves" }, { "half", "halves" }, { "life", "lives" },
-    { "wife", "wives" }, { "staff", "staves" }, { "die", "dice" }, { "ox", "oxen" },
-    { "lens", "lenses" }
+  static const char *const odd[][2] = {                     /* as words of their own */
+    { "foot", "feet" }, { "goose", "geese" }, { "elf", "elves" }, { "half", "halves" }, { "life", "lives" }, { "scarf", "scarves" },
+    { "die", "dice" }, { "ox", "oxen" }, { "lens", "lenses" }
   };
+  static const char *const tails[][2] = {                   /* and at the end of others: werewolf, grandchild */
+    { "man", "men" }, { "child", "children" }, { "tooth", "teeth" }, { "mouse", "mice" }, { "wolf", "wolves" }, { "knife", "knives" }, { "dwarf", "dwarves" },
+    { "thief", "thieves" }, { "shelf", "shelves" }, { "loaf", "loaves" }, { "leaf", "leaves" }, { "wife", "wives" }, { "staff", "staves" }, { "hoof", "hooves" },
+    { "hero", "heroes" }, { "potato", "potatoes" }, { "tomato", "tomatoes" }, { "echo", "echoes" }, { "sheep", "sheep" }, { "fish", "fish" }, { "deer", "deer" }
+  };
+  static const char *const plain[] = { "human", "shaman", "talisman", "caiman", "roman", "german", "ottoman" };
   size_t i;
   int c = lower_at(p, n, 0), d = lower_at(p, n, 1);
-  for (i = 0; i < ARRAY_LEN(odd); i++) {
-    if (!ends_with(p, n, odd[i][0])) continue;
-    buf_add(out, p, n - strlen(odd[i][0]) + 1);   /* keeps the case of the first letter */
-    buf_add_z(out, odd[i][1] + 1);
+  for (i = 0; i < ARRAY_LEN(plain); i++) if (ends_with(p, n, plain[i], 0)) { buf_add(out, p, n); buf_add_c(out, 's'); return; }
+  for (i = 0; i < ARRAY_LEN(odd) + ARRAY_LEN(tails); i++) {
+    const char *const *w = i < ARRAY_LEN(odd) ? odd[i] : tails[i - ARRAY_LEN(odd)];
+    if (!ends_with(p, n, w[0], i < ARRAY_LEN(odd))) continue;
+    buf_add(out, p, n - strlen(w[0]) + 1);       /* keeps the case of the first letter */
+    buf_add_z(out, w[1] + 1);
     return;
   }
   if (c == 'y' && d && !is_vowel(d)) { buf_add(out, p, n - 1); buf_add_z(out, "ies"); return; }
@@ -635,16 +639,15 @@ static int starts_with(const char *p, size_t n, const char *z)
 
 void text_article(buffer *out, const char *p, size_t n)
 {
-  static const char *const an[] = { "hour", "honest", "honor", "honour", "heir" };
+  static const char *const an[] = { "hour", "honest", "honor", "honour", "heir", "uniden", "unim", "unin", "unill", "oner" };
   static const char *const has[] = { "the ", "a ", "an ", "some " };
-  static const char *const a[] = { "uni", "use", "usu", "eu", "one", "once", "ewe", "ute" };
+  static const char *const a[] = { "ubiq", "uku", "uni", "ura", "use", "usu", "ute", "uti", "uto", "eu", "ewe", "once", "one" };
   size_t at = first_seen(p, n), i;
   int vowel = at < n && is_vowel(tolower((unsigned char)p[at])), none = at < n && isupper((unsigned char)p[at]);
   for (i = 0; i < ARRAY_LEN(has); i++) if (starts_with(p + at, n - at, has[i])) none = 1;
   if (none) { buf_add(out, p, n); return; }                    /* Excalibur, the old bell */
-  for (i = 0; i < ARRAY_LEN(an); i++) if (starts_with(p + at, n - at, an[i])) vowel = 1;
   for (i = 0; i < ARRAY_LEN(a); i++) if (starts_with(p + at, n - at, a[i])) vowel = 0;
-  if (starts_with(p + at, n - at, "unin") || starts_with(p + at, n - at, "unim")) vowel = 1;
+  for (i = 0; i < ARRAY_LEN(an); i++) if (starts_with(p + at, n - at, an[i])) vowel = 1;
   buf_add_z(out, vowel ? "an " : "a ");
   buf_add(out, p, n);
 }

@@ -359,13 +359,21 @@ static void t_english(void)
     { "sack of flour", "sacks of flour" }, { "loaf of bread", "loaves of bread" }, { "man in black", "men in black" }, { "bottle with a wolf on it", "bottles with a wolf on it" },
     { "Knife of the Elf", "Knives of the Elf" }, { "{red}sack{/} of coal", "sacks of coal" }, { "leather boots", "leather boots" }, { "pair of gloves", "pairs of gloves" },
     { "glass", "glasses" }, { "cutlass", "cutlasses" }, { "lens", "lenses" }, { "octopus", "octopuses" }, { "s", "ses" }, { " of ", " of s" }, { "of flour", "of flours" },
-    { "a of ", "a of s" }, { "sack of", "sack ofs" }, { "sack  of  flour", "sack  of  flours" }, { "proof", "proofs" }, { "sack OF flour", "sack OF flours" }
+    { "a of ", "a of s" }, { "sack of", "sack ofs" }, { "sack  of  flour", "sack  of  flours" }, { "proof", "proofs" }, { "sack OF flour", "sack OF flours" },
+    { "swordsman", "swordsmen" }, { "Fisherman", "Fishermen" }, { "woman", "women" }, { "shaman", "shamans" }, { "talisman", "talismans" }, { "HUMAN", "HUMANs" }, { "man-at-arms", "man-at-arms" }, { "werewolf", "werewolves" },
+    { "bookshelf", "bookshelves" }, { "grandchild", "grandchildren" }, { "quarterstaff", "quarterstaves" }, { "swordfish", "swordfish" }, { "reindeer", "reindeer" }, { "mongoose", "mongooses" }, { "goose", "geese" }, { "wild goose", "wild geese" },
+    { "box", "boxes" }, { "musk ox", "musk oxen" }, { "ox", "oxen" }, { "fox", "foxes" }, { "belief", "beliefs" }, { "elf", "elves" }, { "half-elf", "half-elves" }, { "shelf", "shelves" }, { "afterlife", "afterlifes" }, { "potato", "potatoes" },
+    { "piano", "pianos" }, { "hero of the realm", "heroes of the realm" }, { "dormouse", "dormice" }, { "mouse", "mice" }, { "blouse", "blouses" }, { "die", "dice" }, { "eddie", "eddies" }, { "hoof", "hooves" }, { "roof", "roofs" }, { "ma", "mas" }, { "an", "ans" }
   };
   static const char *const articles[][2] = {
     { "apple", "an apple" }, { "sword", "a sword" }, { "unicorn", "a unicorn" }, { "hour", "an hour" },
     { "{red}axe{/}", "an axe" }, { "uninspired rat", "an uninspired rat" }, { "", "a " },
     { "Excalibur", "Excalibur" }, { "{red}Anna's axe{/}", "Anna's axe" }, { "the old bell", "the old bell" }, { "The bell", "The bell" }, { "a bell", "a bell" }, { "some water", "some water" },
-    { "theater", "a theater" }, { "the", "a the" }, { "a", "an a" }, { "ant", "an ant" }, { "somebody", "a somebody" }
+    { "theater", "a theater" }, { "the", "a the" }, { "a", "an a" }, { "ant", "an ant" }, { "somebody", "a somebody" },
+    { "unidentified potion", "an unidentified potion" }, { "unidirectional door", "a unidirectional door" }, { "unimpressive rat", "an unimpressive rat" }, { "utility belt", "a utility belt" }, { "utter fool", "an utter fool" },
+    { "useless key", "a useless key" }, { "usher", "an usher" }, { "urn", "an urn" }, { "ukulele", "a ukulele" }, { "one-eyed orc", "a one-eyed orc" }, { "onerous task", "an onerous task" }, { "onion", "an onion" },
+    { "once proud knight", "a once proud knight" }, { "hourglass", "an hourglass" }, { "horse", "a horse" }, { "heirloom", "an heirloom" }, { "honeycomb", "a honeycomb" }, { "umbrella", "an umbrella" }, { "eel", "an eel" }, { "ewe", "a ewe" },
+    { "un", "an un" }, { "uni", "a uni" }, { "u", "an u" }, { "{", "a {" }, { "{red}unidentified{/} ring", "an unidentified ring" }, { "{red}{bold}utility{/}{/} belt", "a utility belt" }, { "12 coins", "a 12 coins" }, { "\303\244pfel", "a \303\244pfel" }
   };
   size_t i;
   buffer b;

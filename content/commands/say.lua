@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-2.0-only
-command { help = "Speak to everyone who can hear you" }
+command { aliases = { "'", '"' }, help = "Speak to everyone who can hear you: say Hello! or 'Hello!" }
 
 local things = use("lib/things")
 

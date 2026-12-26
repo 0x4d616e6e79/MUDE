@@ -167,7 +167,28 @@ static void t_shown(void)
   buf_free(&all);
 }
 
+/* Some editors begin a file with a mark that nobody sees. */
+static void t_editor_mark(void)
+{
+  static const struct { const char *text; int good; } files[] = {
+    { "\357\273\277return { net = { port = 5001 } }", 1 }, { "\357\273\277\r\nreturn { net = { port = 5001 } }\r\n", 1 }, { "return { net = { port = 5001 } }", 1 },
+    { "\357\273return { net = { port = 5001 } }", 0 }, { "\357return { net = { port = 5001 } }", 0 }, { "\357\273\277\357\273\277return { net = { port = 5001 } }", 0 }, { "\377\376r\1", 0 }, { "return { net = { port = 5001 } }\357\273\277", 0 },
+    { "\357\273\277", 0 }, { "", 0 }
+  };
+  size_t i;
+  config c;
+  buffer p;
+  buf_init(&p, MEM_GENERAL, 0);
+  for (i = 0; i < ARRAY_LEN(files); i++) {
+    config_defaults(&c);
+    if ((read_text(&c, files[i].text, &p) == ERR_OK) != files[i].good) { fprintf(stderr, "  file %lu: %.*s\n", UL(i), (int)p.len, p.data ? p.data : ""); CHECK(0); }
+    if (files[i].good) CHECK(c.v[CFG_NET_PORT] == 5001 && p.len == 0); else CHECK(p.len > 0);
+  }
+  buf_free(&p);
+}
+
 const test_case suite_config[] = {
+  { "editor_mark", t_editor_mark, T_PLAIN },
   { "reads", t_reads, T_SWEEP },
   { "rejects_whole", t_rejects_whole, T_PLAIN },
   { "lists_every_problem", t_lists_every_problem, T_PLAIN },

@@ -357,6 +357,7 @@ static void t_forget_object(void)
 /* The check of this step: a broken script is found and mended while everybody plays on. */
 static void t_broken_script(void)
 {
+  char line[80];
   game g;
   client a, b;
   bag_content(&g);
@@ -397,6 +398,13 @@ static void t_broken_script(void)
   expect(&g, &a, "@script trace bob 60", "For 60 seconds");
   expect(&g, &b, "away", "Moved.");
   if (!wait_for(&g, &a, "* fact enter of #") || !client_saw(&a, "nobody listens")) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  /* By number as well, and only of what is there. */
+  (void)sprintf(line, "@script trace #%lu 60", UL(player(&g, "bob")->body->first->by_id.id));
+  expect(&g, &a, line, "For 60 seconds");
+  expect(&g, &a, "@script trace 999999 60", "no ");
+  expect(&g, &a, "@script trace # 60", "#");
+  expect(&g, &a, "@script trace bob 0", "1 to 3600");
+  expect(&g, &a, "@script trace nobody 60", "nobody");
   CHECK(server_net(g.v)->count == 2 && !a.eof && !b.eof);
   client_close(&a);
   client_close(&b);
@@ -884,6 +892,10 @@ static void t_watch(void)
 
 static void t_sessions(void)
 {
+  static const struct { int32_t colors; uint8_t utf8, reader, no_map; const char *want; } terminals[] = {
+    { 0, 0, 0, 0, "colors none, no UTF-8\r\n" }, { 16, 1, 0, 0, "colors 16, UTF-8\r\n" }, { 256, 1, 1, 0, "colors 256, UTF-8, screen reader\r\n" }, { 1 << 24, 0, 1, 1, "colors all, no UTF-8, screen reader, no map" }
+  };
+  size_t i;
   game g;
   client a, b;
   bag_content(&g);
@@ -892,6 +904,14 @@ static void t_sessions(void)
   boss_plays(&g, &a, "boss");
   expect(&g, &a, "@session show bob", "Terminal");
   expect(&g, &a, "@session show me", "Boss");
+  for (i = 0; i < ARRAY_LEN(terminals); i++) {
+    session *s = of(&g, "bob");
+    s->caps.colors = terminals[i].colors;
+    s->caps.utf8 = terminals[i].utf8;
+    s->caps.reader = terminals[i].reader;
+    s->caps.no_map = terminals[i].no_map;
+    expect(&g, &a, "@session show bob", terminals[i].want);
+  }
   expect(&g, &a, "@tell bob Come {bold}here{/}.", "Done.");
   CHECK(wait_for(&g, &b, "[Staff] Boss tells you: Come here."));
   expect(&g, &a, "@tell 1 hello", "Give the name of a character.");

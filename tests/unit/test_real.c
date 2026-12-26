@@ -494,6 +494,8 @@ static void t_company(void)
     { "drop 2 coins", "Anna drops 2 silver coins.", "You drop" }, { "get coin", "Anna takes a silver coin.", "You take" }, { "get coins", "Anna takes a silver coin.", "You take" },
     { "drop SILVER COINS", "Anna drops 12 silver coins.", "You drop" }, { "take 99 coins", "Anna takes 12 silver coins.", "99" }, { "drop 1 coins", "Anna drops a silver coin.", "12" }, { "get all coins", "Anna takes a silver coin.", "12" },
     { "drop sword", "Anna drops Manny's sword.", "swords" }, { "get swords", "Anna takes Manny's sword.", "swords" }, { "drop s", "Anna drops", "12" }, { "get s", "Anna takes", "12" }, { "drop 0 coins", "", "Anna drops" }, { "drop nothing", "", "Anna drops" }, { "get dragon", "", "Anna takes" },
+    { ":smiles.", "Anna smiles.", "You" }, { ": smiles.", "Anna smiles.", "  " }, { ":'s cat purrs.", "Anna's cat purrs.", "'s cat purrs. " }, { "me , a rat", "Anna, a rat", "You" }, { ":{red}{", "Anna {red}{", "You" },
+    { "'Hello.", "Anna says, \"Hello.\"", "You say" }, { "''", "Anna says, \"'\"", "You say" }, { "\"Hello.\"", "Anna says, \"Hello.\"\"", "You say" }, { "'", "", "Anna" }, { ":", "", "Anna" }, { "\"", "", "Anna" },
     { "drop -1 coins", "", "Anna drops" }, { "drop {red}", "", "Anna" }, { "south", "", "Anna goes north" }, { "look", "", "Anna" }, { "inventory", "", "Anna" }
   };
   static const char *const helps[][2] = {
@@ -550,11 +552,71 @@ static void t_company(void)
   game_close(&g);
 }
 
+/* A muted player tries to be heard in every way that the game has. */
+static void t_silenced(void)
+{
+  static const char *const tries[] = {
+    "say mumble", "'mumble", "SAY mumble", "sa mumble", "  say   mumble", "tell bert mumble", "tell Bert mumble", "whisper bert mumble", "TELL BERT mumble", "emote mumble", "me mumble", ":mumble", ": mumble", "emote {red}mumble",
+    "say {bold}mumble", "say \303\244 mumble", "mumble", "mumble bert", "drop mumble", "give mumble to bert", "give coin to mumble", "get mumble", "put mumble in mumble", "attack mumble", "look mumble", "north mumble", "help mumble",
+    "screen mumble", "wield mumble", "use mumble", "open mumble", "buy mumble", "sell mumble", "search mumble", "who mumble", "score mumble", "@account mute bert 1h mumble", "@say mumble", "say say mumble", "say\tmumble"
+  };
+  game g;
+  client a, b, c;
+  size_t i;
+  real_game(&g, 0);
+  CHECK_OK(game_open(&g));
+  boss(&g, &c, "gunda");
+  join(&g, &a, "1", "anna");
+  join(&g, &b, "2", "bert");
+  types(&g, &a, "say mumble");
+  seconds(&g, 1);
+  client_read(&b);
+  CHECK(client_saw(&b, "mumble"));                         /* so the rest means something */
+  expect(&g, &c, "@account mute anna 2h Too loud", "Done.");
+  CHECK(wait_for(&g, &a, "Too loud"));
+  buf_clear(&b.in);
+  for (i = 0; i < ARRAY_LEN(tries); i++) {
+    types(&g, &a, tries[i]);
+    seconds(&g, 1);
+    client_read(&b);
+    if (client_saw(&b, "umble")) { fprintf(stderr, "  %s: %.*s\n", tries[i], (int)b.in.len, b.in.data); CHECK(0); }
+    CHECK(!client_saw(&a, OOPS));
+  }
+  types(&g, &a, "say mumble");
+  CHECK(client_saw(&a, "You cannot speak."));
+  /* Coming back does not help, not even with another character of the account. */
+  hang_up(&g, &a);
+  sign_in(&g, &a, "anna");
+  expect(&g, &a, "1", "20/20 > ");
+  buf_clear(&b.in);
+  types(&g, &a, "tell bert mumble");
+  types(&g, &a, ":mumble");
+  client_read(&b);
+  if (!client_saw(&a, "You cannot") || client_saw(&b, "umble")) { fprintf(stderr, "  anna: %.*s\n  bert: %.*s\n", (int)a.in.len, a.in.data, (int)b.in.len, b.in.data); CHECK(0); }
+  /* It ends by itself, and with a word from an admin. */
+  if (test_row() == 0) player(&g, "anna")->muted_until = time_wall_sec();
+  else expect(&g, &c, "@account unmute anna", "Done.");
+  types(&g, &a, "tell bert mumble");
+  seconds(&g, 1);
+  client_read(&b);
+  CHECK(client_saw(&b, "mumble"));
+  expect(&g, &c, "@account mute anna forever", "Done.");
+  buf_clear(&b.in);
+  types(&g, &a, "say mumble");
+  client_read(&b);
+  CHECK(!client_saw(&b, "umble") && player(&g, "anna")->muted_until < 0);
+  client_close(&a);
+  client_close(&b);
+  client_close(&c);
+  game_close(&g);
+}
+
 const test_case suite_real[] = {
   { "company", t_company, T_PLAIN },
   { "story", t_story, T_PLAIN },
   { "trade", t_trade, T_ROWS(12) },
   { "secret", t_secret, T_PLAIN },
+  { "silenced", t_silenced, T_ROWS(2) },
   { "guide", t_guide, T_PLAIN },
   { "crowded", t_crowded, T_ROWS(ARRAY_LEN(fills)) },
   { "words", t_words, T_ROWS(ARRAY_LEN(after)) },

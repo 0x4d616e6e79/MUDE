@@ -108,6 +108,23 @@ static script_file *find_command_file(script *s, const char *p, size_t n, int64_
   return best;
 }
 
+static int is_command(script *s, const char *p, size_t n, int64_t level)
+{
+  int several;
+  const script_file *f = find_command_file(s, p, n, level, &several);
+  unsigned k;
+  if (!f || several) return 0;
+  for (k = 0; k < f->cmd.alias_count; k++) if (same_word(f->cmd.aliases[k], p, n)) return 1;
+  return same_word(f->cmd.name, p, n);
+}
+
+/* ":smiles" is ":" and "smiles", unless some command is called ":smiles". */
+static int stands_alone(script *s, const char *p, size_t n, size_t max, int64_t level)
+{
+  if (n < 2 || (p[0] >= '0' && p[0] <= '9') || (p[0] >= 'a' && p[0] <= 'z') || p[0] <= ' ' || p[0] >= 127) return 0;
+  return is_command(s, p, 1, level) && (n == max || !is_command(s, p, n, level));
+}
+
 /* "sou" is south, although it could become southeast. */
 static int verb_direction(const command *c, const char *p, size_t n)
 {
@@ -198,16 +215,20 @@ static err command_of(script *s, task *t, const char *line, size_t n, int *known
   preparing a;
   const script_file *f;
   err e;
+  int64_t level;
   *known = 0;
   if (!c) return ERR_NOT_FOUND;
+  level = c->player ? c->player->level : 0;
   while (n > 0 && *line == ' ') { line++; n--; }
   while (i < n && line[i] != ' ' && i < sizeof verb) {
     verb[i] = line[i] >= 'A' && line[i] <= 'Z' ? (char)(line[i] + 32) : line[i];
     i++;
   }
   len = i;
-  if (len == 0 || len == sizeof verb || verb[0] == '@') return ERR_OK;
-  f = find_command_file(s, verb, len, c->player ? c->player->level : 0, &several);
+  if (len == 0 || verb[0] == '@') return ERR_OK;
+  if (stands_alone(s, verb, len, sizeof verb, level)) len = 1;
+  if (len == sizeof verb) return ERR_OK;
+  f = find_command_file(s, verb, len, level, &several);
   if (!f) return ERR_OK;
   if (several) { *known = 2; return ERR_OK; }
   *known = 1;
