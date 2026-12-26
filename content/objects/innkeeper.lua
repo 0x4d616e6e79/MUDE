@@ -14,7 +14,7 @@ object { id = "innkeeper", name = "innkeeper", tags = { "person", "merchant" }, 
 
 local things = use("lib/things")
 
-listen { activity = "speech", scope = 5, actor = "pc", handler = "on_speech" }
+listen { activity = "speech", actor = "pc", handler = "on_speech" }
 
 function on_speech(self, event)
   local said = event.data:lower()
