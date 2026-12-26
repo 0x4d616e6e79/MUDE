@@ -1,7 +1,7 @@
 # Building a world
 
-This guide takes you from an empty field to a small mill with a door, a gate, a person to
-talk to, a task and a new command. It ends with what matters when the world gets large.
+This guide takes you from an empty field to a small mill with a door, a gate, people to talk
+to, a task, a ferry and new commands. It ends with what matters when the world gets large.
 Every example in it runs as part of the tests, so all of them work just as they are.
 
 [DESIGN.md](DESIGN.md) is the reference: section 7 has the whole script API, section 9 the
@@ -351,6 +351,134 @@ You eat it raw. Well.
 After a wait, look again at what may have changed meanwhile: the player may stand somewhere
 else, and a thing may be gone. `pc:ask`, `pc:confirm`, `pc:menu` and `wait(seconds)` are
 other ways to wait.
+
+## A conversation
+
+`say` needs the right words. A menu shows what there is to say. The command only tells the
+other one that somebody wants to talk:
+
+```lua
+-- content/commands/mill/greet.lua
+command { help = "Talk to somebody: greet angler" }
+
+local things = use("lib/things")
+
+function cmd_greet(pc, args)
+  local who = args.text ~= "" and things.close(pc, { tag = "person", match = args.text })
+  if not who then pc:tell("There is nobody like that here.") return end
+  pc:tell("You greet the " .. who.name .. ".")
+  pc:act{ action = "greet", target = who }
+end
+```
+
+```lua
+-- content/objects/mill/angler.lua
+object { id = "angler", name = "angler", tags = { "person" }, glyph = "A", color = "bright_green", carries = {},
+         description = "She watches the water and nothing else." }
+
+listen { activity = "greet", scope = "self", actor = "pc", handler = "on_greet" }
+
+local function talk(pc)
+  while true do
+    local _, n = pc:menu("The angler nods.", { "Do they bite?", "Who else comes here?", "Goodbye." })
+    if n == 1 then
+      pc:tell('"Beside the water, they do. Just {bold}fish{/}."')
+    elseif n == 2 then
+      local list = {}
+      for name, times in pairs(world.data.angler_met) do list[#list + 1] = { name, times } end
+      table.sort(list, function(a, b) return a[2] > b[2] end)
+      pc:table(list, { headers = { "Name", "Visits" } })
+    else
+      pc:tell('"Mind the ferry."')
+      return
+    end
+  end
+end
+
+function on_greet(self, event)
+  local pc = event.actor
+  local met = world.data.angler_met or {}
+  met[pc.name] = (met[pc.name] or 0) + 1
+  world.data.angler_met = met
+  start(talk, pc)
+end
+```
+
+- `menu` returns the text that was chosen, and its number. Without an answer both are nil.
+- A listener cannot wait, because the command that it hears is still going on. `start` lets a
+  function go on by itself, and that one can.
+- `world.data` belongs to the whole world and is stored with it. What you read from it is a
+  copy, so write it back after a change.
+
+## Something that moves
+
+A ferry takes everybody who stands on it to the other side:
+
+```lua
+-- content/objects/mill/ferry.lua
+object { id = "ferry", name = "ferry", tags = { "ferry" }, glyph = "=", color = "yellow", step = 5, interval = 10,
+         description = "A raft on a rope. It goes to and fro." }
+
+listen { activity = "create", scope = "self", handler = "on_create" }
+listen { activity = "timer", scope = "self", handler = "on_timer" }
+
+function on_create(self) self:after(self.interval) end
+
+function on_timer(self)
+  local here = self.location
+  local there = world.location(here.x + self.step, here.y, here.z)
+  here:tell("{cyan}The ferry casts off.{/}")
+  self:move_to(there)
+  self.step = -self.step
+  for _, who in ipairs(here:characters()) do
+    who:move_to(there)
+    if who.is_pc then who:run("look") end
+  end
+  there:tell("{cyan}The ferry lands.{/}")
+  self:after(self.interval)
+end
+```
+
+It starts on the other bank of the river, which is a map of its own:
+
+```lua
+-- content/maps/mill/bank.lua
+map {
+  origin = { x = 195, y = 44, z = 0 },
+  region = "the_mill",
+  legend = {
+    ["."] = "meadow",
+    ["~"] = "water",
+    ["A"] = { "meadow", "angler" },
+    ["="] = { "meadow", "ferry" },
+  },
+  rows = {
+    "A..~~",
+    "..=~~",
+    "...~~",
+  },
+}
+```
+
+```text
+> @script reload all
+The new version is running
+> @map import bank
+> yes
+> @goto 196 45 0
+> greet angler
+You greet the angler.
+The angler nods.
+> 2
+Visits
+> 3
+"Mind the ferry."
+> east
+The ferry casts off.
+The ferry lands.
+> look
+The Old Mill
+```
 
 ## What players see
 

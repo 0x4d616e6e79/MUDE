@@ -465,7 +465,7 @@ static void t_guide(void)
       buf_clear(&c.in);
       client_send(&c, typed, strlen(typed));
       SEND(&c, "\r\n");
-      CHECK(wait_either(&g, &c, "> ", "Type yes"));
+      CHECK(wait_either(&g, &c, "> ", ": "));
       CHECK(!client_saw(&c, OOPS));
       seconds(&g, 1);                                        /* or it is too much at once */
       lines++;
@@ -477,7 +477,7 @@ static void t_guide(void)
     }
   }
   CHECK_U(in, 0);
-  CHECK(files >= 12 && lines >= 20 && answers >= 15);
+  CHECK(files >= 16 && lines >= 28 && answers >= 23);
   expect(&g, &c, "@script reload all", "The new version is running");
   expect(&g, &c, "almanac", "Around you");
   expect(&g, &c, "@script errors", "There were no errors.");
