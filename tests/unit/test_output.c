@@ -363,7 +363,9 @@ static void t_english(void)
   };
   static const char *const articles[][2] = {
     { "apple", "an apple" }, { "sword", "a sword" }, { "unicorn", "a unicorn" }, { "hour", "an hour" },
-    { "{red}axe{/}", "an axe" }, { "uninspired rat", "an uninspired rat" }, { "", "a " }
+    { "{red}axe{/}", "an axe" }, { "uninspired rat", "an uninspired rat" }, { "", "a " },
+    { "Excalibur", "Excalibur" }, { "{red}Anna's axe{/}", "Anna's axe" }, { "the old bell", "the old bell" }, { "The bell", "The bell" }, { "a bell", "a bell" }, { "some water", "some water" },
+    { "theater", "a theater" }, { "the", "a the" }, { "a", "an a" }, { "ant", "an ant" }, { "somebody", "a somebody" }
   };
   size_t i;
   buffer b;

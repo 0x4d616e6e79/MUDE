@@ -75,7 +75,7 @@ static uint64_t below(uint64_t n)
 static const char *const lines[] = {
   "look", "n", "s", "e", "w", "north", "south", "east", "west", "map", "search", "inventory",
   "get all", "drop sword", "get sword", "wield sword", "say Has anybody seen my hat?", "say {red}No.{/}", "attack rat", "attack goblin", "kill man",
-  "open door", "close door", "open north", "look sword", "who", "score", "help", "help look", "search north", "drop all", "get 2 coins", "dance", "get", "look at the \"old man\""
+  "open door", "close door", "open north", "look sword", "who", "score", "help", "help look", "search north", "drop all", "get 2 coins", "eat bread", "say Where is the goblin?", "emote waves.", "open chest", "put 2 coins in bag", "get all from chest", "sell dagger", "down", "up", "drink potion", "dance", "get", "look at the \"old man\""
 };
 #define OFTEN 12u
 

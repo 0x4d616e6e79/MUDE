@@ -12,6 +12,12 @@ function cmd_look(pc, args)
     return
   end
   local what = things.near(pc, args.text)
-  if not what then pc:tell("You see nothing like that.") return end
+  if not what then
+    local who = world.find_pc(args.text)
+    if not who or who.location ~= pc.location then pc:tell("You see nothing like that.") return end
+    local weapon = who:find_one{ tag = "weapon", wielded = true }
+    pc:tell("This is {bright_cyan}" .. who.name .. "{/}" .. (weapon and ", with " .. text.article(weapon.name) .. " in hand" or "") .. ".")
+    return
+  end
   pc:tell(what.description or "It is " .. text.article(what.name) .. ".")
 end

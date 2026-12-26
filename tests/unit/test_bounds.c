@@ -167,7 +167,7 @@ static void say_line(game *g, client *c, const char *line)
 
 static void t_server(void)
 {
-  static const char *const play[] = { "look", "say Hello there!", "inventory", "score", "north", "south", "east", "search", "wield manny", "attack goblin", "who", "map", "help", "help look", "nonsense", "look" };
+  static const char *const play[] = { "look", "say Hello there!", "inventory", "score", "north", "south", "east", "search", "wield manny", "attack goblin", "who", "map", "help", "help look", "nonsense", "say hello", "northeast", "sell coin", "put coin in bag", "get 2 coins from bag", "drop 3 coins", "get coins", "look" };
   const setting *s = &settings[test_row() / 2];
   int high = (int)(test_row() % 2), little = 0;
   long v = high ? s->high : s->low;

@@ -513,7 +513,7 @@ function cmd_sell(pc, args)
 end
 ```
 
-**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `rule`, the elements above, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)` (also "6 sacks of flour"), `article(word)`, `capital(s)`. All of them measure what is seen, not the markup or the bytes.
+**Building text.** `text` has the same tools as functions that return strings, for text that is stored, combined or sent to several people: `box`, `table`, `columns`, `rule`, the elements above, `wrap(s, width, indent)`, `pad(s, width, align)`, `cut(s, width)`, `width(s)`, `strip(s)`, `escape(s)`, `style(s, "bold red")`, `gradient(s, from, to)`, `list(items)` ("a, b and c"), `plural(n, word)` (also "6 sacks of flour"), `article(word)` ("an axe", but "Excalibur", because names have capital letters), `capital(s)`. All of them measure what is seen, not the markup or the bytes.
 
 `text` knows no player, so it lays out for 80 columns. `pc.text` has the same functions for one player: they know how wide that screen is, what it can show and whether it is read aloud, and `pc.text.minimap()` and `pc.text.compass()` know where the character stands. What is put into a panel, a box or a table for somebody should come from their own `text`.
 

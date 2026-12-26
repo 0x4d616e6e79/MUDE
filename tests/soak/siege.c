@@ -89,6 +89,8 @@ static void let_it_lie(int yes)
 
 static const char *const play_lines[] = {
   "look", "n", "s", "e", "w", "ne", "north", "south", "map", "map off", "search", "inventory", "get all", "drop all", "wield sword", "attack goblin", "kill man", "open door", "close door", "who", "score",
+  "buy", "buy", "sell %t", "sell bread", "eat bread", "drink potion", "use %t", "give %t to %a", "give all coins to %a", "give %n coins to innkeeper", "tell %a %t", "emote %t", "say goblin key chest", "open chest", "open %t", "close chest",
+  "put %t in %t", "put bag in bag", "put all coins in bag", "put %n coins in bag", "get all from bag", "get all from chest", "get %n coins from chest", "look in %t", "down", "up", "nw", "get %n %t",
   "help", "quit", "say %t", "help %t", "look %t", "get %t", "drop %t", "wield %t", "attack %t", "search %t", "screen %t", "%t", "%t %t %t",
   "bomb", "spin", "paint", "quiz", "shove", "mess", "later", "bomb", "spin", "paint", "quiz", "shove", "mess", "later", "mess", "shove", "shove", "quit" };
 
@@ -104,12 +106,12 @@ static const char *const staff_lines[] = {
   "@account delete %a", "@account note %a %t", "@char list", "@char show %a", "@char rename %a %a", "@char transfer %a %a", "@char move %a %p", "@char move %a %p", "@char give %a %o %n", "@char give %a %o 1", "@char take %a %r", "@char delete %a",
   "@who", "@session show %n", "@session kick %a %t", "@session kick %n", "@session hold %a %d", "@session release %a", "@session watch %a", "@session watch stop", "@ban add 10.%n.0.0/16 %d %t", "@ban list", "@ban remove 10.%n.0.0/16", "@say %t",
   "@tell %a %t", "@look", "@look %p", "@goto %a", "@goto %p", "@summon %a", "@ref show %r", "@ref set %r %t %t", "@ref set %r value %n", "@ref unset %r value", "@ref move %r %p", "@ref move %r %a", "@ref delete %r", "@spawn %o %n %p", "@spawn %o %n here",
-  "@spawn %o 1000 here", "@object list", "@object list %t", "@object show %o", "@object find %o", "@object delete %o", "@object clear %o", "@object clear %o %p", "@terrain set %o %p", "@region set %o %p", "@map list", "@map check %f", "@map import %f", "@map import harbor", "@map import docks",
+  "@spawn %o 1000 here", "@object list", "@object list %t", "@object show %o", "@object find %o", "@object delete %o", "@object clear %o", "@object clear %o %p", "@terrain set %o %p", "@region set %o %p", "@map list", "@map check %f", "@map import %f", "@map import harbor", "@map import docks", "@map check all", "@map import all",
   "@chunk list", "@chunk show %p", "@script list", "@script check all", "@script check %f", "@script reload all", "@script reload all", "@script reload %f", "@script errors", "@script disable %f", "@script enable %f", "@script trace %a 5", "@script trace %r 5",
   "@log server %n %t", "@log script %n", "@audit", "@audit %a %t %d", "@help", "@help %t", "look", "yes", "yes", "bomb", "mess", "shove", "quit" };
 
-static const char *const things[] = { "dagger", "sack", "echo", "ticker", "goblin", "goblin_spawner", "wooden_door", "locked_door", "poison", "hit_points", "mortal", "manny_sword", "water", "plank_floor", "the_docks", "no_such_thing" };
-static const char *const files[] = { "all", "harbor", "docks", "commands/look.lua", "commands/mess.lua", "objects/goblin.lua", "objects/ticker.lua", "lib/things.lua", "prompt.lua", "chargen.lua", "maps/harbor.lua", "nothing.lua", "../x" };
+static const char *const things[] = { "dagger", "sack", "echo", "ticker", "goblin", "goblin_spawner", "wooden_door", "locked_door", "poison", "hit_points", "mortal", "manny_sword", "rat", "sea_chest", "leather_bag", "coin", "recovery", "innkeeper", "healing_potion", "bread", "water", "plank_floor", "the_docks", "no_such_thing" };
+static const char *const files[] = { "all", "harbor", "docks", "cellar", "inn", "commands/buy.lua", "commands/give.lua", "objects/sea_chest.lua", "commands/look.lua", "commands/mess.lua", "objects/goblin.lua", "objects/ticker.lua", "lib/things.lua", "prompt.lua", "chargen.lua", "maps/harbor.lua", "nothing.lua", "../x" };
 static const char *const settings[] = {
   "rate.cmd_burst", "rate.cmd_per_sec", "rate.cmd_queue", "rate.bytes_per_sec", "rate.sessions_per_ip", "budget.window_ms", "budget.cpu_ms", "hold.base_sec", "hold.max_strikes", "act.distance_max", "act.depth_max", "act.queue_max", "obj.mods_max", "obj.refs_max", "obj.chunk_max",
   "obj.nest_max", "value.bytes_max", "value.depth_max", "script.handler_instr", "script.command_instr", "script.command_ms", "script.pattern_steps", "script.tasks_max", "script.tasks_per_pc", "world.tick_ms", "world.command_ms", "world.timer_ms", "world.unload_sec",

@@ -636,9 +636,12 @@ static int starts_with(const char *p, size_t n, const char *z)
 void text_article(buffer *out, const char *p, size_t n)
 {
   static const char *const an[] = { "hour", "honest", "honor", "honour", "heir" };
+  static const char *const has[] = { "the ", "a ", "an ", "some " };
   static const char *const a[] = { "uni", "use", "usu", "eu", "one", "once", "ewe", "ute" };
   size_t at = first_seen(p, n), i;
-  int vowel = at < n && is_vowel(tolower((unsigned char)p[at]));
+  int vowel = at < n && is_vowel(tolower((unsigned char)p[at])), none = at < n && isupper((unsigned char)p[at]);
+  for (i = 0; i < ARRAY_LEN(has); i++) if (starts_with(p + at, n - at, has[i])) none = 1;
+  if (none) { buf_add(out, p, n); return; }                    /* Excalibur, the old bell */
   for (i = 0; i < ARRAY_LEN(an); i++) if (starts_with(p + at, n - at, an[i])) vowel = 1;
   for (i = 0; i < ARRAY_LEN(a); i++) if (starts_with(p + at, n - at, a[i])) vowel = 0;
   if (starts_with(p + at, n - at, "unin") || starts_with(p + at, n - at, "unim")) vowel = 1;

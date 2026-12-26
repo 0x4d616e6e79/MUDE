@@ -272,7 +272,7 @@ static void t_mob(void)
   static const char *const lines[] = {
     "n", "s", "e", "w", "ne", "sw", "u", "d", "look", "l goblin", "l {", "search", "attack goblin", "kill goblin", "get all", "get", "drop sword",
     "drop dagger", "drop", "i", "wield sword", "wield", "close s", "close", "say hi", "say {clear}{bold", "say", "score", "who", "help", "help get",
-    "map", "map off", "map on", "map 99999999999999999999", "screen", "1", "2", "3", "4", "5", "6", "y", "n", "quit", "", "   ", "@", "@save", "go", "go go go",
+    "map", "map off", "map on", "map 99999999999999999999", "screen", "buy", "buy", "sell bag", "sell dagger", "give coin to bob", "give all coins to zoe", "give bag to bag", "put bag in bag", "put coin in bag", "get all from bag", "eat bread", "drink potion", "use", "say key", "tell ann {", "emote %n", "1", "2", "3", "4", "5", "6", "y", "n", "quit", "", "   ", "@", "@save", "go", "go go go",
     "\001\002\377", "\377\373\037", "\377\372\030\000x", "%s%s%n", "....................................................................", "2",
     "new", "not the password", PASS, "delete", "yes", "zoe", "eve", "ann"
   };

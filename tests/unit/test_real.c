@@ -290,16 +290,16 @@ static const char *const story[] = {
   "say hello", "The innkeeper says, \"Good day!", "say Where is the KEY?", "The goblins took it", "say {red}goblin{/} %s", "They come through the wall",
   "buy", "loaf of bread", "3", "You buy a leather bag for 6 coins.", "buy", "What would you like?", "2", "You do not have enough coins for that.",
   "buy", "What would you like?", "", "> ", "buy", "What would you like?", "99", "Choose 1-4", "1", "You buy a loaf of bread for 2 coins.",
-  "sell sword", "Nobody wants to buy a Manny's sword.", "sell coin", "Nobody wants to buy a silver coin.", "sell", "You have nothing like that.",
+  "sell sword", "Nobody wants to buy Manny's sword.", "sell coin", "Nobody wants to buy a silver coin.", "sell", "You have nothing like that.",
   "put bread in bag", "You put a loaf of bread into the leather bag.", "sell bag", "There is still something in it.", "eat bread", "You have nothing like that.",
   "put bag in bag", "You have nothing like that.", "get all from bag", "You take a loaf of bread.", "get all from bag", "There is nothing to take.",
   "put 99999999999999999999 coins in bag", "You have nothing like that.", "put -1 coins in bag", "You have nothing like that.", "put 0 coins in bag", "You have nothing like that.",
   "put all coins in the bag", "You put 4 silver coins into the leather bag.", "look in the bag", "Inside: 4 silver coins.", "get 9 coins from the bag", "You take 4 silver coins.",
   "sell bag", "You sell a leather bag for 3 coins.", "sell bag", "You have nothing like that.", "inventory", "7",
-  "eat coin", "You cannot eat a silver coin.", "drink bread", "You cannot drink a loaf of bread.", "use sword", "You cannot use a Manny's sword.", "eat", "You have nothing like that.",
+  "eat coin", "You cannot eat a silver coin.", "drink bread", "You cannot drink a loaf of bread.", "use sword", "You cannot use Manny's sword.", "eat", "You have nothing like that.",
   "give 2 coins to bert", "You give 2 silver coins to Bert.", "2:inventory", "14", "give coin to anna", "There is nobody like that here.", "give all coins to nobody", "There is nobody like that here.",
-  "give 0 coins to bert", "You have nothing like that.", "give coin", "Give what to whom?", "2:give sword to anna", "You give a Manny's sword to Anna.", "inventory", "2 | Manny's sword",
-  "give sword to bert", "You give a Manny's sword to Bert.",
+  "give 0 coins to bert", "You have nothing like that.", "give coin", "Give what to whom?", "2:give sword to anna", "You give Manny's sword to Anna.", "inventory", "2 | Manny's sword",
+  "give sword to bert", "You give Manny's sword to Bert.",
   "tell bert {blink}Hi{/} there", "You tell Bert, \"{blink}Hi{/} there\"", "tell anna hello", "Nobody like that is playing now.", "tell", "Tell whom what?", "tell bert", "Tell whom what?",
   "emote waves {{red}.", "Anna waves {{red}.", "emote", "Do what?", "open bag", "Open what?", "open north", "There is no door that way.", "open chest", "Open what?", "close innkeeper", "Close what?",
   "northeast", "You see an innkeeper here.", "get innkeeper", "nothing like that to take", "attack innkeeper", "You see no such creature here.", "put coin in innkeeper", "Nothing fits into an innkeeper.",
@@ -311,7 +311,10 @@ static const char *const story[] = {
   "get all from chest", "You take 14 silver coins.", "look in chest", "Inside: nothing.", "put 3 coins in chest", "You put 3 silver coins into the sea chest.", "close chest", "You close the sea chest.",
   "get coin from chest", "The sea chest is closed.", "open chest", "Inside: 3 silver coins.", "@goto 100 40 0", "> ", "+", "", "+", "", "@goto 91 33 -1", "It is cold down here", "look in chest", "The sea chest is closed.", "open chest", "Inside: 3 silver coins.",
   "get all from chest", "You take 3 silver coins.", "@goto 100 40 0", "> ", "+", "", "+", "", "@goto 91 33 -1", "It is cold down here", "open chest", "Inside: 15 silver coins and a healing potion.",
-  "drink potion", "Warmth runs through you.", "drink potion", "You have nothing like that.", NULL
+  "drink potion", "Warmth runs through you.", "drink potion", "You have nothing like that.",
+  "drop all", "You drop a loaf of bread.", "drop all", "You carry nothing.", "drop", "Drop what?", "get all", "You take an iron key.", "@goto 101 39 0", "> ",
+  "buy potion", "You buy a healing potion for 10 coins.", "buy a sword", "Nobody sells that here.", "buy %", "Nobody sells that here.", "buy {{", "Nobody sells that here.", "buy READ", "Nobody sells that here.", "buy BAG", "You buy a leather bag for 6 coins.",
+  "look anna", "This is Anna.", "look bert", "You see nothing like that.", "2:wield manny", "You wield Manny's sword.", "@goto 100 40 0", "> ", "look bert", "This is Bert, with Manny's sword in hand.", NULL
 };
 
 static void t_story(void)
