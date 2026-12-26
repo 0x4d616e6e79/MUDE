@@ -57,6 +57,10 @@ typedef struct admin {
 void admin_init(admin *a);
 /* Reads the bans, the message of the day and the state of maintenance. */
 err admin_open(admin *a, buffer *why);
+/* Reads everything in the database and reports what the server would refuse,
+ * now or once it needs it, one line each. ERR_CORRUPT when there is something.
+ * Needs no admin and no world, so it may run on the loader thread. */
+err admin_check(db_conn *c, buffer *report);
 /* After the database is closed: nothing may come back any more. */
 void admin_free(admin *a);
 

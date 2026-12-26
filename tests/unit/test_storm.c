@@ -351,8 +351,22 @@ static void storm(int faults, unsigned steps)
   test_note("calls that failed", failed, 0);
   for (i = 0; i < CROWD; i++) if (crowd[i].open) client_close(&crowd[i].c);
   free(crowd);
-  for (step = 0; server_net(g.v)->count > 2 && step < 1500; step++) { server_round(g.v, 1); time_test_advance_ms(200); if (step % 50 == 0) look_after(&g, &calm); }
-  if (server_net(g.v)->count != 2) { fprintf(stderr, "  %lu connections are left\n", UL(server_net(g.v)->count)); CHECK(0); }
+  for (step = 0; server_net(g.v)->count > 2 && step < 1500; step++) {
+    server_round(g.v, 1);
+    time_test_advance_ms(200);
+    if (step > 100) time_sleep_ms(4);                       /* that somebody hung up may take real time to arrive */
+    if (step % 50 == 0) look_after(&g, &calm);
+  }
+  if (server_net(g.v)->count != 2) {
+    const network *n = server_net(g.v);
+    fprintf(stderr, "  %lu connections are left; Alice %d, Bob %d\n", UL(n->count), staff.eof, calm.eof);
+    for (i = 0; i < n->count; i++) {
+      const session *s = n->sessions[i];
+      fprintf(stderr, "  %lu of %s: state %d for %lu ms, dead %d, busy %d, %u lines, %lu bytes to send, %.0f bytes may come\n", UL(s->id), s->account[0] ? s->account : "nobody", (int)s->state,
+              UL(time_mono_ms() - s->state_ms), s->dead, s->busy, s->pending_lines, UL(s->out.len), s->byte_rate.tokens);
+    }
+    CHECK(0);
+  }
   client_read(&staff);
   if (mem_used(MEM_SESSION) > before + 300000) { fprintf(stderr, "  sessions had %lu bytes and have %lu\n", UL(before), UL(mem_used(MEM_SESSION))); CHECK(0); }
   look_after(&g, &calm);

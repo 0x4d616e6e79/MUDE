@@ -36,7 +36,7 @@ READ(IN_USE, "SELECT coalesce(max(container_id), 0), EXISTS(SELECT 1 FROM object
 READ(ANY_CHUNK, "SELECT 1 FROM chunks LIMIT 1")
 READ(ALL_CHUNKS, "SELECT cx, cy, cz, data FROM chunks")
 READ(ALL_CONTAINERS, "SELECT container_id, kind, owner_ref, version, data FROM containers")
-READ(ALL_BODIES, "SELECT container_id FROM characters")
+READ(ALL_BODIES, "SELECT container_id, (SELECT kind FROM containers c WHERE c.container_id = p.container_id) FROM characters p")
 
 /* Accounts */
 WRITE(ACCOUNT_ADD, 1, "INSERT INTO accounts(name, pass_hash, created_at) VALUES(?1, ?2, ?3)")
@@ -64,6 +64,7 @@ WRITE(AUDIT, 1, "INSERT INTO audit(at, account, address, action, target, outcome
 #define ACCOUNT_COLUMNS "account_id, name, pass_hash, must_change, level, locked_until, lock_reason, muted_until, created_at, last_seen_at"
 READ(ACCOUNT_NAMED, "SELECT " ACCOUNT_COLUMNS " FROM accounts WHERE name = ?1")
 READ(ACCOUNT_BY_ID, "SELECT " ACCOUNT_COLUMNS " FROM accounts WHERE account_id = ?1")
+READ(ALL_ACCOUNTS, "SELECT " ACCOUNT_COLUMNS " FROM accounts")
 #undef ACCOUNT_COLUMNS
 /* ?1 part of the name, ?2 least level, ?3 locked until later than this (or forever) when not 0, ?4 last seen before */
 READ(ACCOUNTS_LIKE, "SELECT name, level, locked_until, muted_until, last_seen_at, (SELECT count(*) FROM characters c WHERE c.account_id = a.account_id) FROM accounts a "
@@ -85,8 +86,11 @@ WRITE(CHARACTER_AT, 1, "UPDATE characters SET x = ?2, y = ?3, z = ?4, last_playe
 WRITE(CHARACTER_DELETE, 0, "DELETE FROM characters WHERE char_id = ?1")
 
 /* The last column: it has an account, and a container that is its own. Otherwise it could never be saved. */
-READ(CHARACTER_BY_ID, "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name, container_id = char_id AND EXISTS(SELECT 1 FROM accounts a "
-                      "WHERE a.account_id = c.account_id) AND (SELECT count(*) FROM characters o WHERE o.container_id = c.char_id) = 1 FROM characters c WHERE char_id = ?1")
+#define A_CHARACTER "SELECT char_id, account_id, x, y, z, created_at, last_played_at, name, container_id = char_id AND EXISTS(SELECT 1 FROM accounts a " \
+                    "WHERE a.account_id = c.account_id) AND (SELECT count(*) FROM characters o WHERE o.container_id = c.char_id) = 1 FROM characters c"
+READ(CHARACTER_BY_ID, A_CHARACTER " WHERE char_id = ?1")
+READ(ALL_CHARACTERS, A_CHARACTER)
+#undef A_CHARACTER
 READ(CHARACTERS_LIKE, "SELECT c.name, a.name, c.x, c.y, c.z, c.last_played_at FROM characters c JOIN accounts a USING (account_id) "
                       "WHERE instr(lower(c.name), ?1) > 0 ORDER BY c.name COLLATE NOCASE LIMIT 1000")
 READ(CHARACTERS_OF, "SELECT char_id, name, last_played_at FROM characters WHERE account_id = ?1 ORDER BY char_id")

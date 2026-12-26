@@ -770,6 +770,7 @@ static void t_locked(void)
   expect(&g, &c, "anna", "Password: ");
   expect(&g, &c, PASS, "That does not work at the moment.");
   client_close(&c);
+  change_db(&g, "DELETE FROM accounts");                   /* or the check at the end would find it */
   game_close(&g);
 }
 
@@ -1247,7 +1248,7 @@ static void t_kill(void)
     if (!WIFSIGNALED(status)) { fprintf(stderr, "  the server ended by itself: %d\n", WEXITSTATUS(status)); CHECK(0); }
     buf_clear(&g.why);
     CHECK_OK(db_open(&d, g.cfg.var_dir, NULL, &g.why));
-    if (store_check(db_main(d), &g.why) != ERR_OK) { fprintf(stderr, "  %.*s", (int)g.why.len, g.why.data); CHECK(0); }
+    if (admin_check(db_main(d), &g.why) != ERR_OK) { fprintf(stderr, "  %.*s", (int)g.why.len, g.why.data); CHECK(0); }
     rec[8] = 0;
     for (; first || read(ends[0], rec, 8) == 8; first = 0) {
       account_row row;

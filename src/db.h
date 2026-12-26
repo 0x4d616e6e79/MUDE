@@ -55,6 +55,12 @@ err db_examine(db_conn *c, buffer *report);
 /* Everything read in between belongs to one moment. */
 err db_snapshot(db_conn *c, int begin);
 
+/* What a check of the rows finds, one line each. where begins the line. */
+typedef struct findings { buffer *report; unsigned wrong; char where[64]; } findings;
+void found_wrong(findings *f, const char *what, uint64_t number);
+/* The outcome of the check: e, or ERR_CORRUPT if something was found. */
+err findings_end(findings *f, err e);
+
 /* Jobs --------------------------------------------------------------------- */
 
 typedef struct db_job {

@@ -33,6 +33,9 @@ typedef struct account_row {
   char lock_reason[160];
 } account_row;
 
+/* Every account that nobody could sign in to, one line each. ERR_CORRUPT when
+ * there is one. */
+err account_check(db_conn *c, buffer *report);
 /* ERR_NOT_FOUND when there is none. */
 err account_named(db_conn *c, const char *name, size_t n, account_row *out);
 err account_by_id(db_conn *c, uint64_t id, account_row *out);

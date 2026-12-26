@@ -6,6 +6,7 @@
 #include "sqlite3.h"
 
 #include "account.h"
+#include "admin.h"
 #include "log.h"
 #include "platform_file.h"
 #include "platform_net.h"
@@ -58,7 +59,7 @@ static int with_database(const config *cfg, const char *admin)
   config_path(cfg, cfg->var_dir, NULL, dir, sizeof dir);
   e = db_open(&d, dir, NULL, &why);
   if (e != ERR_OK) return say("the database cannot be opened:", &why);
-  e = admin ? account_make_admin(d, cfg, admin, password, &why) : store_check(db_main(d), &why);
+  e = admin ? account_make_admin(d, cfg, admin, password, &why) : admin_check(db_main(d), &why);
   db_close(d);
   if (e != ERR_OK) return say(admin ? "that did not work:" : "the database has problems:", &why);
   buf_free(&why);

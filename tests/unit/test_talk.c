@@ -261,7 +261,7 @@ static void happens(game *g, client *a, client *b, const char *step)
   }
   if ((v = after(step, "!crowd ")) != NULL) {
     (void)sprintf(text, "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < %d) INSERT INTO accounts(name, pass_hash, created_at) "
-                        "SELECT 'Crowd' || char(97 + i / 676, 97 + i / 26 %% 26, 97 + i %% 26), 'x', 5 FROM n", atoi(v));
+                        "SELECT 'Crowd' || char(97 + i / 676, 97 + i / 26 %% 26, 97 + i %% 26), (SELECT pass_hash FROM accounts LIMIT 1), 5 FROM n", atoi(v));
     (void)ask_db(g, text);
     return;
   }

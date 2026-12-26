@@ -889,7 +889,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@stats [memory\|time\|db\|scripts]` | Memory per area, loop timing and slowest commands, save queue and duration, script errors and costs | |
 | `@save` | Save now and report when committed | |
 | `@backup now` / `@backup list` | Make a verified backup, or list them | |
-| `@db check` | Check database integrity on a helper thread | |
+| `@db check` | Run the whole check (section 14) on a helper thread | |
 | `@config list [prefix]` / `@config get <key>` | Show settings, their defaults and what needs a restart | |
 | `@config set <key> <value>` | Change a setting until the next reload or restart | C |
 | `@config reload` | Read the file again; all of it applies or none. Keys marked R keep their value, and the command names them | C |
@@ -1132,7 +1132,7 @@ CREATE INDEX audit_account ON audit (account, at);
 
 **Decoding treats the database as untrusted.** Check every length against the bytes remaining. A bad blob makes that one container or chunk unavailable and logged, never a crash, and must never be overwritten by an empty one. The same goes for one that is sound by itself but does not fit the rest: a copy that exists twice, an ID that was never given out, a container inside itself, a wrong owner. The owner of such a container can be moved, but not deleted or replaced, until it is repaired. A character without its account, or with a container that is not its own, cannot be played: SQLite would refuse to save it, and with it the whole batch, every time.
 
-**The whole check.** `store_check` reads everything that is stored and reports copies in two places, containers with no owner or two, IDs never given out, and totals that do not match. Tests run it after every kill, and `@db check` does for admins, together with SQLite's `integrity_check` and `foreign_key_check`. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
+**The whole check.** `admin_check` reads everything that is stored and reports, one line for each, what the server would refuse now or once it needs it: whoever sees no problem can start and play. `store_check` does the world: copies in two places, containers with no owner or two or inside themselves, IDs never given out, changed terrain that belongs to another cell, objects that do not exist, totals and counters that cannot be. The rest are accounts nobody could sign in to, characters that could not be played, settings, bans, and SQLite's own `integrity_check` and `foreign_key_check`. The rules are the same functions that loading uses. `--check-db` and `@db check` run it for admins, and tests after every kill and at the end of every game. An object whose script is missing loads as an inert placeholder, so its copies are not lost.
 
 **Migrations** run at startup in one transaction, after a backup. Refuse to open a database newer than the program.
 
@@ -1258,7 +1258,7 @@ FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/
 REPLAY := $(patsubst %.c,$(B)/%.o,$(wildcard tests/fuzz/fuzz_*.c)) $(B)/tests/fuzz/whole.o
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
-          -isystem third_party/argon2/include
+          -isystem third_party/argon2/include -isystem third_party/argon2/src
 CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
           -Wstrict-prototypes -Wmissing-prototypes \
           -D_POSIX_C_SOURCE=200809L -MD -MP $(INC)

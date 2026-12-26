@@ -64,6 +64,10 @@ int character_name_free(const characters *cs, const char *p, size_t n);
 
 /* For administration ------------------------------------------------------- */
 
+/* Every stored character that could not be played, one line each. ERR_CORRUPT
+ * when there is one. The containers are store_check's. */
+err character_check(db_conn *c, buffer *report);
+
 typedef struct character_info {
   uint64_t id, account_id;
   char name[PLAYER_NAME_MAX + 1];

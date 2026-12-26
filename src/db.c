@@ -248,6 +248,20 @@ err db_examine(db_conn *c, buffer *report)
   return e == ERR_OK ? f : e;
 }
 
+#define FINDINGS_MAX 50u
+
+void found_wrong(findings *f, const char *what, uint64_t number)
+{
+  if (f->wrong++ < FINDINGS_MAX) buf_addf(f->report, "%s: %s (%lu)\n", f->where, what, UL(number));
+}
+
+err findings_end(findings *f, err e)
+{
+  if (f->wrong > FINDINGS_MAX) buf_addf(f->report, "and %u more\n", f->wrong - FINDINGS_MAX);
+  if (e != ERR_OK && e != ERR_NOT_FOUND) return e;
+  return f->wrong ? ERR_CORRUPT : ERR_OK;
+}
+
 err db_backup(db_conn *c, const char *path, buffer *why)
 {
   char part[PATH_TEXT_MAX + 8];

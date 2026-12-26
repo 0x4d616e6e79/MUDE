@@ -343,9 +343,7 @@ static void run_save(op *o)
 
 static err check_db(db_job *j, db_conn *c)
 {
-  err e = db_examine(c, &j->report);
-  if (e == ERR_OK || e == ERR_CORRUPT) { err s = store_check(c, &j->report); if (e == ERR_OK) e = s; }
-  return e;
+  return admin_check(c, &j->report);
 }
 
 static void checked_db(op *o)

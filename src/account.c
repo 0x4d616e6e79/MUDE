@@ -42,6 +42,24 @@ static err read_row(db_rows *q, account_row *out)
   return ERR_OK;
 }
 
+err account_check(db_conn *c, buffer *report)
+{
+  findings f;
+  db_rows q;
+  account_row row;
+  err e;
+  memset(&f, 0, sizeof f);
+  f.report = report;
+  (void)strcpy(f.where, "accounts");
+  db_ask(&q, c, READ_ALL_ACCOUNTS);
+  while ((e = read_row(&q, &row)) == ERR_OK || (e == ERR_CORRUPT && row.a.id)) {
+    if (e != ERR_OK) found_wrong(&f, "has a name or a password that cannot be read", row.a.id);
+    else if (!password_hash_valid(row.hash)) found_wrong(&f, "has a password that is not one", row.a.id);
+  }
+  db_end(&q);
+  return findings_end(&f, e);
+}
+
 err account_named(db_conn *c, const char *name, size_t n, account_row *out)
 {
   db_rows q;

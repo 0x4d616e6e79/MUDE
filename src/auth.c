@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "argon2.h"
+#include "encoding.h"
 
 #include "fault.h"
 #include "memory.h"
@@ -121,6 +122,17 @@ static err err_of(int rc)
   if (rc == ARGON2_VERIFY_MISMATCH) return ERR_DENIED;
   if (rc == ARGON2_MEMORY_ALLOCATION_ERROR) return ERR_NOMEM;
   return ERR_CORRUPT;                          /* what was stored is not a hash */
+}
+
+int password_hash_valid(const char *hash)
+{
+  unsigned char salt[PASS_HASH_MAX], out[PASS_HASH_MAX];
+  argon2_context c;
+  memset(&c, 0, sizeof c);
+  c.salt = salt;
+  c.out = out;
+  c.saltlen = c.outlen = sizeof out;           /* nothing in it is longer than the whole */
+  return strlen(hash) < PASS_HASH_MAX && decode_string(&c, hash, Argon2_id) == ARGON2_OK;
 }
 
 err password_hash(const char *p, size_t n, uint32_t memory_kb, uint32_t passes, char out[PASS_HASH_MAX])

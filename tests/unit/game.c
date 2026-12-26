@@ -65,7 +65,7 @@ static void check_stored(game *g)
   err e;
   buf_init(&report, MEM_GENERAL, 0);
   e = db_open(&d, g->cfg.var_dir, NULL, &report);
-  if (e == ERR_OK) { e = store_check(db_main(d), &report); db_close(d); }
+  if (e == ERR_OK) { e = admin_check(db_main(d), &report); db_close(d); }
   if (e != ERR_OK) { fprintf(stderr, "  stored: %s\n%.*s", err_text(e), (int)report.len, report.data ? report.data : ""); CHECK(0); }
   buf_free(&report);
 }

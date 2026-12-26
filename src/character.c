@@ -143,6 +143,41 @@ err character_make(characters *cs, const character_plan *plan, character **out)
 
 /* Coming and going --------------------------------------------------------- */
 
+/* What is wrong with a row of READ_CHARACTER_BY_ID, or NULL. */
+static const char *row_problem(const db_rows *q, cellpos *at)
+{
+  size_t n;
+  const char *name = db_text(q, 7, &n);
+  int64_t v[3];
+  int i;
+  for (i = 0; i < 3; i++) v[i] = db_int(q, 2 + i);
+  at->x = (int32_t)v[0];
+  at->y = (int32_t)v[1];
+  at->z = (int32_t)v[2];
+  if (!player_name_valid(name, n)) return "has a name that is not possible";
+  if (!db_int(q, 8)) return "has no account, or a container that is not its own";
+  for (i = 0; i < 3; i++) if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) return "is outside of the world";
+  return cell_valid(at) ? NULL : "is outside of the world";
+}
+
+err character_check(db_conn *c, buffer *report)
+{
+  findings f;
+  db_rows q;
+  err e;
+  memset(&f, 0, sizeof f);
+  f.report = report;
+  (void)strcpy(f.where, "characters");
+  db_ask(&q, c, READ_ALL_CHARACTERS);
+  while ((e = db_next(&q)) == ERR_OK) {
+    cellpos at;
+    const char *what = row_problem(&q, &at);
+    if (what) found_wrong(&f, what, (uint64_t)db_int(&q, 0));
+  }
+  db_end(&q);
+  return findings_end(&f, e);
+}
+
 /* Reads one that is not in memory; it then rests. */
 static err load(characters *cs, uint64_t account_id, uint64_t id, character **out)
 {
@@ -158,20 +193,12 @@ static err load(characters *cs, uint64_t account_id, uint64_t id, character **ou
   if (e == ERR_OK) {
     size_t n;
     const char *name = db_text(&q, 7, &n);
-    int64_t v[3];
-    int i;
-    for (i = 0; i < 3; i++) v[i] = db_int(&q, 2 + i);
     c->p.by_id.id = id;
     c->p.account_id = (uint64_t)db_int(&q, 1);
     c->p.created_at = db_int(&q, 5);
     c->p.played_at = db_int(&q, 6);
     if (c->p.account_id != account_id) e = ERR_NOT_FOUND;
-    else if (!player_name_valid(name, n) || !db_int(&q, 8)) e = ERR_CORRUPT;
-    for (i = 0; i < 3; i++) if (v[i] < -WORLD_XY_LIMIT || v[i] >= WORLD_XY_LIMIT) e = ERR_CORRUPT;
-    c->p.at.x = (int32_t)v[0];
-    c->p.at.y = (int32_t)v[1];
-    c->p.at.z = (int32_t)v[2];
-    if (e == ERR_OK && !cell_valid(&c->p.at)) e = ERR_CORRUPT;
+    else if (row_problem(&q, &c->p.at)) e = ERR_CORRUPT;
     if (e == ERR_OK) { c->p.name = str_new(name, n); if (!c->p.name) e = ERR_NOMEM; }
   }
   db_end(&q);

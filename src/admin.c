@@ -870,13 +870,13 @@ void check_watchers(admin *a)
 
 void admin_init(admin *a) { memset(a, 0, sizeof *a); link_init(&a->ops); }
 
-static err read_setting(admin *a, const char *key, char out[MOTD_MAX + 1], int *there)
+static err read_setting(db_conn *c, const char *key, char out[MOTD_MAX + 1], int *there)
 {
   db_rows q;
   size_t n;
   const char *p;
   err e;
-  db_ask(&q, db_main(a->d), READ_SETTING);
+  db_ask(&q, c, READ_SETTING);
   db_ask_text(&q, key, strlen(key));
   e = db_next(&q);
   *there = e == ERR_OK;
@@ -888,23 +888,69 @@ static err read_setting(admin *a, const char *key, char out[MOTD_MAX + 1], int *
   return e == ERR_NOT_FOUND ? ERR_OK : e;
 }
 
+/* 0 when the range is not one. */
+static int read_ban(const db_rows *q, ban *b)
+{
+  size_t n;
+  const char *p = db_text(q, 0, &n);
+  memset(b, 0, sizeof *b);
+  if (!net_range_parse(p, n, &b->base, &b->bits)) return 0;
+  ban_text(b);
+  b->until = db_int(q, 1);
+  p = db_text(q, 2, &n);
+  if (n < sizeof b->reason) memcpy(b->reason, p, n);
+  p = db_text(q, 3, &n);
+  if (n < sizeof b->by) memcpy(b->by, p, n);
+  return 1;
+}
+
+static err check_settings(db_conn *c, buffer *report)
+{
+  static const char *const keys[] = { "motd", "maintenance" };
+  static const char *const says[] = { "motd is too long", "maintenance is too long" };
+  char text[MOTD_MAX + 1];
+  findings f;
+  db_rows q;
+  ban b;
+  uint64_t row = 0;
+  size_t i;
+  int there;
+  err e = ERR_OK;
+  memset(&f, 0, sizeof f);
+  f.report = report;
+  (void)strcpy(f.where, "settings");
+  for (i = 0; i < ARRAY_LEN(keys) && e == ERR_OK; i++) {
+    e = read_setting(c, keys[i], text, &there);
+    if (e == ERR_CORRUPT) { found_wrong(&f, says[i], MOTD_MAX); e = ERR_OK; }
+  }
+  if (e != ERR_OK) return e;
+  (void)strcpy(f.where, "bans");
+  db_ask(&q, c, READ_BANS);
+  while ((e = db_next(&q)) == ERR_OK) if (row++, !read_ban(&q, &b)) found_wrong(&f, "a range cannot be read, that of row", row);
+  db_end(&q);
+  return findings_end(&f, e);
+}
+
+err admin_check(db_conn *c, buffer *report)
+{
+  static err (*const parts[])(db_conn *, buffer *) = { db_examine, store_check, account_check, character_check, check_settings };
+  err all = ERR_OK;
+  size_t i;
+  for (i = 0; i < ARRAY_LEN(parts); i++) {
+    err e = parts[i](c, report);
+    if (e == ERR_CORRUPT) all = e; else if (e != ERR_OK) return e;
+  }
+  return all;
+}
+
 static err read_bans(admin *a)
 {
   db_rows q;
   err e;
   db_ask(&q, db_main(a->d), READ_BANS);
   while ((e = db_next(&q)) == ERR_OK) {
-    size_t n;
-    const char *p = db_text(&q, 0, &n);
     ban b;
-    memset(&b, 0, sizeof b);
-    if (!net_range_parse(p, n, &b.base, &b.bits)) { e = ERR_CORRUPT; break; }
-    ban_text(&b);
-    b.until = db_int(&q, 1);
-    p = db_text(&q, 2, &n);
-    if (n < sizeof b.reason) memcpy(b.reason, p, n);
-    p = db_text(&q, 3, &n);
-    if (n < sizeof b.by) memcpy(b.by, p, n);
+    if (!read_ban(&q, &b)) { e = ERR_CORRUPT; break; }
     e = ban_set(&a->net->lim, &b);
     if (e != ERR_OK) break;
   }
@@ -915,8 +961,8 @@ static err read_bans(admin *a)
 err admin_open(admin *a, buffer *why)
 {
   int there;
-  err e = read_setting(a, "motd", a->sn->motd, &there);
-  if (e == ERR_OK) { e = read_setting(a, "maintenance", a->sn->closed_text, &there); a->sn->closed = there; }
+  err e = read_setting(db_main(a->d), "motd", a->sn->motd, &there);
+  if (e == ERR_OK) { e = read_setting(db_main(a->d), "maintenance", a->sn->closed_text, &there); a->sn->closed = there; }
   if (e == ERR_OK) e = read_bans(a);
   if (e != ERR_OK) buf_addf(why, "the settings of the server cannot be read: %s\n", err_text(e));
   if (e == ERR_CORRUPT) buf_add_z(why, "put a backup in its place, or repair the tables settings and bans with the sqlite3 program\n");

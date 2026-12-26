@@ -456,7 +456,6 @@ static void put_delete(void *ctx, db_job *j)
  * readable before the first one goes. */
 static void delete_rest(op *o)
 {
-  static const char left[] = "The account stays, but it is locked.";
   uint64_t id = o->row.a.id;
   character_row *rows = mem_alloc(MEM_GENERAL, VISITOR_CHARACTERS * sizeof *rows);
   err e = rows ? ERR_OK : ERR_NOMEM;
@@ -474,7 +473,7 @@ static void delete_rest(op *o)
     for (i = 0; i < n && e == ERR_OK; i++) e = character_delete(o->a->cs, id, rows[i].id);
   } while (e == ERR_OK && n == VISITOR_CHARACTERS);
   mem_free(rows);
-  if (e != ERR_OK) { (void)op_say(o, e, "%s: %s", left, err_text(e)); op_end(o, e); return; }
+  if (e != ERR_OK) { (void)op_say(o, e, "The account stays, but it is locked: %s.", err_text(e)); op_end(o, e); return; }
   log_warn("%s deleted the account %s", o->who, o->row.a.name);
   o->after = NULL;
   op_ride(o, put_delete, 0);
@@ -696,13 +695,13 @@ static void run_transfer(op *o)
 
 static err prepare_char_move(op *o)
 {
-  unsigned blocks;
+  chunk *there;
   err e = word_character(o, 0, &o->c);
   if (e == ERR_OK) e = word_place(o, 1, &o->at);
   if (e != ERR_OK) return e;
-  e = cell_blocks(o->a->w, &o->at, &blocks);
-  if (e != ERR_OK) return op_say(o, e, "That place cannot be read.");
-  return ERR_OK;
+  e = chunk_get(o->a->w, &o->at, &there);
+  if (e == ERR_OK && there->broken) e = ERR_CORRUPT;
+  return e == ERR_OK ? ERR_OK : op_say(o, e, "That place cannot be read.");
 }
 
 static err move_character(void *ctx)

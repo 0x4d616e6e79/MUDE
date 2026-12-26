@@ -622,9 +622,9 @@ static void t_handmade(void)
     if (!m->on_map && how >= CELL_AGAIN && how <= SHORT_RUNS) continue;
     enc_init(&e);
     if (m->on_map) {
+      buf_add_u32(&e.body, 0);
+      buf_add_u32(&e.body, 0);
       buf_add_u32(&e.body, how == OTHER_PLACE ? 1u : 0u);
-      buf_add_u32(&e.body, 0);
-      buf_add_u32(&e.body, 0);
       for (i = 0; i < 2; i++) {                            /* terrain, region */
         if (how == NO_RUN && i) { buf_add_u16(&e.body, 0); buf_add_u32(&e.body, 0); }
         buf_add_u16(&e.body, how == LONG_RUN && i ? CHUNK_CELLS + 1u : how == SHORT_RUNS && i ? CHUNK_CELLS - 1u : CHUNK_CELLS);
@@ -1050,8 +1050,223 @@ static void t_kill_2(void) { kill_often(250); }
 static void t_kill_3(void) { kill_often(250); }
 static void t_kill_4(void) { kill_often(250); }
 
+/* Sound data that does not fit the rest of the world. Loading and the check of
+ * the whole database must agree about it. The numbers stand for: */
+enum { NONE, NEXT = 100000, LAST, FREE, USED, OLD_BAG, OLD_INSIDE, BODY_0, LOST, HIGHEST, HERE, THERE, UNKNOWN = 4000 };
+enum { CLOSED, OPEN, BAG_CLOSED };
+typedef struct foreign { unsigned terrain, region, has; unsigned long id; unsigned obj; unsigned long owns; int want; } foreign;
+#define OBJ(i) ((i) + 10)              /* the number of an object in place.h */
+static const foreign foreigns[] = {
+  { OBJ(FLOOR), 0, M_TERRAIN | M_MODS, HERE, OBJ(FLOOR), NONE, OPEN }, { OBJ(FLOOR), 0, M_TERRAIN | M_MODS, THERE, OBJ(FLOOR), NONE, CLOSED }, { OBJ(FLOOR), 0, M_TERRAIN | M_MODS, HERE, OBJ(BAG), NONE, CLOSED },
+  { 0, 0, M_TERRAIN | M_MODS, HERE, OBJ(FLOOR), NONE, CLOSED }, { UNKNOWN, 0, M_TERRAIN | M_MODS, HERE, UNKNOWN, NONE, CLOSED }, { OBJ(FLOOR), 0, M_TERRAIN | M_TIMER, HERE, OBJ(FLOOR), NONE, OPEN },
+  { OBJ(FLOOR), 0, 0, FREE, OBJ(COIN), NONE, OPEN }, { OBJ(FLOOR), 0, 0, LAST, OBJ(COIN), NONE, OPEN }, { OBJ(FLOOR), 0, 0, NEXT, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), 0, 0, HIGHEST, OBJ(COIN), NONE, CLOSED },
+  { OBJ(FLOOR), 0, 0, 999, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), 0, 0, 1, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), 0, 0, 2, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), 0, 0, USED, OBJ(COIN), NONE, CLOSED },
+  { OBJ(FLOOR), 0, 0, OLD_BAG, OBJ(COIN), NONE, OPEN }, { OBJ(FLOOR), 0, 0, FREE, UNKNOWN, NONE, CLOSED },
+  { 0, 0, 0, FREE, OBJ(COIN), NONE, OPEN }, { UNKNOWN, 0, 0, FREE, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), UNKNOWN, 0, FREE, OBJ(COIN), NONE, CLOSED }, { OBJ(FLOOR), OBJ(FLOOR), 0, FREE, OBJ(COIN), NONE, OPEN }, { 0, UNKNOWN, 0, FREE, OBJ(COIN), NONE, CLOSED },
+  { OBJ(FLOOR), 0, M_OWNS, OLD_BAG, OBJ(BAG), OLD_INSIDE, OPEN }, { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), OLD_INSIDE, BAG_CLOSED }, { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), LOST, BAG_CLOSED }, { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), LAST, BAG_CLOSED },
+  { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), NEXT, CLOSED }, { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), HIGHEST, CLOSED }, { OBJ(FLOOR), 0, M_OWNS, FREE, OBJ(BAG), BODY_0, CLOSED },
+  { OBJ(FLOOR), 0, M_COUNT | M_SPAWNED, FREE, OBJ(COIN), NONE, OPEN }, { OBJ(FLOOR), 0, M_COUNT | M_TIMER | M_MODS, FREE, OBJ(COIN), NONE, OPEN }, { OBJ(FLOOR), 0, M_SPAWNER, FREE, OBJ(COIN), NONE, OPEN }
+};
+
+static void t_foreign(void)
+{
+  static const cellpos far = { 200, -200, 0 };
+  const foreign *f = &foreigns[test_row()];
+  place p;
+  container *c;
+  chunk *ch;
+  ref *bag, *r;
+  undo_mark m;
+  uint64_t numbers[THERE - NEXT + 1];
+  cellpos at;
+  uint64_t id;
+  buffer b, was, report;
+  made x;
+  enc e;
+  db_rows q;
+  unsigned i;
+  size_t n;
+  const char *z;
+  unsigned reasons = 0;
+  prepare();
+  memset(&p, 0, sizeof p);
+  buf_init(&b, MEM_GENERAL, 0);
+  buf_init(&was, MEM_GENERAL, 0);
+  buf_init(&report, MEM_GENERAL, 0);
+  CHECK_OK(open_again(&p));
+  m = world_begin(&p.w);
+  CHECK_OK(cell_container(&p.w, &far, &c));
+  CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &bag));
+  CHECK_OK(ref_create(&p.w, bag->owns, p.o[COIN], NULL, 7, &r));
+  CHECK_OK(ref_create(&p.w, p.player[0].body, p.o[COIN], NULL, 1, &r));
+  world_commit(&p.w, m);
+  memset(numbers, 0, sizeof numbers);
+  numbers[USED - NEXT] = r->by_id.id;
+  numbers[OLD_BAG - NEXT] = bag->by_id.id;
+  numbers[OLD_INSIDE - NEXT] = bag->owns->by_id.id;
+  numbers[BODY_0 - NEXT] = p.player[0].body->by_id.id;
+  CHECK_OK(store_flush(&p.s, 20000));
+  for (i = 0; i < OBJECTS; i++) CHECK_U(p.o[i]->by_id.id, OBJ(i));
+  /* A hundred numbers more were given out than are in use. */
+  outside("UPDATE meta SET value = value + 100 WHERE key = 'next_id'", NULL, 0);
+  CHECK_OK(open_again(&p));
+  numbers[NEXT - NEXT] = p.w.next_id;
+  numbers[LAST - NEXT] = p.w.next_id - 1;
+  numbers[FREE - NEXT] = p.w.next_id - 50;
+  numbers[LOST - NEXT] = p.w.next_id - 40;
+  numbers[HIGHEST - NEXT] = ((uint64_t)1 << 62) - 1;
+  at.x = 6 * CHUNK_SIDE + 5;                               /* cell 5 of the chunk */
+  at.y = -7 * CHUNK_SIDE;
+  at.z = 0;
+  numbers[HERE - NEXT] = cell_id(ID_TERRAIN, &at);
+  at.x++;
+  numbers[THERE - NEXT] = cell_id(ID_TERRAIN, &at);
+  memset(&x, 0, sizeof x);
+  x.has = f->has;
+  x.id = id = f->id >= NEXT ? numbers[f->id - NEXT] : f->id;
+  x.obj = f->obj;
+  x.count = 1;
+  x.owns = f->owns >= NEXT ? numbers[f->owns - NEXT] : f->owns;
+  x.due = 1u << 30;
+  x.mods = 1;
+  enc_init(&e);
+  buf_add_u32(&e.body, 6);
+  buf_add_u32(&e.body, (uint32_t)-7);
+  buf_add_u32(&e.body, 0);
+  buf_add_u16(&e.body, CHUNK_CELLS);
+  buf_add_u32(&e.body, f->terrain);
+  buf_add_u16(&e.body, CHUNK_CELLS);
+  buf_add_u32(&e.body, f->region);
+  buf_add_u16(&e.body, 1);
+  buf_add_u16(&e.body, 5);
+  buf_add_u32(&e.body, 1);
+  make_ref(&e, &x);
+  CHECK_OK(enc_finish(&e, 2, &b));
+  enc_free(&e);
+  outside("INSERT OR REPLACE INTO chunks(cx, cy, cz, data) VALUES(6, -7, 0, ?1)", b.data, b.len);
+  CHECK(store_check(db_main(p.d), &report) == ERR_CORRUPT);
+  buf_add_c(&report, 0);
+  /* The totals are never right now, and the old bag may have lost its inside. Anything else must be what is wrong. */
+  for (z = report.data; *z; z = strchr(z, '\n') + 1) reasons += (strncmp(z, "objects: ", 9) != 0 || !strstr(z, "should have") || strstr(z, "should have") > strchr(z, '\n')) && strncmp(z, "containers: belongs to nothing", 30) != 0;
+  fprintf(stderr, "  reference %lu, next is %lu, inside %lu, %u reasons in:\n%s\n", UL(id), UL(p.w.next_id), UL(x.owns), reasons, report.data);
+  CHECK_OK(open_again(&p));
+  CHECK_OK(chunk_get(&p.w, &far, &ch));
+  r = world_ref(&p.w, id);
+  fprintf(stderr, "  closed %d, there %d\n", ch->broken, r != NULL);
+  CHECK(ch->broken == (f->want == CLOSED));
+  if (f->want != CLOSED) CHECK(r && r->obj->by_id.id == f->obj);
+  if (f->want == BAG_CLOSED) CHECK(r->owns && r->owns->broken && !r->owns->first);
+  if (f->want == OPEN && x.owns) CHECK(r->owns && !r->owns->broken && r->owns->first && r->owns->first->count == 7);
+  CHECK((reasons > 0) == (f->want != OPEN));
+  /* Whatever happens next to it, what cannot be read stays as it was. */
+  m = world_begin(&p.w);
+  if (f->want == CLOSED) CHECK(cell_container(&p.w, &far, &c) == ERR_CORRUPT || ref_create(&p.w, c, p.o[COIN], NULL, 1, &r) == ERR_CORRUPT);
+  CHECK_OK(ref_create(&p.w, p.player[1].body, p.o[COIN], NULL, 3, &r));
+  world_commit(&p.w, m);
+  facts_clear(&p.w);
+  CHECK_OK(store_flush(&p.s, 20000));
+  if (f->want == CLOSED) {
+    db_ask(&q, db_main(p.d), READ_CHUNK);
+    db_ask_int(&q, 6);
+    db_ask_int(&q, -7);
+    db_ask_int(&q, 0);
+    CHECK_OK(db_next(&q));
+    z = db_text(&q, 0, &n);
+    buf_add(&was, z, n);
+    db_end(&q);
+    CHECK(was.len == b.len && memcmp(was.data, b.data, b.len) == 0);
+  }
+  buf_free(&b);
+  buf_free(&was);
+  buf_free(&report);
+  place_close(&p);
+  finish();
+}
+
+/* Bags in bags, deeper than any script can put them, on the map and with a
+ * character; and bags that are in each other, which nobody can ever open. */
+#define CHAIN_FIRST 5000u
+static const struct { unsigned deep; int loop, good; } chains[] = {
+  { 1, 0, 1 }, { 2, 0, 1 }, { 32, 0, 1 }, { 33, 0, 1 }, { 63, 0, 1 }, { 64, 0, 1 }, { 65, 0, 0 }, { 66, 0, 0 }, { 200, 0, 0 }, { 1, 1, 0 }, { 2, 1, 0 }, { 3, 1, 0 }, { 64, 1, 0 }, { 200, 1, 0 }
+};
+
+static void t_chains(void)
+{
+  static const cellpos far = { 192, -224, 0 };
+  unsigned deep = chains[test_row()].deep, i;
+  int loop = chains[test_row()].loop;
+  buffer b, report;
+  place p;
+  made x;
+  enc e;
+  chunk *ch;
+  const container *c;
+  const char *z;
+  int deeper = 0, broken;
+  prepare();
+  memset(&p, 0, sizeof p);
+  memset(&x, 0, sizeof x);
+  buf_init(&b, MEM_GENERAL, 0);
+  buf_init(&report, MEM_GENERAL, 0);
+  CHECK_OK(open_again(&p));
+  CHECK_OK(store_flush(&p.s, 20000));
+  outside("UPDATE meta SET value = 1000000 WHERE key = 'next_id'", NULL, 0);
+  for (i = 0; i <= deep; i++) {                            /* 0 is the chunk */
+    char sql[200];
+    if (i == 0 && loop) continue;
+    enc_init(&e);
+    if (i == 0) {
+      buf_add_u32(&e.body, 6);
+      buf_add_u32(&e.body, (uint32_t)-7);
+      buf_add_u32(&e.body, 0);
+      buf_add_u16(&e.body, CHUNK_CELLS);
+      buf_add_u32(&e.body, OBJ(FLOOR));
+      buf_add_u16(&e.body, CHUNK_CELLS);
+      buf_add_u32(&e.body, 0);
+      buf_add_u16(&e.body, 1);
+      buf_add_u16(&e.body, 0);
+    } else { buf_add_u64(&e.body, CHAIN_FIRST + i); buf_add_u64(&e.body, 0); }
+    buf_add_u32(&e.body, i < deep || loop ? 1 : 0);
+    if (i < deep || loop) {
+      x.has = M_OWNS;
+      x.id = CHAIN_FIRST + 1000 + i;
+      x.obj = OBJ(BAG);
+      x.owns = i < deep ? CHAIN_FIRST + i + 1 : CHAIN_FIRST + 1;
+      make_ref(&e, &x);
+    }
+    buf_clear(&b);
+    CHECK_OK(enc_finish(&e, i ? 1 : 2, &b));
+    enc_free(&e);
+    if (i == 0) strcpy(sql, "INSERT OR REPLACE INTO chunks(cx, cy, cz, data) VALUES(6, -7, 0, ?1)");
+    else (void)snprintf(sql, sizeof sql, "INSERT INTO containers(container_id, kind, owner_ref, version, data) VALUES(%u, 2, %u, 0, ?1)", CHAIN_FIRST + i, i > 1 || !loop ? CHAIN_FIRST + 999 + i : CHAIN_FIRST + 1000 + deep);
+    outside(sql, b.data, b.len);
+  }
+  CHECK(store_check(db_main(p.d), &report) == ERR_CORRUPT);         /* the totals are wrong */
+  buf_add_c(&report, 0);
+  for (z = report.data; (z = strstr(z, "is inside itself, or in too many others")) != NULL; z++) deeper++;
+  fprintf(stderr, "  %u deep, %d too deep\n%s", deep, deeper, report.data);
+  CHECK((deeper > 0) == !chains[test_row()].good);
+  if (loop && deep < 10) CHECK_U(deeper, deep);            /* not all of a long report is shown */
+  CHECK_OK(open_again(&p));
+  CHECK_OK(chunk_get(&p.w, &far, &ch));
+  c = world_container(&p.w, CHAIN_FIRST + 1);
+  if (loop) CHECK(c == NULL);
+  else {
+    broken = ch->broken;
+    for (i = 1; c && !broken && i <= deep; i++) { broken = c->broken; if (i < deep) c = c->first ? c->first->owns : NULL; }
+    fprintf(stderr, "  closed: %d\n", broken);
+    CHECK(broken == !chains[test_row()].good);
+  }
+  buf_free(&b);
+  buf_free(&report);
+  place_close(&p);
+  finish();
+}
+
 const test_case suite_store[] = {
+  { "chains", t_chains, T_ROWS(ARRAY_LEN(chains)) },
   { "handmade", t_handmade, T_ROWS(ARRAY_LEN(mades)) },
+  { "foreign", t_foreign, T_ROWS(ARRAY_LEN(foreigns)) },
   { "round_trip", t_round_trip, 0 },
   { "unload", t_unload, 0 },
   { "keep", t_keep, 0 },

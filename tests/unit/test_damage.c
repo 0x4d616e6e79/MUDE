@@ -14,7 +14,7 @@
 #include "log.h"
 #include "platform_file.h"
 #include "platform_time.h"
-#include "store.h"
+#include "admin.h"
 
 /* A row of each table that is not Berta's: she is the one who must play on. */
 static const struct { const char *table, *column, *where; } columns[] = {
@@ -75,7 +75,7 @@ static int damage(const game *g, const char *sql, int against_rules)
   return rc == SQLITE_OK && changed > 0;
 }
 
-/* How many problems store_check finds; 1,000,000 when it cannot even look. */
+/* How many problems the check of everything finds; 1,000,000 when it cannot even look. */
 static unsigned long problems(const game *g, buffer *report)
 {
   db *d;
@@ -83,7 +83,7 @@ static unsigned long problems(const game *g, buffer *report)
   size_t i;
   buf_clear(report);
   if (db_open(&d, g->cfg.var_dir, NULL, report) != ERR_OK) return 1000000;
-  if (store_check(db_main(d), report) != ERR_OK) n = 1;
+  n = admin_check(db_main(d), report) != ERR_OK;
   db_close(d);
   for (i = 0; i < report->len; i++) n += report->data[i] == '\n';
   return n;
@@ -161,8 +161,8 @@ static void is_clean(const client *c, const char *line)
   }
 }
 
-/* Whether Berta can play as if nothing had happened. */
-static void live_with(game *g, int berta_plays)
+/* Whether Berta can play as if nothing had happened, and Anna too if the check found nothing. */
+static void live_with(game *g, int berta_plays, int anna_plays)
 {
   static const char *const looks[] = {
     "look", "count", "more", "@status", "@stats", "@config list", "@motd show", "@account list", "@account list admin", "@account list locked", "@account list unseen 1h",
@@ -189,7 +189,11 @@ static void live_with(game *g, int berta_plays)
   CHECK_OK(client_open(&a, server_port(g->v)));
   a.plain = 1;
   SETTLE(&a);
-  for (i = 0; i < ARRAY_LEN(tries) && !a.eof; i++) { say_line(g, &a, tries[i]); is_clean(&a, tries[i]); }
+  for (i = 0; i < ARRAY_LEN(tries) && !a.eof; i++) {
+    say_line(g, &a, tries[i]);
+    is_clean(&a, tries[i]);
+    if (anna_plays && client_saw(&a, "at the moment")) { fprintf(stderr, "  Anna cannot play, and the check found nothing: %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  }
   for (i = 0; i < ARRAY_LEN(looks) && !b.eof; i++) {
     say_line(g, &b, looks[i]);
     is_clean(&b, looks[i]);
@@ -215,13 +219,14 @@ static void survive(game *g, const char *sql, int berta_plays)
   g->v = NULL;
   buf_init(&g->why, MEM_GENERAL, 0);
   if (game_open(g) == ERR_OK) {
-    live_with(g, berta_plays);
+    live_with(g, berta_plays, before == 0);
     server_close(g->v);
     after = problems(g, &report);
     if (messages) fprintf(messages, "after: %.*s", (int)report.len, report.data ? report.data : "");
     if (after > before) { fprintf(stderr, "  %lu problems became %lu:\n%.*s", before, after, (int)report.len, report.data ? report.data : ""); CHECK(0); }
   } else {
     if (messages) fprintf(messages, "refused: %.*s", (int)g->why.len, g->why.data ? g->why.data : "");
+    CHECK(before > 0);
     CHECK(g->why.len > 10 && g->why.len < 3000 && g->why.data[g->why.len - 1] == '\n');
   }
   log_close();
@@ -341,9 +346,18 @@ static void t_verdicts(void)
   game g;
   client c;
   err e;
+  buffer report;
+  unsigned long wrong;
   prepare(&g);
   fprintf(stderr, "  %s\n", sql);
   if (!damage(&g, sql, strstr(sql, "NULL") != NULL) && strncmp(sql, "PRAGMA", 6) != 0) { fprintf(stderr, "  it changed nothing\n"); CHECK(0); }
+  buf_init(&report, MEM_GENERAL, 0);
+  wrong = problems(&g, &report);
+  buf_add_c(&report, 0);
+  fprintf(stderr, "  %lu problems: %s\n", wrong, report.data);
+  buf_free(&report);
+  /* Whatever will be refused is found, and nothing else. Berta plays on in three worlds that are damaged elsewhere. */
+  CHECK((wrong > 0) == (!who || want[0] == 'T' || strstr(sql, "SET data") || strstr(sql, "WHERE obj_id = 1")));
   g.v = NULL;
   buf_init(&g.why, MEM_GENERAL, 0);
   e = game_open(&g);
@@ -368,6 +382,100 @@ static void t_verdicts(void)
     server_close(g.v);
   }
   log_close();
+  buf_free(&g.why);
+}
+
+/* What an admin is told who works on something that is damaged. Several lines
+ * are typed one after the other; the last answer counts. */
+#define LONG_NAME "abcdefghijklmnopq"
+#define TWO_IS_BAD "UPDATE chunks SET data = x'00' WHERE cx = 1"
+#define BODY_IS_BAD "UPDATE containers SET data = x'00' WHERE " BODY
+static const struct { const char *sql, *lines, *want; } repairs[] = {
+  { TWO_IS_BAD, "@char move anna 32 32 0", "That place cannot be read." }, { TWO_IS_BAD, "@char move anna 63 63 0", "That place cannot be read." }, { TWO_IS_BAD, "@char move anna 31 32 0", "Done." }, { TWO_IS_BAD, "@char move anna 64 63 0", "Done." },
+  { TWO_IS_BAD, "@char move anna 32 32 1", "Done." }, { TWO_IS_BAD, "@char move berta 50 50 0", "That place cannot be read." }, { TWO_IS_BAD, "@ref move #1000 50 50 0", "There is no" },
+  { "UPDATE bans SET until = 5", "@ban list", "Nobody is banned." }, { "UPDATE bans SET reason = NULL", "@ban list", "192.0.2.0/24" },
+  { "UPDATE objects SET ref_total = 0 WHERE name = 'coin'", "@db check", "objects: coin should have 0 copies and has 21 (3)" }, { "UPDATE characters SET z = 9000 WHERE " ANNA, "@db check", "characters: is outside of the world (1001)" },
+  { "UPDATE containers SET kind = 2 WHERE " BODY, "@db check", "containers: has a character, but not the kind for one (1001)" }, { "UPDATE accounts SET name = 'x' WHERE " ANNA, "@db check", "accounts: has a name or a password that cannot be read (1)" },
+  { "UPDATE characters SET name = 'Here' WHERE " ANNA, "@db check", "characters: has a name that is not possible (1001)" }, { "UPDATE settings SET key = 'motto'", "@db check", "The database is good." },
+  { "UPDATE characters SET name = '" LONG_NAME "' WHERE " ANNA, "@char show " LONG_NAME, "There is no character abcdefghijklmnopq." },
+  { "UPDATE characters SET name = '" LONG_NAME "' WHERE " ANNA, "@char rename " LONG_NAME " anne", "There is no character abcdefghijklmnopq." },
+  { "UPDATE characters SET name = '" LONG_NAME "' WHERE " ANNA, "@char list bcd", "abcdefghijklmnopq  Anna     0 0 0" },
+  { "UPDATE characters SET char_id = -5 WHERE " ANNA, "@char show anna", "The character anna cannot be read." },
+  { "UPDATE characters SET char_id = 0 WHERE " ANNA, "@char show anna", "The character anna cannot be read." },
+  { "UPDATE characters SET name = '' WHERE " ANNA, "@char list", "           Anna     0 0 0" },
+  { "UPDATE characters SET x = 8388608 WHERE " ANNA, "@char show anna", "What it carries cannot be read: corrupt data." },
+  { "UPDATE characters SET x = 8388608 WHERE " ANNA, "@char move anna 100 100 0", "Anna cannot be read, so nothing was changed: corrupt data." },
+  { BODY_IS_BAD, "@char show anna", "What it carries cannot be read: corrupt data." },
+  { BODY_IS_BAD, "@char move anna 100 100 0", "Anna cannot be read, so nothing was changed: corrupt data." },
+  { BODY_IS_BAD, "@char give anna coin 3", "Anna is not in the world." },
+  { BODY_IS_BAD, "@char rename anna anne|yes", "Anna cannot be read, so nothing was changed: corrupt data." },
+  { BODY_IS_BAD, "@char delete anna|yes", "Anna is not deleted: corrupt data." },
+  { BODY_IS_BAD, "@account delete anna|yes", "Anna cannot be read.\r\nThe account stays, but it is locked: corrupt data." },
+  { BODY_IS_BAD, "@goto anna", "Anna is not in the world." },
+  { TWO_IS_BAD, "@map check two", "two: nothing was changed: corrupt data" },
+  { TWO_IS_BAD, "@map import two", "two: nothing was changed: corrupt data" },
+  { TWO_IS_BAD, "@goto 50 50 0", "Nothing was changed: corrupt data." },
+  { TWO_IS_BAD, "@look 50 50 0", "this chunk cannot be read" },
+  { TWO_IS_BAD, "@chunk show 50 50 0", "The chunk with that cell is not loaded." },
+  { TWO_IS_BAD, "@spawn coin 3 50 50 0", "Nothing was changed: corrupt data." },
+  { TWO_IS_BAD, "@terrain set floor 50 50 0", "Nothing was changed: corrupt data." },
+  { TWO_IS_BAD, "@region set floor 50 50 0", "Nothing was changed: corrupt data." },
+  { TWO_IS_BAD, "@char move anna 50 50 0", "That place cannot be read." },
+  { TWO_IS_BAD, "@db check", "The database has problems: corrupt data." },
+  { TWO_IS_BAD, "@backup now", "The backup has begun." },
+  { "UPDATE accounts SET name = '" LONG_NAME "' WHERE " ANNA, "@account show " LONG_NAME, "There is no account abcdefghijklmnopq." },
+  { "UPDATE accounts SET name = '" LONG_NAME "' WHERE " ANNA, "@account list bcd", "abcdefghijklmnopq  player  1" },
+  { "UPDATE accounts SET pass_hash = 'x' WHERE " ANNA, "@db check", "accounts: has a password that is not one (1)" },
+  { "UPDATE accounts SET pass_hash = 'x' WHERE " ANNA, "@account password anna|yes", "The account has a new password." },
+  { "UPDATE accounts SET pass_hash = '' WHERE " ANNA, "@account password anna", "The account anna cannot be read." },
+  { "UPDATE accounts SET pass_hash = '' WHERE " ANNA, "@account show anna", "The account anna cannot be read." }
+};
+
+static void t_repairs(void)
+{
+  const char *sql = repairs[test_row()].sql, *z = repairs[test_row()].lines, *want = repairs[test_row()].want;
+  char move[400], why[200], line[200];
+  unsigned long before, after;
+  buffer report;
+  client c;
+  game g;
+  int i;
+  prepare(&g);
+  fprintf(stderr, "  %s\n", sql);
+  buf_init(&report, MEM_GENERAL, 0);
+  buf_init(&g.why, MEM_GENERAL, 0);
+  CHECK(damage(&g, "UPDATE characters SET x = 100, y = 100 WHERE name = 'berta'", 0));     /* away from all of it */
+  (void)snprintf(move, sizeof move, "%s", sql);
+  CHECK(damage(&g, move, 0));
+  before = problems(&g, &report);
+  g.v = NULL;
+  CHECK_OK(game_open(&g));
+  sign_in(&g, &c, "berta");
+  expect(&g, &c, "1", "> ");
+  while (*z) {
+    size_t n = strcspn(z, "|");
+    CHECK(n < sizeof line);
+    memcpy(line, z, n);
+    line[n] = 0;
+    say_line(&g, &c, line);
+    is_clean(&c, line);
+    z += n + (z[n] != 0);
+  }
+  for (i = 0; i < 2500 && !client_saw(&c, want); i++) {   /* some of it comes from another thread */
+    time_sleep_ms(4);
+    server_round(g.v, 1);
+    client_read(&c);
+  }
+  if (!client_saw(&c, want)) { fprintf(stderr, "  %s\n  got: %.*s\n  want: %s\n", repairs[test_row()].lines, (int)c.in.len, c.in.data, want); CHECK(0); }
+  seconds(&g, 3);
+  if (!world_check(server_world(g.v), why, sizeof why)) { fprintf(stderr, "  %s\n", why); CHECK(0); }
+  client_close(&c);
+  server_close(g.v);
+  after = problems(&g, &report);
+  buf_add_c(&report, 0);
+  if (after > before) { fprintf(stderr, "  %lu problems became %lu: %s\n", before, after, report.data); CHECK(0); }
+  log_close();
+  buf_free(&report);
   buf_free(&g.why);
 }
 
@@ -444,5 +552,6 @@ const test_case suite_damage[] = {
   { "columns", t_columns, T_ROWS(ARRAY_LEN(columns) * ARRAY_LEN(values)) },
   { "changes", t_changes, T_ROWS(ARRAY_LEN(changes)) },
   { "files", t_files, T_ROWS(300) },
+  { "repairs", t_repairs, T_ROWS(ARRAY_LEN(repairs)) },
   { NULL, NULL, 0 }
 };

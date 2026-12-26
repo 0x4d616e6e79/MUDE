@@ -27,6 +27,9 @@ err password_make(char out[PASSWORD_MADE_MAX]);
 /* Hashes at once. Slow: only for the command line. */
 err password_hash(const char *p, size_t n, uint32_t memory_kb, uint32_t passes, char out[PASS_HASH_MAX]);
 
+/* Whether a stored hash is one at all. */
+int password_hash_valid(const char *hash);
+
 typedef struct auth auth;
 
 typedef struct auth_job {

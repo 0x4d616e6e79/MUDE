@@ -191,6 +191,19 @@ err store_load_body(store *s, uint64_t container_id, pc *p)
 /* Half of all numbers. No world gets there in its lifetime, and what is left lasts as long again. */
 #define COUNTER_MAX ((int64_t)1 << 61)
 
+enum { SEEN_NEXT_ID = 1, SEEN_TIME = 2, SEEN_BOTH = 3 };
+
+/* Which counter a row of READ_META holds, 0 for something else, and whether its value can be. */
+static int counter_of(const db_rows *q, int64_t *v, int *possible)
+{
+  size_t n;
+  const char *key = db_text(q, 0, &n);
+  int which = n == 7 && memcmp(key, "next_id", 7) == 0 ? SEEN_NEXT_ID : n == 13 && memcmp(key, "world_time_ms", 13) == 0 ? SEEN_TIME : 0;
+  *v = db_int(q, 1);
+  *possible = !which || (*v >= (which == SEEN_NEXT_ID ? (int64_t)FIRST_FREE_ID : 1) && *v <= COUNTER_MAX);
+  return which;
+}
+
 static err read_counters(store *s, buffer *why)
 {
   db_rows q;
@@ -198,32 +211,37 @@ static err read_counters(store *s, buffer *why)
   int seen = 0;
   db_ask(&q, db_main(s->d), READ_META);
   while ((e = db_next(&q)) == ERR_OK) {
-    size_t n;
-    const char *key = db_text(&q, 0, &n);
-    int64_t v = db_int(&q, 1);
-    if (n == 7 && memcmp(key, "next_id", 7) == 0) {
-      if (v < (int64_t)FIRST_FREE_ID || v > COUNTER_MAX) { e = ERR_CORRUPT; break; }
-      s->w->next_id = (uint64_t)v;
-      seen |= 1;
-    }
-    if (n == 13 && memcmp(key, "world_time_ms", 13) == 0) {
-      if (v < 1 || v > COUNTER_MAX) { e = ERR_CORRUPT; break; }
-      s->w->now_ms = (uint64_t)v;
-      seen |= 2;
-    }
+    int64_t v;
+    int possible, which = counter_of(&q, &v, &possible);
+    if (!possible) { e = ERR_CORRUPT; break; }
+    if (which == SEEN_NEXT_ID) s->w->next_id = (uint64_t)v;
+    if (which == SEEN_TIME) s->w->now_ms = (uint64_t)v;
+    seen |= which;
   }
   db_end(&q);
   if (e == ERR_NOT_FOUND) {
     /* Without them, or with old ones, numbers would be given out a second time. */
     db_ask(&q, db_main(s->d), READ_IN_USE);
     e = db_next(&q);
-    if (e == ERR_OK && (db_int(&q, 0) >= (int64_t)s->w->next_id || (seen != 3 && (db_int(&q, 0) || db_int(&q, 1))))) e = ERR_CORRUPT;
+    if (e == ERR_OK && (db_int(&q, 0) >= (int64_t)s->w->next_id || (seen != SEEN_BOTH && (db_int(&q, 0) || db_int(&q, 1))))) e = ERR_CORRUPT;
     db_end(&q);
   }
   if (e == ERR_OK) return ERR_OK;
   buf_addf(why, "the counters of the world cannot be read: %s\n", err_text(e));
   if (e == ERR_CORRUPT) buf_add_z(why, "put a backup in its place, or repair next_id and world_time_ms in the table meta with the sqlite3 program\n");
   return e;
+}
+
+/* What is wrong with a row of READ_OBJECTS, or NULL. */
+static const char *object_problem(const db_rows *q)
+{
+  size_t n;
+  const char *name = db_text(q, 1, &n);
+  int64_t id = db_int(q, 0);
+  if (id < 1 || id >= 0xffffffffL) return "has a number that is not possible";
+  if (!object_name_valid(name, n)) return "has a name that is not possible";
+  if ((id == WORLD_DATA_OBJECT) != (n == sizeof WORLD_DATA_NAME - 1 && memcmp(name, WORLD_DATA_NAME, n) == 0)) return "has the number or the name of " WORLD_DATA_NAME;
+  return db_int(q, 2) < 0 ? "has less than no copies" : NULL;
 }
 
 static err read_objects(store *s, buffer *why)
@@ -235,15 +253,13 @@ static err read_objects(store *s, buffer *why)
   while ((e = db_next(&q)) == ERR_OK) {
     size_t n;
     const char *name = db_text(&q, 1, &n);
-    int64_t id = db_int(&q, 0), total = db_int(&q, 2);
     object *o;
     any = 1;
-    if (id < 1 || id >= 0xffffffffL || total < 0) { e = ERR_CORRUPT; break; }
-    if ((id == WORLD_DATA_OBJECT) != (n == sizeof WORLD_DATA_NAME - 1 && memcmp(name, WORLD_DATA_NAME, n) == 0)) { e = ERR_CORRUPT; break; }
-    e = object_add(s->w, (uint32_t)id, name, n, &o);
-    if (e == ERR_ARG || e == ERR_EXISTS) e = ERR_CORRUPT;
+    if (object_problem(&q)) { e = ERR_CORRUPT; break; }
+    e = object_add(s->w, (uint32_t)db_int(&q, 0), name, n, &o);
+    if (e == ERR_EXISTS) e = ERR_CORRUPT;
     if (e != ERR_OK) break;
-    o->ref_total = (uint64_t)total;
+    o->ref_total = (uint64_t)db_int(&q, 2);
   }
   db_end(&q);
   if (e == ERR_NOT_FOUND && !any) {            /* fine for a new world; what is stored would else get the numbers of other objects */
@@ -713,26 +729,20 @@ err store_place(void *ctx, const char *map, const cellpos *at, const str *object
 
 /* Checking ----------------------------------------------------------------- */
 
-#define REPORT_MAX 50u
-
 typedef struct pair { uint64_t a, b; } pair;
 typedef struct pairs { pair *v; size_t count, cap; } pairs;
 
 typedef struct checking {
-  buffer *report;
-  unsigned wrong;
-  pairs refs;                          /* reference, count */
+  findings f;
+  pairs refs;                          /* reference, the container it lies in or 0 */
   pairs owned;                         /* container, the reference that owns it */
   pairs rows;                          /* container, owner_ref */
-  pairs totals;                        /* object, copies found or -expected */
+  pairs totals;                        /* object, copies found */
   uint64_t next_id;
-  char where[64];
+  uint64_t in;                         /* what is being read: a container, */
+  int32_t cx, cy, cz;                  /* or a chunk with its terrain */
+  const uint32_t *terrain;
 } checking;
-
-static void complain(checking *k, const char *what, uint64_t id)
-{
-  if (k->wrong++ < REPORT_MAX) buf_addf(k->report, "%s: %s (%lu)\n", k->where, what, UL(id));
-}
 
 static err add_pair(pairs *p, uint64_t a, uint64_t b)
 {
@@ -769,10 +779,15 @@ static const pair *find_pair(const pairs *p, uint64_t a)
 static err check_ref(void *ctx, unsigned cell, const stored_ref *r)
 {
   checking *k = ctx;
-  err e = add_pair(&k->refs, r->id, r->count);
-  (void)cell;
-  if (!r->terrain) {
-    if (r->id >= k->next_id) complain(k, "a copy has a number that was never given out", r->id);
+  err e = add_pair(&k->refs, r->id, k->in);
+  if (r->terrain) {
+    cellpos at;
+    at.x = k->cx * CHUNK_SIDE + (int32_t)(cell % CHUNK_SIDE);
+    at.y = k->cy * CHUNK_SIDE + (int32_t)(cell / CHUNK_SIDE);
+    at.z = k->cz;
+    if (r->id != cell_id(ID_TERRAIN, &at) || r->obj != k->terrain[cell]) found_wrong(&k->f, "changed terrain belongs to another place or object", r->id);
+  } else {
+    if (r->id >= k->next_id || (r->id < FIRST_FREE_ID && k->in != WORLD_DATA_CONTAINER)) found_wrong(&k->f, "a copy has a number that was never given out", r->id);
     if (e == ERR_OK) e = add_pair(&k->totals, r->obj, r->count);
   }
   if (e == ERR_OK && r->owns) e = add_pair(&k->owned, r->owns, r->id);
@@ -789,11 +804,13 @@ static err check_containers(checking *k, db_conn *c)
     const char *p = db_text(&q, 4, &n);
     uint64_t id = (uint64_t)db_int(&q, 0), left;
     int64_t kind = db_int(&q, 1);
-    (void)snprintf(k->where, sizeof k->where, "container %lu", UL(id));
-    if (kind != CONT_CHARACTER && kind != CONT_LOCATION) complain(k, "has no known kind", (uint64_t)kind);
+    (void)snprintf(k->f.where, sizeof k->f.where, "container %lu", UL(id));
+    if (kind != CONT_CHARACTER && kind != CONT_LOCATION) found_wrong(&k->f, "has no known kind", (uint64_t)kind);
+    if (id >= k->next_id) found_wrong(&k->f, "has a number that was never given out", id);
     e = add_pair(&k->rows, id, (uint64_t)db_int(&q, 2));
+    k->in = id;
     if (e == ERR_OK) e = blob_get_container(p, n, id, &left, check_ref, k);
-    if (e == ERR_CORRUPT) { complain(k, "cannot be read", id); e = ERR_OK; }
+    if (e == ERR_CORRUPT) { found_wrong(&k->f, "cannot be read", id); e = ERR_OK; }
     if (e != ERR_OK) break;
   }
   db_end(&q);
@@ -807,14 +824,19 @@ static err check_chunks(checking *k, db_conn *c)
   err e;
   size_t i;
   if (!cells) return ERR_NOMEM;
+  k->in = 0;
+  k->terrain = cells;
   db_ask(&q, c, READ_ALL_CHUNKS);
   while ((e = db_next(&q)) == ERR_OK) {
     size_t n;
     const char *p = db_text(&q, 3, &n);
     int32_t x = (int32_t)db_int(&q, 0), y = (int32_t)db_int(&q, 1), z = (int32_t)db_int(&q, 2);
-    (void)snprintf(k->where, sizeof k->where, "chunk at (%ld, %ld, %ld)", (long)x * CHUNK_SIDE, (long)y * CHUNK_SIDE, (long)z);
+    k->cx = x;
+    k->cy = y;
+    k->cz = z;
+    (void)snprintf(k->f.where, sizeof k->f.where, "chunk at (%ld, %ld, %ld)", (long)x * CHUNK_SIDE, (long)y * CHUNK_SIDE, (long)z);
     e = blob_get_chunk(p, n, x, y, z, cells, cells + CHUNK_CELLS, check_ref, k);
-    if (e == ERR_CORRUPT) { complain(k, "cannot be read", 0); e = ERR_OK; continue; }
+    if (e == ERR_CORRUPT) { found_wrong(&k->f, "cannot be read", 0); e = ERR_OK; continue; }
     for (i = 0; i < 2 * CHUNK_CELLS && e == ERR_OK; i++) {
       size_t run = 1;
       while (i + run < 2 * CHUNK_CELLS && cells[i + run] == cells[i]) run++;
@@ -834,6 +856,7 @@ static err check_objects(checking *k, db_conn *c)
   err e;
   size_t i, j;
   uint64_t known = 0;
+  int any = 0;
   sort_pairs(&k->totals);
   for (i = j = 0; i < k->totals.count; i = j) {           /* add up what was found */
     uint64_t sum = 0;
@@ -842,21 +865,44 @@ static err check_objects(checking *k, db_conn *c)
     k->totals.v[known++].b = sum;
   }
   k->totals.count = (size_t)known;
-  (void)strcpy(k->where, "objects");
+  (void)strcpy(k->f.where, "objects");
   db_ask(&q, c, READ_OBJECTS);
   while ((e = db_next(&q)) == ERR_OK) {
     uint64_t id = (uint64_t)db_int(&q, 0), total = (uint64_t)db_int(&q, 2);
     const pair *p = find_pair(&k->totals, id);
-    if ((p ? p->b : 0) != total) {
+    const char *what = object_problem(&q);
+    any = 1;
+    if (what) found_wrong(&k->f, what, id);
+    else if ((p ? p->b : 0) != total) {
       size_t n;
       const char *name = db_text(&q, 1, &n);
-      if (k->wrong++ < REPORT_MAX) buf_addf(k->report, "objects: %.*s should have %lu copies and has %lu\n", (int)(n < 64 ? n : 64), name, UL(total), UL(p ? p->b : 0));
+      char says[160];
+      (void)snprintf(says, sizeof says, "%.*s should have %lu copies and has %lu", (int)n, name, UL(total), UL(p ? p->b : 0));
+      found_wrong(&k->f, says, id);
     }
     if (p) known--;
   }
   db_end(&q);
-  if (known) complain(k, "copies belong to objects that do not exist", known);
+  if (known) found_wrong(&k->f, "copies belong to objects that do not exist", known);
+  if (!any && e == ERR_NOT_FOUND) {
+    db_ask(&q, c, READ_IN_USE);
+    e = db_next(&q);
+    if (e == ERR_OK && (db_int(&q, 0) || db_int(&q, 1))) found_wrong(&k->f, "there is none, but something is stored", 0);
+    db_end(&q);
+  }
   return e == ERR_NOT_FOUND ? ERR_OK : e;
+}
+
+/* How many containers this one is in, up to the most that can be loaded. */
+static unsigned depth_of(const checking *k, const pair *row)
+{
+  unsigned deep = 0;
+  while (row && row->b && deep <= NEST_MAX) {
+    const pair *owner = find_pair(&k->refs, row->b);
+    deep++;
+    row = owner && owner->b ? find_pair(&k->rows, owner->b) : NULL;
+  }
+  return deep;
 }
 
 static err check_owners(checking *k, db_conn *c)
@@ -864,9 +910,13 @@ static err check_owners(checking *k, db_conn *c)
   db_rows q;
   err e;
   size_t i;
-  (void)strcpy(k->where, "characters");
+  (void)strcpy(k->f.where, "containers");
   db_ask(&q, c, READ_ALL_BODIES);
-  while ((e = db_next(&q)) == ERR_OK) { e = add_pair(&k->owned, (uint64_t)db_int(&q, 0), 0); if (e != ERR_OK) break; }
+  while ((e = db_next(&q)) == ERR_OK) {
+    if (db_int(&q, 1) == CONT_LOCATION) found_wrong(&k->f, "has a character, but not the kind for one", (uint64_t)db_int(&q, 0));
+    e = add_pair(&k->owned, (uint64_t)db_int(&q, 0), 0);
+    if (e != ERR_OK) break;
+  }
   db_end(&q);
   if (e != ERR_NOT_FOUND) return e;
   e = add_pair(&k->owned, WORLD_DATA_CONTAINER, 0);
@@ -874,16 +924,19 @@ static err check_owners(checking *k, db_conn *c)
   sort_pairs(&k->owned);
   sort_pairs(&k->rows);
   sort_pairs(&k->refs);
-  (void)strcpy(k->where, "copies");
-  for (i = 1; i < k->refs.count; i++) if (k->refs.v[i].a == k->refs.v[i - 1].a) complain(k, "one copy is in two places", k->refs.v[i].a);
-  (void)strcpy(k->where, "containers");
+  (void)strcpy(k->f.where, "copies");
+  for (i = 1; i < k->refs.count; i++) if (k->refs.v[i].a == k->refs.v[i - 1].a) found_wrong(&k->f, "one copy is in two places", k->refs.v[i].a);
+  (void)strcpy(k->f.where, "containers");
   for (i = 0; i < k->owned.count; i++) {
     const pair *row = find_pair(&k->rows, k->owned.v[i].a);
-    if (i > 0 && k->owned.v[i].a == k->owned.v[i - 1].a) complain(k, "has two owners", k->owned.v[i].a);
-    if (!row) { if (k->owned.v[i].a != WORLD_DATA_CONTAINER) complain(k, "is missing", k->owned.v[i].a); }
-    else if (row->b != k->owned.v[i].b) complain(k, "names another owner", k->owned.v[i].a);
+    if (i > 0 && k->owned.v[i].a == k->owned.v[i - 1].a) found_wrong(&k->f, "has two owners", k->owned.v[i].a);
+    if (!row) { if (k->owned.v[i].a != WORLD_DATA_CONTAINER) found_wrong(&k->f, "is missing", k->owned.v[i].a); }
+    else if (row->b != k->owned.v[i].b) found_wrong(&k->f, "names another owner", k->owned.v[i].a);
   }
-  for (i = 0; i < k->rows.count; i++) if (!find_pair(&k->owned, k->rows.v[i].a)) complain(k, "belongs to nothing", k->rows.v[i].a);
+  for (i = 0; i < k->rows.count; i++) {
+    if (!find_pair(&k->owned, k->rows.v[i].a)) found_wrong(&k->f, "belongs to nothing", k->rows.v[i].a);
+    if (depth_of(k, &k->rows.v[i]) > NEST_MAX) found_wrong(&k->f, "is inside itself, or in too many others", k->rows.v[i].a);
+  }
   return ERR_OK;
 }
 
@@ -892,28 +945,37 @@ err store_check(db_conn *c, buffer *report)
   checking k;
   db_rows q;
   err e;
+  int seen = 0;
   memset(&k, 0, sizeof k);
-  k.report = report;
+  k.f.report = report;
+  (void)strcpy(k.f.where, "counters");
   k.next_id = FIRST_FREE_ID;
   e = db_snapshot(c, 1);
   if (e != ERR_OK) return e;
   db_ask(&q, c, READ_META);
   while ((e = db_next(&q)) == ERR_OK) {
-    size_t n;
-    const char *key = db_text(&q, 0, &n);
-    if (n == 7 && memcmp(key, "next_id", 7) == 0) k.next_id = (uint64_t)db_int(&q, 1);
+    int64_t v;
+    int possible, which = counter_of(&q, &v, &possible);
+    if (!possible) found_wrong(&k.f, which == SEEN_NEXT_ID ? "next_id has a value that is not possible" : "world_time_ms has a value that is not possible", (uint64_t)v);
+    else if (which == SEEN_NEXT_ID) k.next_id = (uint64_t)v;
+    seen |= which;
   }
   db_end(&q);
+  if (e == ERR_NOT_FOUND && seen != SEEN_BOTH) {
+    db_ask(&q, c, READ_IN_USE);
+    e = db_next(&q);
+    if (e == ERR_OK && (db_int(&q, 0) || db_int(&q, 1))) found_wrong(&k.f, "next_id or world_time_ms is missing", 0);
+    db_end(&q);
+    if (e == ERR_OK) e = ERR_NOT_FOUND;
+  }
   if (e == ERR_NOT_FOUND) e = check_containers(&k, c);
   if (e == ERR_OK) e = check_chunks(&k, c);
   if (e == ERR_OK) e = check_objects(&k, c);
   if (e == ERR_OK) e = check_owners(&k, c);
   (void)db_snapshot(c, 0);
-  if (k.wrong > REPORT_MAX) buf_addf(report, "and %u more\n", k.wrong - REPORT_MAX);
   mem_free(k.refs.v);
   mem_free(k.owned.v);
   mem_free(k.rows.v);
   mem_free(k.totals.v);
-  if (e != ERR_OK) return e;
-  return k.wrong ? ERR_CORRUPT : ERR_OK;
+  return findings_end(&k.f, e);
 }

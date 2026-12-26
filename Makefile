@@ -30,7 +30,7 @@ FUZZOBJ := $(addprefix $(B)/tests/,fuzz/whole.o fuzz/standin.o unit/game.o unit/
 REPLAY := $(patsubst %.c,$(B)/%.o,$(wildcard tests/fuzz/fuzz_*.c)) $(B)/tests/fuzz/whole.o
 
 INC    := -Isrc -isystem third_party/lua -isystem third_party/sqlite \
-          -isystem third_party/argon2/include
+          -isystem third_party/argon2/include -isystem third_party/argon2/src
 CFLAGS := -std=c90 -pedantic-errors -Wall -Wextra -Wconversion -Werror \
           -Wstrict-prototypes -Wmissing-prototypes \
           -D_POSIX_C_SOURCE=200809L -MD -MP $(INC)
