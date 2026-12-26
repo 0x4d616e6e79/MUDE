@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Accounts, sign-in and stored characters: guessed, hurried, cut off, killed. */
+#include <time.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -201,10 +202,10 @@ static void t_timing(void)
   CHECK_OK(check_password(a, NULL, PASS, 1024, 2, 1, h));
   for (tries = 0; tries < 20; tries++) {
     for (i = 0; i < 2 * N; i++) {
-      uint64_t start = time_mono_us();
+      clock_t start = clock();                             /* its own time: the machine may have more to do */
       k = (i ^ (i >> 1)) & 1;                              /* each goes first as often as the other */
       CHECK(check_password(a, k ? h : NULL, "not the right password", 1024, 2, 0, NULL) == ERR_DENIED);
-      t[k][i / 2] = time_mono_us() - start;
+      t[k][i / 2] = (uint64_t)((double)(clock() - start) * 1e6 / CLOCKS_PER_SEC);
     }
     for (k = 0; k < 2; k++) qsort(t[k], N, sizeof t[k][0], by_size);
     ratio = (double)t[0][N / 10] / (double)t[1][N / 10];   /* whatever else runs here only makes it slower */

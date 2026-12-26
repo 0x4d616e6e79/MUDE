@@ -746,6 +746,12 @@ err word_place(op *o, size_t i, cellpos *out)
   return no_word(o, i + 3);
 }
 
+err op_place_fails(op *o, err e)
+{
+  if (e == ERR_CORRUPT) return op_say(o, e, "That place cannot be read.");
+  return op_say(o, e, "That place cannot be loaded now: %s.", err_text(e));
+}
+
 /* Writing ------------------------------------------------------------------ */
 
 void add_escaped(buffer *out, const char *p, size_t n)

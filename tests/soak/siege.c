@@ -62,7 +62,7 @@ static pid_t server;
 static unsigned long tally_lines, tally_bytes, tally_connections, tally_reads, tally_stops, tally_files;
 
 /* The same as in liar.c. */
-typedef struct orders { volatile uint32_t often, kinds; volatile int32_t clock_sec; volatile uint32_t told; } orders;
+typedef struct orders { volatile int64_t clock_sec; volatile uint32_t often, kinds, told; } orders;
 static orders truth, *lies = &truth;
 
 static uint64_t below(uint64_t n)
@@ -78,11 +78,11 @@ static uint64_t below(uint64_t n)
 static void let_it_lie(int yes)
 {
   static const uint32_t often[] = { 0, 10, 100, 1000, 5000, 20000 };
-  static const int32_t clocks[] = { 0, 0, 1, -1, 3600, -3600, 86400, -86400, 400000000, -400000000 };
+  static const int32_t clocks[] = { 0, 0, 1, -1, 3600, -3600, 86400, -86400, 400000000, -400000000, 2147483647, -1798000000 };       /* the last goes back to 1970 */
   if (!liar) return;
   lies->often = yes ? PICK(often) : 0;
   lies->kinds = (uint32_t)below(32);
-  lies->clock_sec = yes ? PICK(clocks) : 0;
+  lies->clock_sec = !yes ? 0 : below(12) == 0 ? (int64_t)2147483647 * 3 + 1000000000 : PICK(clocks);       /* 2262 is the last year Linux knows */
 }
 
 /* Lines -------------------------------------------------------------------- */
@@ -202,6 +202,7 @@ static err reach(unsigned to, int *fd)
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   *fd = socket(AF_INET, SOCK_STREAM, 0);
   if (*fd < 0) return ERR_IO;
+  (void)fcntl(*fd, F_SETFD, FD_CLOEXEC);                   /* the server does not inherit it */
   if (fcntl(*fd, F_SETFL, O_NONBLOCK) == 0 && (connect(*fd, (struct sockaddr *)&a, sizeof a) == 0 || errno == EINPROGRESS)) return ERR_OK;
   (void)close(*fd);
   return ERR_IO;
@@ -388,14 +389,62 @@ static void must_end(const char *option, const char *word)
   if (code != 0) { fprintf(stderr, "%s ended with %d\n", option, code); fail("the server's own check; see check.txt"); }
 }
 
+/* Whether the server says that it had no memory for a script, a moment ago. */
+static int short_of_memory(void)
+{
+  char last[4096];
+  size_t n = 0;
+  FILE *f = fopen(DIR "/server.txt", "rb");
+  if (!f) return 0;
+  if (fseek(f, -(long)sizeof last + 1, SEEK_END) == 0) n = fread(last, 1, sizeof last - 1, f);
+  (void)fclose(f);
+  last[n] = 0;
+  return strstr(last, "out of memory") != NULL;
+}
+
+/* Too much lies where the judge is, or would enter. That can be put right, from
+ * the menu as well, and here it is done as an admin would do it. */
+static void clear_the_way(void)
+{
+  static const char *const things[] = { "goblin", "dagger", "ticker", "sack", "echo", "goblin_spawner", "manny_sword" };
+  static const char *const places[] = { "100 40 0", "0 0 0" };
+  uint64_t from = time_mono_ms(), again;
+  size_t i, k;
+  printf("  the world is too full; the admin clears it\n");
+  for (i = 0; i < ARRAY_LEN(places); i++) for (k = 0; k < ARRAY_LEN(things); k++) {
+    char line[80];
+    (void)sprintf(line, "@object clear %s %s", things[k], places[i]);
+    while (!saw(judge, "There is no ")) {
+      if (time_since(time_mono_ms(), from) > ANSWER_MS || judge->fd < 0) return;
+      buf_clear(&judge->in);
+      put_line(judge, line);
+      again = time_mono_ms() + 3000;
+      while (judge->fd >= 0 && time_mono_ms() < again && !saw(judge, "There is no ") && !saw(judge, " are deleted") && !saw(judge, "Nothing was changed")) {
+        if (ends_with_any(judge, "Type yes") || ends_with_any(judge, "assword: ")) (void)answer(judge);
+        must_live();
+        turn(0);
+      }
+    }
+    buf_clear(&judge->in);
+  }
+  put_line(judge, "");
+}
+
 /* Types a line as the judge and waits for the answer. Right after the storm the
  * server may say that it cannot store anything, so the line is typed again. */
 static void judge_types(const char *line, const char *want)
 {
   uint64_t from = time_mono_ms(), again = from + 3000;
+  int cleared = 0;
   buf_clear(&judge->in);
   put_line(judge, line);
   while (!saw(judge, want)) {
+    if (!cleared && saw(judge, "Something went wrong") && short_of_memory()) {
+      cleared = 1;
+      clear_the_way();
+      from = time_mono_ms();
+      again = 0;
+    }
     if (time_mono_ms() > again && judge->fd >= 0) { put_line(judge, line); again = time_mono_ms() + 3000; }
     if (judge->fd < 0) { fprintf(stderr, "cut off after \"%s\": %.*s\n", line, (int)judge->in.len, judge->in.data); fail("the judge was thrown out"); }
     if (time_since(time_mono_ms(), from) > ANSWER_MS) { fprintf(stderr, "\"%s\" wants \"%s\" and has: %.*s\n", line, want, (int)judge->in.len, judge->in.data ? judge->in.data : ""); fail("no answer, or a wrong one"); }
@@ -415,6 +464,7 @@ static void judge_enters(const char *name)
     must_live();
     if (judge->fd < 0 && time_mono_ms() >= judge->next_ms) arrive(judge, STAFFS, name);
     turn(0);
+    if (judge->fd >= 0 && saw(judge, "The world is too full")) { clear_the_way(); from = time_mono_ms(); }
     if (judge->fd < 0 || answer(judge)) continue;
     if (judge->in.len > 2 && memcmp(judge->in.data + judge->in.len - 2, "> ", 2) == 0) return;
   }

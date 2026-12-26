@@ -153,6 +153,7 @@ struct chunk {
   uint8_t broken;
   uint8_t stored;
   uint8_t near_read;                   /* its neighbors were read ahead */
+  uint32_t refs;                       /* in all of its cells, without what those hold and without terrain */
   uint64_t used_ms;
   uint32_t terrain[CHUNK_CELLS], region[CHUNK_CELLS];
   container *at[CHUNK_CELLS];
@@ -239,6 +240,8 @@ struct world {
   uint64_t charge_to;                  /* the player who pays for new timers */
   uint32_t depth;
   err doom;                            /* set: everything must be rolled back */
+  uint8_t clearing;                    /* an admin makes room: a spawner that cannot be loaded for lack of memory is left out */
+  uint32_t untold;                     /* so many were */
   event *facts;                        /* waiting to be heard */
   size_t fact_first, fact_count, fact_cap;
   unsigned facts_heard;

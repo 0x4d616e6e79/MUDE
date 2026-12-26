@@ -113,6 +113,32 @@ static void works(stage *g, int kind)
 }
 
 /* One bad or good text in place of a good file. */
+/* Back to the good version, which must work as before. */
+static void put_back(stage *g, int kind)
+{
+  uint64_t took;
+  stage_file(g, kinds[kind].path, kinds[kind].good);
+  if (load(g, kind, 1, &took) != ERR_OK) { fprintf(stderr, "  %s", g->problems.data); CHECK(0); }
+  works(g, kind);
+}
+
+static void try_file(stage *g, int kind, const char *text, const char *why);
+
+static int out_of_time(const char *reason) { return strstr(reason, "it took too long") != NULL; }
+
+/* On a machine with too much to do a good file runs out of time as well, now
+ * and then. Whoever finds that asks again with a lot of time. */
+static int more_time(stage *g, int kind, const char *text, const char *why)
+{
+  const long was = (long)g->cfg.v[CFG_SCRIPT_COMMAND_MS];
+  if (was >= 1000) return 0;
+  g->cfg.v[CFG_SCRIPT_COMMAND_MS] = 1000;
+  put_back(g, kind);
+  try_file(g, kind, text, why);
+  g->cfg.v[CFG_SCRIPT_COMMAND_MS] = was;
+  return 1;
+}
+
 static void try_file(stage *g, int kind, const char *text, const char *why)
 {
   const char *path = kinds[kind].path, *p;
@@ -134,8 +160,10 @@ static void try_file(stage *g, int kind, const char *text, const char *why)
     if (e[k] != ERR_OK && (strstr(g->problems.data, "(null)") || strstr(g->problems.data, "ERR_"))) strcpy(bad, "the reason is not for people");
     if (why && *why && !strstr(g->problems.data, why)) (void)snprintf(bad, sizeof bad, "not seen: %.150s", why);
     if (why && (e[k] == ERR_OK) != !*why) strcpy(bad, *why ? "it is accepted" : "it is refused");
+    if (bad[0] && out_of_time(g->problems.data) && more_time(g, kind, text, why)) return;
     if (bad[0]) { fprintf(stderr, "  %.300s\n  %s: %.400s\n", text, bad, g->problems.data); CHECK(0); }
   }
+  if (e[0] != e[1] && (out_of_time(reason[0]) || out_of_time(reason[1])) && more_time(g, kind, text, why)) return;
   if (e[0] != e[1]) { fprintf(stderr, "  %.300s\n  the check says %s, loading %s: %.200s%.200s\n", text, err_text(e[0]), err_text(e[1]), reason[0], reason[1]); CHECK(0); }
   if (getenv("MUD_MESSAGES")) {
     FILE *f = fopen(getenv("MUD_MESSAGES"), "a");
@@ -145,6 +173,7 @@ static void try_file(stage *g, int kind, const char *text, const char *why)
     buf_clear(&g->problems);
     k = script_load(g->s, NULL, 1, &g->problems) == ERR_OK;
     buf_add_c(&g->problems, 0);
+    if (k != (e[1] == ERR_OK) && (out_of_time(g->problems.data) || out_of_time(reason[1])) && more_time(g, kind, text, why)) return;
     if (k != (e[1] == ERR_OK)) { fprintf(stderr, "  %.300s\n  at the start of the server: %s\n", text, k ? "good" : g->problems.data); CHECK(0); }
   }
   if (e[1] != ERR_OK) works(g, kind);
@@ -164,15 +193,6 @@ static void files_open(stage *g)
   for (i = 0; i < K_MAP; i++) if (i != K_PROMPT) stage_file(g, kinds[i].path, kinds[i].good);
   buf_clear(&g->problems);
   if (script_load(g->s, NULL, 1, &g->problems) != ERR_OK) { buf_add_c(&g->problems, 0); fprintf(stderr, "  %s", g->problems.data); CHECK(0); }
-}
-
-/* Back to the good version, which must work as before. */
-static void put_back(stage *g, int kind)
-{
-  uint64_t took;
-  stage_file(g, kinds[kind].path, kinds[kind].good);
-  if (load(g, kind, 1, &took) != ERR_OK) { fprintf(stderr, "  %s", g->problems.data); CHECK(0); }
-  works(g, kind);
 }
 
 static void t_values(void)

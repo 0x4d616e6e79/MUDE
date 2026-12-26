@@ -32,7 +32,7 @@ The server makes one a day in `var/backups` and keeps the newest 14 (`db.backup_
 To go back to one:
 
 1. Stop the server.
-2. Move `var/mud.db`, `var/mud.db-wal` and `var/mud.db-shm` out of the way. The last two
-   belong to the old file and would damage the new one.
+2. Move `var/mud.db` and `var/mud.db-wal` out of the way. The second belongs to the old
+   file and would damage the new one.
 3. Copy the backup to `var/mud.db`, and run `mud --check-db`.
 4. Start the server.

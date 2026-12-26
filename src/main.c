@@ -29,6 +29,14 @@ static int say(const char *what, buffer *b)
   return 1;
 }
 
+/* The code to end with: what was said may have got lost. */
+static int said(void)
+{
+  if (fflush(stdout) == 0 && !ferror(stdout)) return 0;
+  fputs("the answer cannot be written to the standard output\n", stderr);
+  return 1;
+}
+
 static int check_content(const config *cfg)
 {
   static world w;                                         /* large */
@@ -45,7 +53,7 @@ static int check_content(const config *cfg)
   if (e != ERR_OK) return say("the content has problems:", &why);
   buf_free(&why);
   puts("the content is good");
-  return 0;
+  return said();
 }
 
 /* Both need the database for themselves, so they fail while a server runs. */
@@ -63,11 +71,14 @@ static int with_database(const config *cfg, const char *admin)
   db_close(d);
   if (e != ERR_OK) return say(admin ? "that did not work:" : "the database has problems:", &why);
   buf_free(&why);
-  if (!admin) { puts("the database is good"); return 0; }
-  if (password[0]) printf("The account is new. Its password, for one use: %s\n", password);
+  if (!admin) { puts("the database is good"); return said(); }
+  if (password[0]) {
+    static const char tell[] = "The account is new. Its password, for one use: %s\n";
+    if (printf(tell, password) < 0 || fflush(stdout) != 0) fprintf(stderr, tell, password);     /* nobody else knows it */
+  }
   puts("It is an admin account now.");
   sys_wipe(password, sizeof password);
-  return 0;
+  return said();
 }
 
 int main(int argc, char **argv)
@@ -90,14 +101,14 @@ int main(int argc, char **argv)
     else if (strcmp(argv[i], "--version") == 0) {
       printf("mud " MUD_VERSION ", with %s and SQLite %s\n", LUA_RELEASE, sqlite3_libversion());
       puts("This is free software under the GNU General Public License, version 2, and comes\nwithout any warranty. See the file LICENSE.");
-      return 0;
+      return said();
     } else { fputs(usage, stderr); return 2; }
   }
   buf_init(&why, MEM_GENERAL, 0);
   config_defaults(&cfg);
   if (!file && file_exists("mud.conf.lua")) file = "mud.conf.lua";
   if (file && config_read_file(&cfg, file, &why) != ERR_OK) return say("the configuration has problems:", &why);
-  if (check_cfg) { puts("the configuration is good"); return 0; }
+  if (check_cfg) { puts("the configuration is good"); return said(); }
   if (check_scripts) return check_content(&cfg);
   if (check_db || admin) return with_database(&cfg, admin);
   log_echo(1);

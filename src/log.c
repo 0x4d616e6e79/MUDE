@@ -29,6 +29,7 @@ static uint64_t max_bytes = 10485760;
 static unsigned max_keep = 10;
 static uint64_t lost;
 static int echo;
+static unsigned long unshown;                  /* lines that stderr did not take */
 static unsigned long ctx_session;
 static char ctx_account[32];
 static log_kind at_kind;
@@ -144,6 +145,18 @@ static err put(log_file *f, const char *when, const buffer *line)
   return e;
 }
 
+/* What the terminal gets. Its reader is told what is missing; the file has it all. */
+static void show(const buffer *line)
+{
+  if (unshown) {
+    char note[100];
+    size_t n = (size_t)sprintf(note, "\n(%lu lines before this one are only in the log file)\n", unshown);
+    if (stderr_offer(note, n) != ERR_OK) { unshown++; return; }
+    unshown = 0;
+  }
+  if (stderr_offer(line->data, line->len) != ERR_OK) unshown++;
+}
+
 static void emit(log_kind kind, log_level level, const char *file, int line, const char *text, size_t n)
 {
   log_file *f = &files[kind];
@@ -162,7 +175,7 @@ static void emit(log_kind kind, log_level level, const char *file, int line, con
   log_escape(&b, text, n);
   buf_add_c(&b, '\n');
   if (buf_err(&b) != ERR_OK) { lost++; buf_free(&b); return; }
-  if (echo) (void)fwrite(b.data, 1, b.len, stderr);
+  if (echo) show(&b);
   copy = mem_alloc(MEM_GENERAL, b.len + 1);
   if (copy) {
     memcpy(copy, b.data, b.len);

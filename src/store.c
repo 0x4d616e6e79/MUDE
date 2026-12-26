@@ -609,7 +609,7 @@ void store_tick(store *s, uint64_t now)
     err e = store_save(s);
     if (e != ERR_OK) { log_error("cannot put a batch together: %s", err_text(e)); s->saved_ms = now; s->hurry = 0; }
   }
-  if (time_since(now, s->looked_ms) >= 1000u) {
+  if (time_since(now, s->looked_ms) >= (short_of(7) ? 100u : 1000u)) {
     uint64_t idle = (uint64_t)s->w->cfg->v[CFG_WORLD_UNLOAD_SEC] * 1000u;
     s->looked_ms = now;
     if (short_of(3) && idle > 10000u) idle = 10000u;

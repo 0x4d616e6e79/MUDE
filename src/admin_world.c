@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* The world: cells, references, objects, maps and chunks. */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,8 @@
 #include "log.h"
 #include "platform_file.h"
 #include "platform_time.h"
+
+#define CLEAR_MS 50u                   /* so long may one step of @object clear take */
 
 /* Showing ------------------------------------------------------------------ */
 
@@ -474,6 +477,105 @@ static void find_object(op *o)
   op_end(o, ERR_OK);
 }
 
+/* Only what lies in a cell itself. Nothing is said about what a character carries. */
+static uint64_t copies_in(const chunk *c, uint32_t object_id)
+{
+  uint64_t n = 0;
+  const ref *r;
+  unsigned i;
+  for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) for (r = c->at[i]->first; r; r = r->next) if (r->obj->by_id.id == object_id) n += r->count;
+  return n;
+}
+
+static err prepare_clear(op *o)
+{
+  object *what;
+  chunk *c;
+  cellpos low, high;
+  uint64_t n;
+  err e = word_object(o, 0, &what);
+  if (e == ERR_OK) e = word_place(o, 1, &o->at);
+  if (e != ERR_OK) return e;
+  e = chunk_get(o->a->w, &o->at, &c);
+  if (e == ERR_OK && c->broken) e = ERR_CORRUPT;
+  if (e != ERR_OK) return op_place_fails(o, e);
+  o->object = (uint32_t)what->by_id.id;
+  n = copies_in(c, o->object);
+  if (n == 0) return op_say(o, ERR_NOT_FOUND, "There is no %s in the cells of that chunk.", what->name->data);
+  low = chunk_cell(c, 0);
+  high = chunk_cell(c, CHUNK_CELLS - 1);
+  buf_addf(&o->effect, "This is deleted, with everything in it: %lu of %s, from ", UL(n), what->name->data);
+  add_place(&o->effect, &low);
+  buf_add_z(&o->effect, " to ");
+  add_place(&o->effect, &high);
+  buf_add_c(&o->effect, '.');
+  return ERR_OK;
+}
+
+/* One transaction, like every command, so it may not become too large: neither
+ * for the undo log, nor for those who hear of it, nor for those who wait. */
+typedef struct clearing { op *o; uint64_t copies, stay; unsigned most, done, untold; } clearing;
+
+static err clear_cells(clearing *k)
+{
+  op *o = k->o;
+  world *w = o->a->w;
+  const size_t heard = (size_t)w->cfg->v[CFG_ACT_QUEUE_MAX] / 2;
+  const uint64_t begun = time_mono_ms(), undo = mem_limit(MEM_UNDO) / 2;
+  chunk *c;
+  unsigned i;
+  err e = chunk_get(w, &o->at, &c);
+  for (i = 0; i < CHUNK_CELLS && e == ERR_OK; i++) {
+    ref *r, *next;
+    for (r = c->at[i] ? c->at[i]->first : NULL; r && e == ERR_OK; r = next) {
+      uint32_t count = r->count;
+      next = r->next;
+      if (r->obj->by_id.id != o->object) continue;
+      if (k->done >= k->most) return ERR_OK;
+      if (k->done && (w->fact_count - w->fact_first >= heard || mem_used(MEM_UNDO) > undo || time_since(time_mono_ms(), begun) >= CLEAR_MS)) return ERR_OK;
+      e = ref_delete(w, r);
+      if (e == ERR_CORRUPT) { e = ERR_OK; k->stay += count; continue; }      /* what cannot be read stays */
+      k->done++;
+      k->copies += count;
+    }
+  }
+  return e;
+}
+
+static err clear_some(void *ctx)
+{
+  clearing *k = ctx;
+  world *w = k->o->a->w;
+  err e;
+  k->copies = k->stay = k->done = 0;
+  w->untold = 0;
+  w->clearing = 1;
+  e = clear_cells(k);
+  w->clearing = 0;
+  k->untold = w->untold;
+  return e;
+}
+
+static void run_clear(op *o)
+{
+  chunk *c;
+  uint64_t left;
+  clearing k;
+  err e;
+  if (op_store_fails(o)) return;
+  k.o = o;
+  k.most = UINT_MAX;
+  /* If those who hear of it need too much, it has to be less at a time. */
+  while ((e = world_command(o->a->w, 0, 0, clear_some, &k)) != ERR_OK && k.done > 1) k.most = k.done / 8 + 1;
+  if (e != ERR_OK) { (void)op_say(o, e, "Nothing was changed: %s.", err_text(e)); op_end(o, e); return; }
+  left = chunk_get(o->a->w, &o->at, &c) == ERR_OK ? copies_in(c, o->object) : 0;
+  if (left && left == k.stay) (void)op_say(o, ERR_OK, "%lu are deleted, and %lu that cannot be read stay.", UL(k.copies), UL(left));
+  else if (left) (void)op_say(o, ERR_OK, "%lu are deleted, %lu are left. Give the order again to go on.", UL(k.copies), UL(left));
+  else (void)op_say(o, ERR_OK, "%lu are deleted, and none is left.", UL(k.copies));
+  if (k.untold) (void)op_say(o, ERR_OK, "There is no memory to load the spawners of %lu of them now. Those will not make others in their place.", UL(k.untold));
+  op_ride(o, NULL, 0);
+}
+
 static err prepare_object_delete(op *o)
 {
   const object *x;
@@ -657,6 +759,7 @@ const admin_command world_commands[] = {
   { "object", "list", A_VIEW, 0, 1, "[part of a name]", "The objects and how many copies there are.", "@object list door", NULL, list_objects },
   { "object", "show", A_VIEW, 1, 1, "<object>", "Values, tags, limits and listeners.", "@object show goblin", prepare_object, show_object },
   { "object", "find", A_VIEW, 1, 1, "<object>", "Where its loaded copies are.", "@object find goblin", prepare_object, find_object },
+  { "object", "clear", A_ASK, 1, 4, "<object> [here|x y z]", "Deletes the copies that lie in the cells of that chunk, with everything in them.", "@object clear goblin 98 38 0", prepare_clear, run_clear },
   { "object", "delete", A_ASK | A_PASS, 1, 1, "<object>", "Forgets an object that nobody uses and whose script is gone.", NULL, prepare_object_delete, run_object_delete },
   { "terrain", "set", 0, 1, 4, "<object> [x y z]", "Changes the terrain of a cell.", "@terrain set plank_floor 98 38 0", prepare_cell, run_terrain },
   { "region", "set", 0, 1, 4, "<object> [x y z]", "Changes the region of a cell.", "@region set the_docks", prepare_cell, run_region },

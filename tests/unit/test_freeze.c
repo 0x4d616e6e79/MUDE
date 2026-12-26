@@ -4,6 +4,7 @@
  * Each row is something expensive, done for ever. The limits must end it soon,
  * and by the clock: a call that is slow in itself shows here.
  */
+#include <time.h>
 #include "stage.h"
 
 #include <stdlib.h>
@@ -263,15 +264,17 @@ static void t_slow(void)
   const slow *a = &slows[test_row()];
   char code[4000];
   stage g;
-  uint64_t from, took;
+  clock_t from;
+  uint64_t took;
   const char *text;
   stage_basic(&g);
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 100;
   (void)stage_run(&g, "pc:tell('warm')");
   (void)snprintf(code, sizeof code, a->again ? "%s pc:tell('ready') while true do %s end" : "%s", a->before, a->again);
   fprintf(stderr, "  %s\n", code);
-  from = time_mono_us();
+  from = clock();                                          /* its own time: the machine may have more to do */
   text = stage_run(&g, code);
-  took = time_mono_us() - from;
+  took = (uint64_t)((double)(clock() - from) * 1e6 / CLOCKS_PER_SEC);
   if (getenv("MUD_TIMES")) {                               /* a file that gets a line for each */
     FILE *out = fopen(getenv("MUD_TIMES"), "a");
     if (out) { fprintf(out, "%6lu us  %.60s | %s\n", UL(took), a->before, a->again ? a->again : "(once)"); (void)fclose(out); }

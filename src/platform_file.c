@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ err file_read_all(const char *path, size_t max, char **data, size_t *len)
   *data = NULL;
   *len = 0;
   if (fault_hit(FAULT_FILE)) return ERR_IO;
-  fd = open(path, O_RDONLY | O_CLOEXEC);
+  fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);      /* or a pipe in its place would hold up everybody */
   if (fd < 0) return errno == ENOENT ? ERR_NOT_FOUND : ERR_IO;
   if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { (void)close(fd); return ERR_IO; }
   if (st.st_size < 0 || (uint64_t)st.st_size > max) { (void)close(fd); return ERR_LIMIT; }
@@ -47,7 +48,7 @@ err file_open_append(const char *path, int *fd)
 {
   *fd = -1;
   if (fault_hit(FAULT_FILE)) return ERR_IO;
-  *fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
+  *fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK, 0640);
   return *fd < 0 ? ERR_IO : ERR_OK;
 }
 
@@ -71,7 +72,7 @@ err file_write_all(const char *path, const char *data, size_t len)
   err e;
   int fd;
   if (fault_hit(FAULT_FILE)) return ERR_IO;
-  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NONBLOCK, 0640);
   if (fd < 0) return ERR_IO;
   e = file_append(fd, data, len);
   if (close(fd) != 0 && e == ERR_OK) e = ERR_IO;
@@ -220,6 +221,32 @@ static void on_stop(int sig)
   if (signal_wake) wake_signal(signal_wake);
 }
 
+static int terminal = 2;
+
+/* A terminal, which somebody may stop with Ctrl-S, is opened once more so that it
+ * never waits: to change the descriptor 2 would change it for the shell, too. In
+ * all else, what poll allows never waits when it is as short as this (POSIX:
+ * _POSIX_PIPE_BUF). macOS cannot poll every device and says POLLNVAL. */
+#define OFFER_BYTES 512u
+
+err stderr_offer(const char *data, size_t len)
+{
+  while (len > 0) {
+    struct pollfd p;
+    ssize_t r;
+    p.fd = terminal;
+    p.events = POLLOUT;
+    p.revents = 0;
+    if (terminal == 2 && (poll(&p, 1, 0) != 1 || !(p.revents & (POLLOUT | POLLNVAL)))) return ERR_BUSY;
+    r = write(terminal, data, len < OFFER_BYTES ? len : OFFER_BYTES);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return ERR_IO;
+    data += r;
+    len -= (size_t)r;
+  }
+  return ERR_OK;
+}
+
 err process_init(void)
 {
   struct sigaction sa;
@@ -229,6 +256,10 @@ err process_init(void)
   do fd = open("/dev/null", O_RDWR); while (fd >= 0 && fd < 3);
   if (fd < 0) return ERR_IO;
   (void)close(fd);
+  if (isatty(2) && ttyname(2)) {
+    fd = open(ttyname(2), O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) terminal = fd;
+  }
   (void)umask(umask(0) | 027);                             /* SQLite would let everybody read the database */
   memset(&sa, 0, sizeof sa);
   sigemptyset(&sa.sa_mask);

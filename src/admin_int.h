@@ -112,6 +112,7 @@ err word_ref(op *o, size_t i, uint64_t *out);
 err word_object(op *o, size_t i, object **out);
 /* here, x y z, or nothing if that may be left out, which means here. */
 err word_place(op *o, size_t i, cellpos *out);
+err op_place_fails(op *o, err e);        /* says why a chunk is not there */
 err no_word(op *o, size_t i);          /* nothing may follow */
 /* What an admin does to others only. */
 err not_oneself(op *o, uint64_t account_id);

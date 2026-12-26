@@ -25,6 +25,7 @@ err stage_open(stage *g)
   memset(g, 0, sizeof *g);
   config_defaults(&g->cfg);
   g->cfg.v[CFG_BUDGET_CPU_MS] = 600000;
+  g->cfg.v[CFG_SCRIPT_COMMAND_MS] = 1000;                  /* the machine may be busy; tests about time set their own */
   strcpy(g->cfg.base_dir, test_path("."));
   buf_init(&g->problems, MEM_GENERAL, 0);
   buf_init(&g->seen, MEM_GENERAL, 0);

@@ -23,7 +23,7 @@
 
 enum { L_MEMORY = 1, L_FILES = 2, L_SOCKETS = 4, L_THREADS = 8, L_CLOCK = 16 };
 
-typedef struct orders { volatile uint32_t often, kinds; volatile int32_t clock_sec; volatile uint32_t told; } orders;
+typedef struct orders { volatile int64_t clock_sec; volatile uint32_t often, kinds, told; } orders;
 static orders none, *now = &none;
 
 extern void *__libc_malloc(size_t n);

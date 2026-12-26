@@ -156,7 +156,7 @@ static void child(const job *j)
 
 static int start(job *j, unsigned long timeout_ms)
 {
-  int fds[2];
+  int fds[2], fd;
   char tmpl[] = "/tmp/mudtest-out-XXXXXX";
   fflush(stdout);
   fflush(stderr);
@@ -168,7 +168,7 @@ static int start(job *j, unsigned long timeout_ms)
   if (j->pid == 0) {
     (void)dup2(fds[0], 1);
     (void)dup2(fds[0], 2);
-    (void)close(fds[0]);
+    for (fd = 3; fd < 1024; fd++) (void)close(fd);         /* what belongs to the other tests, too */
     (void)setpgid(0, 0);
     child(j);
   }

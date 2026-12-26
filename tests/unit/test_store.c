@@ -338,6 +338,39 @@ static void t_keep(void)
 
 /* Timers ------------------------------------------------------------------- */
 
+/* The fuller the memory, the sooner and the more often idle parts go. */
+static void t_short(void)
+{
+  static const cellpos far_away = { 200, -200, 0 };
+  static const unsigned long idle[] = { 1, 9999, 10001, 299999, 300001 }, ago[] = { 0, 99, 100, 999, 1000 }, percent[] = { 50, 74, 76, 86, 89, 101 };
+  const size_t row = test_row();
+  const unsigned long i = idle[row % 5], a = ago[row / 5 % 5], full = percent[row / 25];
+  const unsigned long needs = full > 87 ? 0 : full > 75 ? 10000 : 300000, every = full > 87 ? 100 : 1000;
+  place p;
+  ref *r;
+  container *c;
+  undo_mark m;
+  prepare();
+  memset(&p, 0, sizeof p);
+  CHECK_OK(open_again(&p));
+  CHECK_U(p.w.cfg->v[CFG_WORLD_UNLOAD_SEC], 300);
+  p.w.now_ms = 1000000;
+  m = world_begin(&p.w);
+  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK_OK(ref_create(&p.w, c, p.o[BAG], NULL, 1, &r));
+  world_commit(&p.w, m);
+  CHECK_OK(store_flush(&p.s, 20000));
+  p.w.now_ms += i;
+  mem_set_limit(MEM_WORLD, mem_used(MEM_WORLD) * 100 / full);
+  store_tick(&p.s, p.s.looked_ms + a);
+  if (!chunk_loaded(&p.w, &far_away) != (a >= every && i > needs)) { fprintf(stderr, "  %lu%% full, idle for %lu ms, looked %lu ms ago\n", full, i, a); CHECK(0); }
+  mem_set_limit(MEM_WORLD, 0);
+  CHECK_OK(cell_container(&p.w, &far_away, &c));
+  CHECK(c->first && c->first->obj == p.o[BAG]);
+  place_close(&p);
+  finish();
+}
+
 static unsigned heard;
 static uint64_t heard_late;
 static err on_heard(void *ctx, object *o, const listener *l, uint64_t self, event *e)
@@ -1264,6 +1297,7 @@ static void t_chains(void)
 }
 
 const test_case suite_store[] = {
+  { "short", t_short, T_ROWS(150) },
   { "chains", t_chains, T_ROWS(ARRAY_LEN(chains)) },
   { "handmade", t_handmade, T_ROWS(ARRAY_LEN(mades)) },
   { "foreign", t_foreign, T_ROWS(ARRAY_LEN(foreigns)) },

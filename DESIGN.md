@@ -689,7 +689,7 @@ Loading:
 
 - A chunk loads when a character enters it or a script asks for a cell in it. If it is not in memory, the main thread reads it at once, so scripts never see a half-loaded world.
 - A loader thread reads the chunks around a player early and throws the result away, so that the disk's data is in the system's cache when the main thread needs it. Because nothing it reads is used, it can never hand over something old.
-- A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved, that of the containers in it included. Containers owned by its NPCs and chests go with it. When world memory is three quarters full, 10 seconds are enough.
+- A chunk is unloaded after `world.unload_sec` with no character in or next to it, and only after its last change has been saved, that of the containers in it included. Containers owned by its NPCs and chests go with it. When world memory is three quarters full, 10 seconds are enough. When it is seven eighths full, nothing has to wait: ten times a second everything goes that nobody is near. A player or admin who needed a new chunk in that moment is told that memory is short, and can try again right away.
 - A stored reference ID finds nothing while its chunk is not in memory. A script that keeps one must keep the place as well, and ask for something at that place first.
 - A location timer that came due while its chunk was unloaded fires once on load, with `event.late` in seconds. A character's timers pause while they are offline; if the server was killed, they pause from the last save on.
 
@@ -956,6 +956,7 @@ Administration is part of the C core, so it still works when the scripts are bro
 | `@spawn <object> [count] [here\|x y z]` | Create references | |
 | `@object list [filter]` / `@object show <object>` | Objects, copy counts, limits, listeners | |
 | `@object find <object>` | Where its loaded copies are | |
+| `@object clear <object> [here\|x y z]` | Delete the copies that lie in the cells of that chunk, with everything in them. It stops after a while, says how many are left, and can be given again. If memory is too short to load the spawner they came from, they go without it being told | C |
 | `@object delete <object>` | Remove an unused object whose script is gone | C P |
 | `@terrain set <object> [x y z]` / `@region set <object> [x y z]` | Change a cell | |
 | `@map list` / `@map check <map>` | Maps, and a trial run that reports what an import would change | |
@@ -1026,7 +1027,7 @@ Use the monotonic clock everywhere except for recorded dates, also for waits bet
 | Sessions | `net.memory_mb`, 64 MiB | Refuse new connections |
 | Undo log | 32 MiB | The command fails and is rolled back |
 
-Nothing waits for the last byte. World: from three quarters on, a chunk is idle after 10 seconds, and what is changed is saved at once so that it can go; from seven eighths on, everything that nobody stands near goes. The last sixteenth is only for characters who enter and places that load: new things and new texts are refused before, while numbers still change, so nobody can fill the world and keep the others out. Questions, answers, messages and the log never need the world's memory; an admin can always sign in and tidy up. A timer that fails for lack of memory is not switched off but tried again after 10 seconds. Sessions: from three quarters on, nobody new is let in; from seven eighths on, the session with the most unread output is disconnected, or a few clients that never read could take the memory of all the others. An output buffer that grew and is empty again is given back.
+Nothing waits for the last byte. World: from three quarters on, a chunk is idle after 10 seconds, and what is changed is saved at once so that it can go; from seven eighths on, everything that nobody stands near goes. The last sixteenth is only for characters who enter and places that load: new things and new texts are refused before, while numbers still change, so nobody can fill the world and keep the others out. Questions, answers, messages and the log never need the world's memory; an admin can always sign in and tidy up, from the menu as well, with `@object clear`. If one place alone needs more than there is, because `world.memory_mb` was lowered, whoever would enter it is told that the world is too full, and it takes the larger value to clear it. A timer that fails for lack of memory is not switched off but tried again after 10 seconds. Sessions: from three quarters on, nobody new is let in; from seven eighths on, the session with the most unread output is disconnected, or a few clients that never read could take the memory of all the others. An output buffer that grew and is empty again is given back.
 
 ### 13.4 Undo log
 
@@ -1049,7 +1050,7 @@ The live world is in memory. SQLite holds a copy that is always consistent and a
 6. Nothing is unloaded until the batch with its last change has committed. While a batch is on its way or waits to be tried again, nothing is unloaded at all.
 7. Account changes and admin commands do not wait for the interval; the person is told it worked only after the commit.
 
-Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `fullfsync=ON` (for macOS; it does nothing elsewhere), `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged, belongs to another program or cannot be written. The counters in `meta` must be there and above every number in use, or numbers would be given out twice; and a world that has something in it must have its list of objects. Every refusal names the file or the table and what to do.
+Settings: `journal_mode=WAL`, `synchronous=NORMAL`, `fullfsync=ON` (for macOS; it does nothing elsewhere), `foreign_keys=ON`. An exclusive lock on a file beside the database stops a second server from starting. While the server runs, no other program can open the database, and the index of the write-ahead log is in the memory of the server (SQLite's `unix-excl`): as a file it would be mapped, and whoever cut that file short would end the server. A power failure can lose the last few seconds, never damage the file. The main, writer and loader threads each have their own connection; only the writer's can write. The database is checked (`quick_check`) every time it is opened, and refused if it is damaged, belongs to another program or cannot be written. The counters in `meta` must be there and above every number in use, or numbers would be given out twice; and a world that has something in it must have its list of objects. Every refusal names the file or the table and what to do.
 
 ```sql
 CREATE TABLE meta (
@@ -1151,8 +1152,9 @@ CREATE INDEX audit_account ON audit (account, at);
 - Other users of the machine may read nothing the server writes, whatever the mode mask it is started with: the database has password hashes, and logs have addresses.
 - Ignore `SIGPIPE` and `SIGXFSZ`: the call that failed says so. `SIGTERM`, `SIGINT` and `SIGHUP` start a clean shutdown; `SIGHUP` not when it was ignored before, as under `nohup`.
 - When stdin, stdout or stderr is closed at the start, `/dev/null` takes its place. A log or a connection in the place of stderr would receive what is meant for the terminal.
+- Nobody waits for the reader of stderr. When a pipe is full or somebody pressed Ctrl-S in the terminal, the lines are only in the log file, and the next one that gets through says how many were left out.
 
-Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size. A file that cannot be opened again is tried once a second, and the first line that can be written says how many are missing before it.
+Logs: the server log and the script log are separate files with time, level, source file and line, session, account and message. Session and account are those the work was done for, also when a result came back later or a script went on after waiting; what the server does on its own has none. Escape player text so it cannot forge a line. Rotate by size. A file that cannot be opened again is tried once a second, and the first line that can be written says how many are missing before it. No file, a log or any other, is opened or written in a way that could wait: a pipe in its place is an error like any other.
 
 **Startup**, where any failure undoes the earlier steps and reports why:
 
@@ -1203,6 +1205,7 @@ Command line: `mud [--config file]`, `--make-admin <account>`, `--check-config`,
 | `act.depth_max` / `act.queue_max` | 16 / 1000 | Chain limits per command |
 | `obj.mods_max` | 32 | Modifiers per reference |
 | `obj.refs_max` | 1000 | References per container |
+| `obj.chunk_max` | 10000 | References lying in the cells of one chunk, so that a script that makes things without end cannot fill the world from one place |
 | `obj.nest_max` | 8 | Containers inside containers |
 | `value.bytes_max` / `value.depth_max` | 4096 / 8 | Size and depth of one value. A number or a reference counts as 9 bytes, `true` and `false` as 1, text as its length and 5 more, a table as 5 and everything in it, names too |
 | `script.handler_instr` | 200000 | Instructions per handler |
@@ -1369,6 +1372,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | --- | --- |
 | `door` | Each question the server ever asks, from the account name to a menu of a script: some 80 hostile lines, raw telnet, one byte at a time, and a connection that ends in mid-line. Nobody else may notice, nothing secret may reach a log, and nobody becomes an admin |
 | `admin.examples`, `admin.orders` | Every example of `@help` in the real game, where it must work, and every admin command with 16 hostile words in every place |
+| `admin.in_the_way` | A pipe that nobody writes to, a directory, a link to itself or a device without an end, in the place of each file that an admin's command reads. There is an answer at once, and the version from before goes on working |
 | `talk` | Some 690 short talks with the exact answers: what an admin reads after each command and what a visitor reads after each question, mostly after mistakes, and while something else happens. Somebody loses their connection, another admin is faster, time runs out, a script goes away, the configuration file is wrong |
 | `files` | Every option of every kind of content file with wrong values, good files cut off or with one byte wrong, and a list of mistakes with the exact reason for each. A file is good, now and at the next start, or it is refused with its name and a reason, and the version from before goes on working |
 | `bounds` | Every setting just under, at and over its limits and as some other kind of value, in the file and after `@config set`; and a whole server with each setting as low and as high as it goes, where people can play and nothing stored is lost |
@@ -1377,7 +1381,7 @@ Tests exist to break the code. For every test that confirms normal behavior, wri
 | `replay` | Every input in `tests/corpus` through its fuzz target, and then with random damage that is different every time |
 | `random` | Programs that a grammar of the whole script API makes up, with handlers that answer every change by making more. One that fails, by itself, at its end or wherever its instructions run out, leaves the world exactly as it was; one that works leaves a world that is the same after a restart. And random texts, which every layout function must keep whole and inside its width |
 | `storm` | Six people who trade the same coins and bags while the server is killed again and again: nothing is ever lost or there twice. And a crowd that signs up, plays, floods, hangs up and never reads, while an admin reloads broken scripts, makes backups and throws people out: one person in the middle plays on as if nothing happened. The same crowd again while calls that need memory, files, the database or the network keep failing: the server stays up, and nobody loses anything |
-| `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, any number of file descriptors from 4 to 39, and a full disk at 16 sizes. It says why it does not start, or it goes on; afterwards the database is good |
+| `program` | The program itself: every option with good and bad files, stop signals once and thirty times, a second server on the same files or port, closed standard streams, a stderr that nobody reads, an answer that gets lost, any number of file descriptors from 4 to 39, and a full disk at 16 sizes; a pipe, a device or a directory in the place of a log, and somebody who deletes, cuts short or overwrites the files of the database while it runs. It says why it does not start, or it goes on; afterwards the database is good, unless somebody spoiled it |
 | `events` | What listeners hear: every scope, filter, order and fact, what the event says about itself, and handlers that fail, cancel, delete and trigger each other |
 | `freeze` | Every way that was found to hold up the server |
 | `real` | The real game: every command and each of its short forms with some 60 kinds of arguments, characters that lack what every character has, and three people who run the most hostile scripts there are. It never says "Something went wrong", and somebody new can always sign in and play, also when one person has filled the world's memory in one of eight ways |
@@ -1420,7 +1424,7 @@ What each area must survive:
 | Map | World edges, negative coordinates, chunk corners, an unload racing a change, a map imported twice |
 | Persistence | Disk full; busy database; truncated and altered blobs; `kill -9` at random moments, 1,000 times, with the world checked after each restart |
 
-Two more areas: the world check itself, which every test relies on, has to notice 26 kinds of damage, one at a time; and logs whose file cannot be written for a while must lose no line without saying so.
+Two more areas: the world check itself, which every test relies on, has to notice 27 kinds of damage, one at a time; and logs whose file cannot be written for a while must lose no line without saying so.
 
 **Limits.** Every row in section 16 that names a limit needs a test just under it, at it and just over it.
 

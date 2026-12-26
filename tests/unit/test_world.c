@@ -611,7 +611,7 @@ static const char *const lies[] = {
   "an undo mark is still open", "facts are still waiting", "a location is not in its chunk", "a cell has an owner", "a container is not in the table", "a deleted container is still in use",
   "a container's list is broken", "a container's list is broken", "an empty stack", "a stack has something of its own", "a timer is not waiting", "a timer is not waiting", "a tag mask misses something",
   "an activity mask misses something", "a container has another owner", "a container's count is wrong", "a container's count is wrong", "a container cannot be reached", "a copy is in no container",
-  "a player is not in place", "a player is not in their chunk", "a player is not in place", "a stored terrain does not match its cell", "a copy of an unknown object", "timers are out of order", "a copy is in no container"
+  "a player is not in place", "a player is not in their chunk", "a player is not in place", "a chunk's count is wrong", "a stored terrain does not match its cell", "a copy of an unknown object", "timers are out of order", "a copy is in no container"
 };
 
 static void t_checker(void)
@@ -664,9 +664,10 @@ static void t_checker(void)
     case 19: LIE(p->gone = 1, p->gone = 0); break;
     case 20: { pc *first = p->home->pcs; LIE(p->home->pcs = NULL, p->home->pcs = first); break; }
     case 21: LIE(body->player = NULL, body->player = p); break;
-    case 22: { ref *was = here->terrain; LIE(was->in = body, was->in = here); break; }
-    case 23: { object *was = thing->obj; other = *was; LIE(thing->obj = &other, thing->obj = was); break; }
-    case 24: { ref *top = w->timers; uint64_t due = top->due_ms; LIE(top->due_ms += 10000000, top->due_ms = due); break; }
+    case 22: LIE(p->home->refs++, p->home->refs--); break;
+    case 23: { ref *was = here->terrain; LIE(was->in = body, was->in = here); break; }
+    case 24: { object *was = thing->obj; other = *was; LIE(thing->obj = &other, thing->obj = was); break; }
+    case 25: { ref *top = w->timers; uint64_t due = top->due_ms; LIE(top->due_ms += 10000000, top->due_ms = due); break; }
     default: { ref *top = w->timers, *in = here->first->next; uint64_t due = top->due_ms; CHECK(top == in); LIE((here->first->next = in->next, in->next->prev = here->first, here->refs--, top->due_ms = 0), (top->due_ms = due, here->refs++, in->next->prev = in, here->first->next = in)); break; }
   }
   if (strncmp(why, lies[row], strlen(lies[row])) != 0) { fprintf(stderr, "  it says: %s\n  and not: %s\n", why, lies[row]); CHECK(0); }

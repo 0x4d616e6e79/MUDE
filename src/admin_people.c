@@ -701,7 +701,7 @@ static err prepare_char_move(op *o)
   if (e != ERR_OK) return e;
   e = chunk_get(o->a->w, &o->at, &there);
   if (e == ERR_OK && there->broken) e = ERR_CORRUPT;
-  return e == ERR_OK ? ERR_OK : op_say(o, e, "That place cannot be read.");
+  return e == ERR_OK ? ERR_OK : op_place_fails(o, e);
 }
 
 static err move_character(void *ctx)

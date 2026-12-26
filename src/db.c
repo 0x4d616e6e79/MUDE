@@ -126,6 +126,11 @@ static err complain(buffer *why, const char *what, sqlite3 *h, int rc)
 /* On macOS a plain fsync may leave the data in the disk's own memory. Elsewhere this does nothing. */
 #define REALLY_SYNC "PRAGMA fullfsync=ON"
 
+/* This one keeps the index of the write-ahead log in the memory of the process.
+ * Otherwise it is a file that is mapped, and the server dies when anybody cuts
+ * that short. Only this process may use the database anyway. */
+#define OURS_ALONE "unix-excl"
+
 static err conn_open(db_conn *c, const char *path, int read_only, buffer *why)
 {
   static const char *const pragmas[] = {
@@ -133,7 +138,7 @@ static err conn_open(db_conn *c, const char *path, int read_only, buffer *why)
     "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8000"
   };
   size_t i;
-  int rc = CALL(sqlite3_open_v2(path, &c->h, SQLITE_OPEN_READWRITE | (read_only ? 0 : SQLITE_OPEN_CREATE) | SQLITE_OPEN_NOMUTEX, NULL));
+  int rc = CALL(sqlite3_open_v2(path, &c->h, SQLITE_OPEN_READWRITE | (read_only ? 0 : SQLITE_OPEN_CREATE) | SQLITE_OPEN_NOMUTEX, OURS_ALONE));
   if (rc != SQLITE_OK) return complain(why, "cannot open the database", c->h, rc);
   (void)sqlite3_extended_result_codes(c->h, 1);
   (void)sqlite3_busy_timeout(c->h, 1000);

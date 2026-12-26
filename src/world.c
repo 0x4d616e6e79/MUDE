@@ -247,6 +247,13 @@ int world_check(const world *w, char *problem, size_t cap)
   }
   if (t.ok && t.containers != w->containers.count) wrong(&t, "a container cannot be reached", 0);
   if (t.ok && t.refs != w->refs.count) wrong(&t, "a copy is in no container", 0);
+  for (n = idmap_next(&w->chunks, NULL); n; n = idmap_next(&w->chunks, n)) {
+    const chunk *c = (const chunk *)(const void *)n;
+    uint64_t refs = 0;
+    unsigned i;
+    for (i = 0; i < CHUNK_CELLS; i++) if (c->at[i]) refs += c->at[i]->refs;
+    if (t.ok && refs != c->refs) wrong(&t, "a chunk's count is wrong", c->by_id.id);
+  }
   if (t.ok && check_heap(&t, w->timers, NULL) != t.timers) wrong(&t, "timers were lost", 0);
   for (l = w->all_pcs.next; l != &w->all_pcs; l = l->next) {
     const pc *p = LINK_OWNER(const pc, all, l), *q;

@@ -140,7 +140,7 @@ static void t_values(void)
 /* Settings whose ends leave less than the game that comes with the server
  * needs. It must then say so, and work again once the setting is changed. */
 static const struct { config_id id; int high; } too_little[] = {
-  { CFG_OBJ_REFS_MAX, 0 }, { CFG_OBJ_MODS_MAX, 0 }, { CFG_SCRIPT_COMMAND_INSTR, 0 }, { CFG_SCRIPT_HANDLER_INSTR, 0 }, { CFG_SCRIPT_COMMAND_MS, 0 },
+  { CFG_OBJ_REFS_MAX, 0 }, { CFG_OBJ_CHUNK_MAX, 0 }, { CFG_OBJ_MODS_MAX, 0 }, { CFG_SCRIPT_COMMAND_INSTR, 0 }, { CFG_SCRIPT_HANDLER_INSTR, 0 }, { CFG_SCRIPT_COMMAND_MS, 0 },
   { CFG_ACT_DEPTH_MAX, 0 }, { CFG_ACT_QUEUE_MAX, 0 }, { CFG_BUDGET_CPU_MS, 0 }, { CFG_SCRIPT_TASKS_MAX, 0 }, { CFG_VALUE_BYTES_MAX, 0 }
 };
 

@@ -205,6 +205,30 @@ static const char *const fills[] = {
   "local all = pc.location:find{ tag = 'item' } for i = 1, 20 do local r = pick(all) if r then r['t' .. i] = { ('t'):rep(1000) .. n, { { n } } } end end pc.location:create('dagger', { mark = n })"
 };
 
+/* The admin clears one chunk after the other. */
+static void tidy(game *g, client *me)
+{
+  static const char *const things[] = { "dagger", "goblin" };
+  int x, y, z, tries, waits = 0;
+  size_t i;
+  for (z = 0; z < 9; z++) for (y = 32; y <= 96; y += 32) for (x = 96; x <= 128; x += 32) for (i = 0; i < ARRAY_LEN(things); i++) {
+    char line[80];
+    (void)sprintf(line, "@object clear %s %d %d %d\r\n", things[i], x, y, z);
+    for (tries = 0; tries < 300; tries++) {
+      buf_clear(&me->in);
+      client_send(me, line, strlen(line));
+      if (!wait_either(g, me, "Type yes to do it: ", "There is no ")) {
+        CHECK(client_saw(me, "That place cannot be loaded now: out of memory.") && ++waits < 50);
+        seconds(g, 1);                                     /* what nobody needs is saved and unloaded */
+        continue;
+      }
+      if (client_saw(me, "There is no ")) break;
+      expect(g, me, "yes", " are deleted");
+    }
+    CHECK(tries < 300);
+  }
+}
+
 static void t_crowded(void)
 {
   static const char code[] = "command {} function cmd_fill(pc)\n  local wrong\n  for n = 1, 100000 do\n    local ok, why = pcall(function() %s end)\n    if not ok then wrong = why end\n"
@@ -217,6 +241,8 @@ static void t_crowded(void)
   real_game(&g, 0);
   g.cfg.v[CFG_WORLD_MEMORY_MB] = 6;
   g.cfg.v[CFG_OBJ_REFS_MAX] = 100000;
+  g.cfg.v[CFG_OBJ_CHUNK_MAX] = 1000000;
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 5000;
   g.cfg.v[CFG_SESSION_IDLE_SEC] = 100000000;
   (void)sprintf(text, code, fills[test_row()]);
   write_file(&g, "commands/fill.lua", text);
@@ -248,6 +274,9 @@ static void t_crowded(void)
   expect(&g, &me, "@account lock anna 1h", "Type yes");
   expect(&g, &me, "yes", "Done.");
   expect(&g, &me, "@goto 100 40 0", "> ");
+  tidy(&g, &me);
+  for (i = 0; i < 30 && mem_used(MEM_WORLD) >= limit / 2; i++) { settle(&g); seconds(&g, 12); }      /* less than three quarters full, idle parts stay for five minutes */
+  if (mem_used(MEM_WORLD) >= limit / 2) { fprintf(stderr, "  %lu of %lu are still used\n", UL(mem_used(MEM_WORLD)), UL(limit)); CHECK(0); }
   client_close(&anna);
   client_close(&bert);
   client_close(&calm);

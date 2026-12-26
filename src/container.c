@@ -142,6 +142,7 @@ static void put_in(world *w, container *c, ref *r, ref *after, int at_end)
   if (r->prev) r->prev->next = r; else c->first = r;
   if (r->next) r->next->prev = r; else c->last = r;
   c->refs++;
+  if (c->home) c->home->refs++;
   if (c->mask_epoch == w->mask_epoch) mask_in(c, r);
 }
 
@@ -154,6 +155,7 @@ static void take_out(ref *r)
   r->in = NULL;
   r->prev = r->next = NULL;
   c->refs--;
+  if (c->home) c->home->refs--;
 }
 
 static void free_ref(ref *r)
@@ -326,13 +328,20 @@ static int crowded(void)
   return limit && mem_used(MEM_WORLD) > limit - limit / 16;
 }
 
+/* Whether one more has no room in a container or in the chunk around it. */
+static int packed(const world *w, const container *from, const container *to)
+{
+  if (to->refs >= (uint32_t)w->cfg->v[CFG_OBJ_REFS_MAX]) return 1;
+  return to->home && !(from && from->home == to->home) && to->home->refs >= (uint32_t)w->cfg->v[CFG_OBJ_CHUNK_MAX];
+}
+
 /* A copy with nothing in it yet. It is counted in the object's total. */
 static err make_ref(world *w, container *in, object *o, vtable *mods, uint32_t count, ref *after, int at_end, ref **out)
 {
   static const undo_ops ops = { made_ref_back, NULL };
   undo_ref *u;
   ref *r;
-  if (in->refs >= (uint32_t)w->cfg->v[CFG_OBJ_REFS_MAX]) return ERR_FULL;
+  if (packed(w, NULL, in)) return ERR_FULL;
   if (crowded()) return ERR_NOMEM;
   r = mem_zalloc(MEM_WORLD, sizeof *r);
   if (!r) return ERR_NOMEM;
@@ -473,8 +482,9 @@ static err leave_spawner(world *w, ref *r)
   if (!s && r->spawner_cell) {
     cellpos at = cell_of_id(r->spawner_cell);
     chunk *c;
-    e = chunk_get(w, &at, &c);
-    if (e != ERR_OK && e != ERR_CORRUPT) return e;
+    e = w->clearing && w->untold ? ERR_NOMEM : chunk_get(w, &at, &c);          /* once is enough: to fail takes long */
+    if (e == ERR_NOMEM && w->clearing) w->untold++;
+    else if (e != ERR_OK && e != ERR_CORRUPT) return e;
     s = world_ref(w, by);
   }
   if (s && s->spawned > 0) {
@@ -622,7 +632,7 @@ err ref_move(world *w, ref *r, container *to)
     if (inside(to, r)) return ERR_DEPTH;
     if (level(to) + height(r->owns) > (unsigned)w->cfg->v[CFG_OBJ_NEST_MAX]) return ERR_DEPTH;
   }
-  if (to->refs >= (uint32_t)w->cfg->v[CFG_OBJ_REFS_MAX]) return ERR_FULL;
+  if (packed(w, from, to)) return ERR_FULL;
   if ((r->spawner_id || r->owns) && container_root(to)->player) {
     e = leave_spawners(w, r);
     if (e != ERR_OK) return e;

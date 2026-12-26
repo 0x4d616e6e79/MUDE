@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "test.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -242,7 +243,72 @@ static void t_odd_folder(void)
   if (strcmp(names, want) != 0) { fprintf(stderr, "  %s\n", names); CHECK(0); }
 }
 
+/* A pipe in the place of a file, with nobody at its other end or with somebody
+ * who does nothing. No call may wait for them. */
+static void t_pipes(void)
+{
+  const int other = (int)(test_row() / 3), what = (int)(test_row() % 3);        /* nobody, one who reads, one who writes; read, append, write */
+  const char *path = test_path("pipe");
+  char *data = NULL, *much;
+  size_t len, i;
+  int fd = -1, end = -1;
+  uint64_t from = time_mono_ms();
+  err e;
+  CHECK(mkfifo(path, 0600) == 0);
+  if (other == 1) CHECK((end = open(path, O_RDONLY | O_NONBLOCK)) >= 0);
+  if (other == 2) CHECK((end = open(path, O_RDWR | O_NONBLOCK)) >= 0);
+  much = malloc(1000000);
+  CHECK(much != NULL);
+  memset(much, 'x', 1000000);
+  if (what == 0) { CHECK(file_read_all(path, 100, &data, &len) == ERR_IO); CHECK(data == NULL && len == 0); }
+  else if (what == 1) {
+    e = file_open_append(path, &fd);
+    CHECK((e == ERR_OK) == (other != 0));
+    for (i = 0; e == ERR_OK && i < 3; i++) CHECK(file_append(fd, much, 1000000) == ERR_IO);       /* it is full */
+    file_close(fd);
+  } else CHECK(file_write_all(path, much, 1000000) == ERR_IO);
+  CHECK(time_since(time_mono_ms(), from) < 5000);
+  if (end >= 0) (void)close(end);
+  free(much);
+}
+
+/* Nobody reads stderr. What it has room for is written, in order and without
+ * waiting; the rest is not. */
+static void t_offer(void)
+{
+  static const size_t rooms[] = { 0, 1, 511, 4096, 5000, 65536 }, lens[] = { 1, 511, 513, 4097, 9000, 200000 };
+  const size_t room = rooms[test_row() % 6], len = lens[test_row() / 6];
+  static char much[200000], got[300000];
+  size_t i, n = 0, before = 0;
+  ssize_t r;
+  int p[2], own = dup(2);
+  uint64_t from = time_mono_ms();
+  err e;
+  for (i = 0; i < sizeof much; i++) much[i] = (char)('a' + i % 23);
+  CHECK(own >= 0 && pipe(p) == 0 && fcntl(p[0], F_SETFL, O_NONBLOCK) == 0 && fcntl(p[1], F_SETFL, O_NONBLOCK) == 0);
+  while ((r = write(p[1], much, 4096)) > 0) before += (size_t)r;
+  while (write(p[1], much, 1) > 0) before++;
+  for (i = 0; i < room && (r = read(p[0], got, room - i < sizeof got ? room - i : sizeof got)) > 0; i += (size_t)r) { }
+  before -= i;
+  CHECK(fcntl(p[1], F_SETFL, 0) == 0);                     /* from now on it would wait */
+  CHECK(dup2(p[1], 2) == 2);
+  e = stderr_offer(much, len);
+  CHECK(dup2(own, 2) == 2);
+  CHECK(time_since(time_mono_ms(), from) < 5000);
+  while (n < sizeof got && (r = read(p[0], got + n, sizeof got - n)) > 0) n += (size_t)r;
+  CHECK(n >= before && n <= before + len);
+  CHECK(e == (n == before + len ? ERR_OK : ERR_BUSY));
+  if (room == 0) CHECK(n == before);
+  if (room == 65536 && len <= 9000) CHECK_OK(e);
+  if (memcmp(got + before, much, n - before) != 0) { fprintf(stderr, "  not what was written\n"); CHECK(0); }
+  (void)close(p[0]);
+  (void)close(p[1]);
+  (void)close(own);
+}
+
 const test_case suite_platform[] = {
+  { "offer", t_offer, T_ROWS(36) },
+  { "pipes", t_pipes, T_ROWS(9) },
   { "nobody", t_nobody, T_PLAIN },
   { "addresses", t_addresses, T_PLAIN },
   { "sockets", t_sockets, T_SWEEP },

@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Administration: by those who may, and mostly by those who may not. */
 #include <stdlib.h>
+#include <sys/stat.h>
+#define link link_in_unistd                    /* the world has a link of its own */
+#include <unistd.h>
+#undef link
 
 #include "game.h"
 
@@ -2276,7 +2280,277 @@ static void t_endless(void)
   game_close(&g);
 }
 
+/* While the server runs, a file becomes a pipe that nobody writes to, a
+ * directory, a link to itself, or a device that never ends. */
+static const struct { const char *path, *order, *says; } in_the_way[] = {
+  { "mud.conf.lua", "@config reload", "Nothing was changed." },
+  { "content/objects/coin.lua", "@script check objects/coin.lua", "" }, { "content/objects/coin.lua", "@script reload objects/coin.lua", "" }, { "content/objects/coin.lua", "@script reload all", "" },
+  { "content/commands/look.lua", "@script reload all", "" }, { "content/chargen.lua", "@script reload all", "" }, { "content/commands", "@script reload all", "" }, { "content", "@script reload all", "" },
+  { "content/maps/two.lua", "@map check two", "" }, { "content/maps/two.lua", "@map import two", "" }, { "content/maps", "@map list", "" },
+  { "var/log", "@log server", "" }, { "var/backup", "@backup now", "" }
+};
+
+static void t_in_the_way(void)
+{
+  const size_t row = test_row() / 4;
+  const int kind = (int)(test_row() % 4);
+  char path[600];
+  int i;
+  game g;
+  client a;
+  bag_content(&g);
+  CHECK_OK(dir_make(test_path("content/maps")));
+  write_file(&g, "maps/two.lua", "map { origin = { x = 50, y = 50 }, legend = { ['.'] = 'floor' }, rows = { '..' } }");
+  strcpy(g.cfg.path, test_path("mud.conf.lua"));
+  CHECK_OK(file_write_all(g.cfg.path, "return {}", 9));
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  (void)snprintf(path, sizeof path, "%s", test_path(in_the_way[row].path));
+  (void)rename(path, test_path("away"));
+  if (kind == 0) CHECK(mkfifo(path, 0600) == 0);
+  else if (kind == 1) CHECK(mkdir(path, 0700) == 0);
+  else CHECK(symlink(kind == 2 ? path : "/dev/zero", path) == 0);
+  for (i = 0; i < 3; i++) {
+    buf_clear(&a.in);
+    client_send(&a, in_the_way[row].order, strlen(in_the_way[row].order));
+    SEND(&a, "\r\n");
+    CHECK(wait_either(&g, &a, "Type yes to do it: ", "> "));
+    if (client_saw(&a, "Type yes")) expect(&g, &a, "yes", "> ");
+    if (!client_saw(&a, in_the_way[row].says)) { fprintf(stderr, "  %s: %.*s\n", in_the_way[row].order, (int)a.in.len, a.in.data); CHECK(0); }
+    expect(&g, &a, "look", "> ");
+    expect(&g, &a, "@save", "Everything is saved.");
+  }
+  /* As soon as the file is back, everything is as before. */
+  CHECK(remove(path) == 0);
+  (void)rename(test_path("away"), path);
+  seconds(&g, 2);
+  expect(&g, &a, "@script reload all", "The new version is running");
+  expect(&g, &a, "@backup now", "> ");
+  expect(&g, &a, "count", "coins ");
+  client_close(&a);
+  game_close(&g);
+}
+
+/* An admin clears a chunk, whatever hears of it. */
+static const struct { const char *listens, *fill; unsigned long made, stay; } clearings[] = {
+  { "", "for i = 1, 5 do pc.location:create('toy', { mark = i }) end", 5, 0 },
+  { "", "pc.location:create('toy', nil, 100000)", 100000, 0 },
+  { "", "for i = 0, 2999 do world.location(i % 32, i // 32 % 32, 0):create('toy', { mark = i }) end", 3000, 0 },
+  { "", "for i = 0, 499 do local r = world.location(i % 32, i // 32 % 32, 0):create('box', { mark = i }) r.contents:create('toy', { mark = 1 }) end", 0, 500 },
+  { "", "local at = world.location(32, 0, 0) for i = 1, 50 do at:create('toy', { mark = i }) pc:create('toy', { mark = i }) pc.location:create('toy', { mark = i }) end", 50, 100 },
+  { "listen { activity = 'delete', scope = 'here', handler = 'heard' } function heard(self, event) self.n = (self.n or 0) + 1 end", "for i = 1, 900 do pc.location:create('toy', { mark = i }) end pc.location:create('ear')", 900, 0 },
+  { "listen { activity = 'delete', scope = 20, handler = 'heard' } function heard(self, event) error('no') end", "for i = 0, 2999 do world.location(i % 20, i // 20 % 20, 0):create('toy', { mark = i }) end pc.location:create('ear')", 3000, 0 },
+  { "listen { activity = 'delete', scope = 'here', handler = 'heard' } function heard(self, event) while true do end end", "for i = 1, 60 do pc.location:create('toy', { mark = i }) end pc.location:create('ear')", 60, 0 },
+  { "listen { activity = 'delete', scope = 'here', handler = 'heard' } function heard(self, event) for i = 1, 30000 do end end", "for i = 1, 200 do pc.location:create('toy', { mark = i }) end pc.location:create('ear')", 200, 0 },
+  { "listen { activity = 'delete', scope = 'here', handler = 'heard' } function heard(self, event) for r in self.container:each() do if r ~= self then r:delete() end end end", "for i = 1, 45 do pc.location:create('toy', { mark = i }) end pc.location:create('ear')", 0, 0 },
+  { "listen { activity = 'delete', scope = 'here', handler = 'heard' } function heard(self, event) for i = 1, 4 do self.container:create('coin', { n = i }) end end", "for i = 1, 90 do pc.location:create('toy', { mark = i }) end pc.location:create('ear')", 90, 0 }
+};
+
+static void t_clear(void)
+{
+  const size_t row = test_row();
+  char text[700];
+  unsigned long done = 0, n;
+  int i;
+  game g;
+  client a;
+  bag_content(&g);
+  g.cfg.v[CFG_ACT_QUEUE_MAX] = 100;
+  g.cfg.v[CFG_OBJ_REFS_MAX] = 5000;
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 1000;
+  g.cfg.v[CFG_SCRIPT_COMMAND_INSTR] = 20000000;
+  write_file(&g, "objects/toy.lua", "object { id = 'toy' }");
+  write_file(&g, "objects/box.lua", "object { id = 'box', holds = {} }");
+  (void)snprintf(text, sizeof text, "object { id = 'ear' } %s", clearings[row].listens);
+  write_file(&g, "objects/ear.lua", text);
+  (void)snprintf(text, sizeof text, "command {} function cmd_fill(pc) %s pc:tell('Filled.') end", clearings[row].fill);
+  write_file(&g, "commands/fill.lua", text);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "fill", "Filled.");
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 100;
+  g.cfg.v[CFG_SCRIPT_COMMAND_INSTR] = 2000000;
+  for (i = 0; i < 2000; i++) {
+    const char *p;
+    buf_clear(&a.in);
+    SEND(&a, "@object clear toy\r\n");
+    CHECK(wait_either(&g, &a, "Type yes to do it: ", "There is no toy"));
+    if (client_saw(&a, "There is no toy")) break;
+    expect(&g, &a, "yes", " are deleted");
+    buf_add_c(&a.in, 0);
+    a.in.len--;
+    p = strstr(a.in.data, " are deleted");
+    while (p > a.in.data && p[-1] >= '0' && p[-1] <= '9') p--;
+    n = strtoul(p, NULL, 10);
+    CHECK(n > 0);
+    done += n;
+  }
+  fprintf(stderr, "  %lu deleted in %d steps\n", done, i);
+  CHECK(i < 2000);
+  if (clearings[row].made) CHECK_U(done, clearings[row].made);
+  CHECK_U(total_of(&g, "toy"), clearings[row].stay);
+  finish(&g);
+  client_close(&a);
+  game_close(&g);
+}
+
+/* A server started again with less memory than one place needs: nobody can go
+ * there and everybody is told why. With enough of it an admin clears the place
+ * from the menu, and then a little is enough again. */
+static void t_too_full(void)
+{
+  game g;
+  client a, me;
+  int i;
+  uint64_t little;
+  bag_content(&g);
+  g.cfg.v[CFG_WORLD_UNLOAD_SEC] = 1;
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 30000;
+  write_file(&g, "objects/toy.lua", "object { id = 'toy' }");
+  write_file(&g, "commands/fill.lua", "command {} function cmd_fill(pc) for i = 1, 900 do pc.location:create('toy', { text = ('x'):rep(3000) .. i }) end pc:tell('Filled.') end");
+  CHECK_OK(game_open(&g));
+  boss(&g, &me, "boss");
+  sign_up(&g, &a, "anna");
+  expect(&g, &a, "", "Choose 1-");
+  expect(&g, &a, "1", "Your name? ");
+  expect(&g, &a, "Anna", "> ");
+  little = mem_used(MEM_WORLD) + 1500000;
+  expect(&g, &a, "fill", "Filled.");
+  CHECK(mem_used(MEM_WORLD) > little);
+  expect(&g, &a, "quit", "Choose 1-");
+  settle(&g);
+  for (i = 0; i < 20 && mem_used(MEM_WORLD) > little; i++) seconds(&g, 1);
+  mem_set_limit(MEM_WORLD, little);
+  CHECK(mem_used(MEM_WORLD) < little / 4 * 3);
+  for (i = 0; i < 3; i++) {
+    expect(&g, &a, "1", "Choose 1-");
+    if (!client_saw(&a, "The world is too full at the moment. Please try again later.")) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+    expect(&g, &me, "@object clear toy 0 0 0", "That place cannot be loaded now: out of memory.");
+    seconds(&g, 1);
+  }
+  CHECK_U(ask_db(&g, "SELECT count(*) FROM pragma_quick_check WHERE quick_check <> 'ok'"), 0);
+  mem_set_limit(MEM_WORLD, 256u << 20);
+  for (i = 0; i < 100; i++) {
+    buf_clear(&me.in);
+    SEND(&me, "@object clear toy 0 0 0\r\n");
+    CHECK(wait_either(&g, &me, "Type yes to do it: ", "There is no toy"));
+    if (client_saw(&me, "There is no toy")) break;
+    expect(&g, &me, "yes", " are deleted");
+  }
+  CHECK(i < 100);
+  settle(&g);
+  for (i = 0; i < 20 && mem_used(MEM_WORLD) > little; i++) seconds(&g, 1);
+  mem_set_limit(MEM_WORLD, little);
+  expect(&g, &a, "1", "> ");
+  expect(&g, &a, "count", "coins 3 purse 1 bag 7.");
+  client_close(&a);
+  client_close(&me);
+  game_close(&g);
+}
+
+/* What came from a spawner is cleared even if the spawner's place does not fit
+ * into memory beside it. With enough memory the spawner knows. */
+static void t_untold(void)
+{
+  const int enough = (int)test_row();
+  game g;
+  client me;
+  int i;
+  uint64_t one;
+  char line[80];
+  bag_content(&g);
+  g.cfg.v[CFG_WORLD_UNLOAD_SEC] = 1;
+  g.cfg.v[CFG_SCRIPT_COMMAND_MS] = 30000;                  /* on a slow machine, too */
+  write_file(&g, "objects/toy.lua", "object { id = 'toy' }");
+  write_file(&g, "objects/den.lua", "object { id = 'den' }");
+  write_file(&g, "objects/pin.lua", "object { id = 'pin' }");
+  write_file(&g, "commands/fill.lua", "command {} function cmd_fill(pc) local far = world.location(1000, 0, 0) local den = pc.location:create('den') far:create('pin')\n"
+             "for i = 1, 200 do den:spawn('toy', { mark = i }):move_to(far) end\n"
+             "for i = 1, 500 do pc.location:create('coin', { text = ('x'):rep(3000) .. i }) far:create('coin', { text = ('x'):rep(3000) .. i }) end pc:tell('Filled.') end");
+  write_file(&g, "commands/more.lua", "command {} function cmd_more(pc) local far = world.location(1000, 0, 0) for i = 1, 3 do pc.location:find_one{ object = 'den' }:spawn('toy', { mark = i }):move_to(far) end pc:tell('More.') end");
+  write_file(&g, "commands/den.lua", "command {} function cmd_den(pc) pc:tell('It has ' .. pc.location:find_one{ object = 'den' }.spawned .. '.') end");
+  write_file(&g, "commands/far.lua", "command {} function cmd_far(pc) pc:move_to(world.location(-1000, 0, 0)) pc:tell('Moved.') end");
+  write_file(&g, "commands/home.lua", "command {} function cmd_home(pc) pc:move_to(world.location(0, 0, 0)) pc:tell('Back.') end");
+  write_file(&g, "commands/wipe.lua", "command {} function cmd_wipe(pc) local toy = world.location(1000, 0, 0):find_one{ object = 'toy' } pc:tell('refused: ' .. tostring(not pcall(toy.delete, toy))) end");
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &me, "boss");
+  one = mem_used(MEM_WORLD);
+  expect(&g, &me, "fill", "Filled.");
+  expect(&g, &me, "den", "It has 200.");
+  one += (mem_used(MEM_WORLD) - one) / 4 * 3;              /* one of the two fits */
+  expect(&g, &me, "far", "Moved.");
+  settle(&g);
+  for (i = 0; i < 20; i++) seconds(&g, 1);
+  CHECK(mem_used(MEM_WORLD) < one / 4);
+  if (!enough) mem_set_limit(MEM_WORLD, one);
+  if (!enough) {                                           /* only that order may leave the spawner out */
+    say_yes(&g, &me, "@object clear pin 1000 0 0", " 1 of pin", "none is left.");
+    expect(&g, &me, "wipe", "refused: true");
+    CHECK_U(total_of(&g, "toy"), 200);
+  }
+  for (i = 0; i < 100; i++) {
+    buf_clear(&me.in);
+    SEND(&me, "@object clear toy 1000 0 0\r\n");
+    CHECK(wait_either(&g, &me, "Type yes to do it: ", "There is no toy"));
+    if (client_saw(&me, "There is no toy")) break;
+    expect(&g, &me, "yes", " are deleted");
+    settle(&g);
+    client_read(&me);
+    CHECK(client_saw(&me, "There is no memory to load the spawners of ") == !enough);
+  }
+  CHECK(i > 0 && i < 100);
+  settle(&g);
+  mem_set_limit(MEM_WORLD, 256u << 20);
+  expect(&g, &me, "home", "Back.");
+  (void)sprintf(line, "It has %s.", enough ? "0" : "200");
+  expect(&g, &me, "den", line);
+  expect(&g, &me, "more", "More.");                       /* the next time nothing is short */
+  say_yes(&g, &me, "@object clear toy 1000 0 0", " 3 of toy", "3 are deleted, and none is left.");
+  settle(&g);
+  client_read(&me);
+  CHECK(!client_saw(&me, "There is no memory"));
+  expect(&g, &me, "den", line);
+  client_close(&me);
+  game_close(&g);
+}
+
+/* What cannot be read is not deleted, and nobody is sent round in circles. */
+static void t_clear_unreadable(void)
+{
+  const unsigned bad = 1 + (unsigned)test_row();           /* of five */
+  unsigned i;
+  game g;
+  client a;
+  char line[120];
+  ref *r, *bags[5];
+  bag_content(&g);
+  CHECK_OK(game_open(&g));
+  boss_plays(&g, &a, "boss");
+  expect(&g, &a, "@spawn bag 5 3 3 0", "Done.");
+  settle(&g);
+  { cellpos at; chunk *c; at.x = at.y = 3; at.z = 0; CHECK_OK(chunk_get(server_world(g.v), &at, &c)); r = c->at[chunk_index(&at)]->first; }
+  for (i = 0; i < 5; r = r->next) if (r->owns) bags[i++] = r;
+  for (i = 0; i < bad; i++) bags[(i * 2) % 5]->owns->broken = 1;
+  say_yes(&g, &a, "@object clear bag 0 0 0", "This is deleted, with everything in it: 5 of bag", "> ");
+  (void)sprintf(line, "%u are deleted, and %u that cannot be read stay.", 5 - bad, bad);
+  if (!client_saw(&a, line)) { fprintf(stderr, "  %.*s\n", (int)a.in.len, a.in.data); CHECK(0); }
+  (void)sprintf(line, "0 are deleted, and %u that cannot be read stay.", bad);
+  say_yes(&g, &a, "@object clear bag 0 0 0", " of bag", line);
+  CHECK_U(total_of(&g, "bag"), 1 + bad);
+  for (i = 0; i < bad; i++) bags[(i * 2) % 5]->owns->broken = 0;       /* repaired */
+  say_yes(&g, &a, "@object clear bag 0 0 0", " of bag", "and none is left.");
+  CHECK_U(total_of(&g, "bag"), 1);
+  finish(&g);
+  client_close(&a);
+  game_close(&g);
+}
+
 const test_case suite_admin[] = {
+  { "clear_unreadable", t_clear_unreadable, T_ROWS(5) },
+  { "untold", t_untold, T_ROWS(2) },
+  { "too_full", t_too_full, T_PLAIN },
+  { "clear", t_clear, T_ROWS(ARRAY_LEN(clearings)) },
+  { "in_the_way", t_in_the_way, T_ROWS(4 * ARRAY_LEN(in_the_way)) },
   { "too_late", t_too_late, T_ROWS(4) },
   { "menu", t_menu, T_PLAIN },
   { "long_note", t_long_note, T_ROWS(12) },

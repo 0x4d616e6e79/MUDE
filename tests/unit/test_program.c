@@ -6,8 +6,10 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #define link link_in_unistd                    /* the world has a link of its own */
 #include <unistd.h>
 #undef link
@@ -17,9 +19,12 @@
 #include "platform_file.h"
 #include "platform_time.h"
 
-typedef struct run { pid_t pid; char out[600]; buffer said; int ended, code; } run;
+typedef struct run { pid_t pid; int from; char out[600]; buffer said; int ended, code; } run;
 
-enum { CLOSED_FDS = 1, NO_HANGUP = 2 };
+/* PIPED: no limit for files applies to what it says. LOST_STDOUT: whoever read
+ * stdout has gone, as with "| head -0". */
+enum { CLOSED_FDS = 1, NO_HANGUP = 2, PIPED = 4, LOST_STDOUT = 8 };
+static int stderr_as = -1;                     /* this descriptor in the place of stderr */
 static unsigned long most_files, most_bytes;           /* for the next one, 0 for no limit */
 
 /* Words are separated by spaces. The process starts in the test's directory. */
@@ -36,6 +41,12 @@ static void launch(run *r, const char *words, int how)
   argv[0] = (char *)(size_t)test_program();
   for (argv[n] = strtok(copy, " "); argv[n]; argv[n] = strtok(NULL, " ")) { n++; CHECK(n < 20); }
   (void)fflush(stderr);
+  if (how & PIPED) {
+    int p[2];
+    CHECK(pipe(p) == 0 && fcntl(p[0], F_SETFL, O_NONBLOCK) == 0);
+    r->from = p[0];
+    stderr_as = p[1];
+  }
   r->pid = fork();
   CHECK(r->pid >= 0);
   if (r->pid == 0) {
@@ -43,7 +54,11 @@ static void launch(run *r, const char *words, int how)
     int fd = open(r->out, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0 || chdir(test_path(".")) != 0) _exit(120);
     if (how & CLOSED_FDS) { (void)close(0); (void)close(1); (void)close(2); }
-    else { (void)dup2(fd, 1); (void)dup2(fd, 2); }
+    else { (void)dup2(fd, 1); (void)dup2(stderr_as >= 0 ? stderr_as : fd, 2); }
+    if (how & LOST_STDOUT) {
+      int p[2];
+      if (pipe(p) != 0 || dup2(p[1], 1) != 1) _exit(120);
+    }
     for (fd = 3; fd < 1024; fd++) (void)close(fd);         /* those of the tests that run beside this one, too */
     if (most_files) { l.rlim_cur = l.rlim_max = most_files; (void)setrlimit(RLIMIT_NOFILE, &l); }
     if (most_bytes) { l.rlim_cur = l.rlim_max = most_bytes; (void)setrlimit(RLIMIT_FSIZE, &l); }
@@ -51,12 +66,22 @@ static void launch(run *r, const char *words, int how)
     (void)execv(argv[0], argv);
     _exit(121);
   }
+  if (how & PIPED) { (void)close(stderr_as); stderr_as = -1; }
 }
 
 static int says(run *r, const char *z)
 {
   char *text;
   size_t n;
+  if (r->from) {
+    char some[4096];
+    ssize_t got;
+    if (r->said.len) r->said.len--;                        /* the zero */
+    while ((got = read(r->from, some, sizeof some)) > 0) buf_add(&r->said, some, (size_t)got);
+    buf_add_c(&r->said, 0);
+    CHECK_OK(buf_err(&r->said));
+    return strstr(r->said.data, z) != NULL;
+  }
   if (file_read_all(r->out, 10000000, &text, &n) != ERR_OK) return 0;
   buf_clear(&r->said);
   buf_add(&r->said, text, n);
@@ -169,7 +194,7 @@ static void put(const char *name, const char *text) { CHECK_OK(file_write_all(te
 
 /* The command line ---------------------------------------------------------- */
 
-enum { NOTHING, NO_CONTENT, NO_CONFIG, BAD_SCRIPT, VAR_IS_FILE, LOG_IS_FILE, DB_IS_DIR, DB_IS_JUNK, DB_IS_EMPTY, LOCK_IS_DIR, MAPS_IS_FILE, CONTENT_IS_FILE, USED_BEFORE, BIG_CONFIG };
+enum { NOTHING, NO_CONTENT, NO_CONFIG, BAD_SCRIPT, VAR_IS_FILE, LOG_IS_FILE, DB_IS_DIR, DB_IS_JUNK, DB_IS_EMPTY, LOCK_IS_DIR, MAPS_IS_FILE, CONTENT_IS_FILE, USED_BEFORE, BIG_CONFIG, CONFIG_IS_PIPE, SCRIPT_IS_PIPE, LOG_IS_PIPE, DB_IS_PIPE };
 
 /* CONF stands for a file with this text. */
 typedef struct line { const char *words, *conf; int setup, code; const char *says; } line;
@@ -182,7 +207,7 @@ static const line lines[] = {
   { "--check-config", NULL, NOTHING, 0, "the configuration is good" }, { "--check-config", NULL, NO_CONFIG, 0, "the configuration is good" },
   { "--config mud.conf.lua --check-config", NULL, NOTHING, 0, "good" }, { "--config ./mud.conf.lua --check-config", NULL, NOTHING, 0, "good" }, { "--check-config --config nowhere.lua", NULL, NOTHING, 1, "cannot read nowhere.lua" },
   { "--config . --check-config", NULL, NOTHING, 1, "cannot read" }, { "--config /dev/null --check-config", NULL, NOTHING, 1, "the configuration has problems" }, { "--config content --check-config", NULL, NOTHING, 1, "cannot read" },
-  { "--config /dev/zero --check-config", NULL, NOTHING, 1, "the configuration has problems" }, { "--config nowhere/mud.conf.lua", NULL, NOTHING, 1, "cannot read" }, { CONF, NULL, BIG_CONFIG, 1, "cannot read" },
+  { "--config /dev/zero --check-config", NULL, NOTHING, 1, "the configuration has problems" }, { "--config nowhere/mud.conf.lua", NULL, NOTHING, 1, "cannot read" }, { CONF, NULL, BIG_CONFIG, 1, "cannot read" }, { CONF, NULL, CONFIG_IS_PIPE, 1, "cannot read" }, { "--config other.lua", NULL, CONFIG_IS_PIPE, 1, "cannot read" },
   { CONF, "return {}", NOTHING, 0, "good" }, { CONF, "", NOTHING, 1, "problems" }, { CONF, "return 5", NOTHING, 1, "problems" }, { CONF, "return { net = { port = 70000 } }", NOTHING, 1, "net.port" }, { CONF, "return { net = { port = -1 } }", NOTHING, 1, "net.port" },
   { CONF, "return { nonsense = 1 }", NOTHING, 1, "nonsense" }, { CONF, "return { net = { port = 'x' }, rate = 5, nonsense = {} }", NOTHING, 1, "rate" }, { CONF, "while true do end", NOTHING, 1, "problems" }, { CONF, "return setmetatable({}, { __index = 1 })", NOTHING, 1, "problems" },
   { CONF, "local t = {} t.net = t return t", NOTHING, 1, "problems" }, { CONF, "return { net = { port = 0/0 } }", NOTHING, 1, "net.port" }, { CONF, "os.exit(0)", NOTHING, 1, "problems" }, { CONF, "return { [('x'):rep(100000)] = 1 }", NOTHING, 1, "problems" },
@@ -196,6 +221,7 @@ static const line lines[] = {
   { "--make-admin An';--", NULL, NOTHING, 1, "3 to 16 letters" }, { "--make-admin \303\204nna", NULL, NOTHING, 1, "3 to 16 letters" }, { "--make-admin Anna", NULL, VAR_IS_FILE, 1, "the database cannot be opened" }, { "--make-admin Anna", NULL, DB_IS_JUNK, 1, "cannot be opened" },
   /* Without a word it starts, or says why not. */
   { "", NULL, NO_CONTENT, 1, "the server cannot start" }, { "", NULL, BAD_SCRIPT, 1, "coin.lua" }, { "", NULL, VAR_IS_FILE, 1, "cannot write logs" }, { "", NULL, LOG_IS_FILE, 1, "cannot write logs" }, { "", NULL, DB_IS_DIR, 1, "the server cannot start" },
+  { "--check-content", NULL, SCRIPT_IS_PIPE, 0, "the content is good" }, { "", NULL, LOG_IS_PIPE, 1, "cannot write logs" }, { "", NULL, DB_IS_PIPE, 1, "the server cannot start" }, { "--check-db", NULL, DB_IS_PIPE, 1, "the database cannot be opened" },
   { "", NULL, DB_IS_JUNK, 1, "put a backup in the place of" }, { "", NULL, LOCK_IS_DIR, 1, "cannot lock" }, { "", NULL, MAPS_IS_FILE, 1, "the server cannot start" }, { "", NULL, CONTENT_IS_FILE, 1, "the server cannot start" }
 };
 
@@ -211,6 +237,10 @@ static void prepare(int setup)
     case LOG_IS_FILE: CHECK_OK(dir_make(test_path("var"))); put("var/log", "x"); break;
     case DB_IS_DIR: CHECK_OK(dir_make(test_path("var/mud.db"))); break;
     case DB_IS_JUNK: CHECK_OK(dir_make(test_path("var"))); put("var/mud.db", "This is not a database, although it has the name of one, and more than a hundred bytes of text, which is what a header needs."); break;
+    case CONFIG_IS_PIPE: CHECK(mkfifo(test_path("other.lua"), 0600) == 0); break;
+    case SCRIPT_IS_PIPE: CHECK(mkfifo(test_path("content/objects/pipe.lua"), 0600) == 0); break;
+    case LOG_IS_PIPE: CHECK_OK(dir_make(test_path("var/log"))); CHECK(mkfifo(test_path("var/log/server.log"), 0600) == 0); break;
+    case DB_IS_PIPE: CHECK_OK(dir_make(test_path("var"))); CHECK(mkfifo(test_path("var/mud.db"), 0600) == 0); break;
     case DB_IS_EMPTY: CHECK_OK(dir_make(test_path("var"))); put("var/mud.db", ""); break;
     case LOCK_IS_DIR: CHECK_OK(dir_make(test_path("var/mud.db.lock"))); break;
     case BIG_CONFIG: {
@@ -257,6 +287,41 @@ static void t_lines(void)
     CHECK_OK(file_read_all(test_path("var/mud.db"), 1000, &text, &n));
     CHECK(n > 100 && memcmp(text, "This is not a database", 22) == 0);
     free(text);
+  }
+  buf_free(&r.said);
+}
+
+/* Who asks and cannot be answered is not told that all is well. The password of
+ * a new admin, which nobody else knows, takes the other way out. */
+static void t_lost_answer(void)
+{
+  static const char *const words[] = { "--version", "--check-config", "--check-content", "--check-db", "--make-admin anna", "--make-admin Bert" };
+  const size_t row = test_row();
+  run r;
+  client c;
+  char password[100];
+  const char *p;
+  content();
+  prepare(USED_BEFORE);
+  launch(&r, words[row], LOST_STDOUT);
+  ends(&r, 1);
+  if (!says(&r, "the answer cannot be written to the standard output")) wrong(&r, "it should say", "that nobody heard it");
+  CHECK((strstr(r.said.data, "for one use") != NULL) == (row == 5));
+  if (row == 5) {
+    p = strstr(r.said.data, "for one use: ") + 13;
+    CHECK(strcspn(p, "\n") < sizeof password);
+    memcpy(password, p, strcspn(p, "\n"));
+    password[strcspn(p, "\n")] = 0;
+    buf_free(&r.said);
+    launch(&r, "", 0);
+    CHECK_OK(client_open(&c, listens(&r)));
+    c.plain = 1;
+    answer(&c, NULL, "or new: ");
+    answer(&c, "Bert", "Password: ");
+    answer(&c, password, "New password: ");
+    client_close(&c);
+    CHECK(kill(r.pid, SIGTERM) == 0);
+    ends(&r, 0);
   }
   buf_free(&r.said);
 }
@@ -314,6 +379,123 @@ static void t_nohup(void)
   client_close(&a);
   CHECK(kill(r.pid, SIGTERM) == 0);
   ends(&r, 0);
+  buf_free(&r.said);
+}
+
+/* While the server runs, something else takes the place of a log. It goes on
+ * without that file, and with a new one as soon as there can be one. */
+static void t_no_log(void)
+{
+  static const char *const places[] = { "var/log/server.log", "var/log/server.log.1", "var/log/script.log" };
+  static const char conf[] = "return { net = { port = 0, proxy_port = 0 }, auth = { memory_kb = 64, passes = 1 }, dir = { var = 'var' }, log = { bytes_max = 4096, keep = 2 },"
+                             " rate = { signups_per_ip_hour = 1000, conn_per_ip_min = 1000, sessions_per_ip = 1000 } }";
+  char path[600];
+  const size_t kind = test_row() / 3;
+  uint16_t port;
+  int i, k, end = -1;
+  run r;
+  client a, b;
+  (void)snprintf(path, sizeof path, "%s", test_path(places[test_row() % 3]));
+  content();
+  CHECK_OK(file_write_all(test_path("mud.conf.lua"), conf, sizeof conf - 1));
+  launch(&r, "", 0);
+  port = listens(&r);
+  visit(&a, port, "Bert", 1);
+  client_close(&a);
+  visit(&a, port, "Anna", 1);
+  for (k = 0; k < 2; k++) {
+    (void)remove(path);
+    switch (kind) {
+      case 0: CHECK(mkfifo(path, 0600) == 0); break;
+      case 1: CHECK(mkfifo(path, 0600) == 0 && (end = open(path, O_RDONLY | O_NONBLOCK)) >= 0); break;       /* somebody opens it and never reads */
+      case 2: CHECK(mkdir(path, 0700) == 0); break;
+      case 3: CHECK(symlink(path, path) == 0); break;
+      case 4: CHECK(symlink("/dev/zero", path) == 0); break;
+      case 5: CHECK(symlink("/dev/null", path) == 0); break;
+      default: CHECK(symlink("/dev/full", path) == 0); break;
+    }
+    for (i = 0; i < 40; i++) {                             /* enough lines for several files */
+      CHECK_OK(client_open(&b, port));
+      b.plain = 1;
+      SETTLE(&b);
+      answer(&b, NULL, "or new: ");
+      answer(&b, "Bert", "Password: ");
+      if (either(&b, PASS, "Choose 1-", "Here you are.")) answer(&b, "quit", "Choose 1-");
+      client_close(&b);
+    }
+    answer(&a, "count", "coins 3 purse 1 bag 7.");
+    (void)remove(path);
+    if (end >= 0) { (void)close(end); end = -1; }
+  }
+  client_close(&a);
+  CHECK(kill(r.pid, SIGTERM) == 0);
+  ends(&r, 0);
+  buf_free(&r.said);
+}
+
+/* Somebody lays hands on the files of the database while the server runs. It
+ * cannot save them from that, but it must not die of it: it goes on, ends when it
+ * is told to, and afterwards it starts, or says why it does not. */
+static void t_hands_on(void)
+{
+  static const char *const files[] = { "var/mud.db", "var/mud.db-wal", "var/mud.db.lock", "var" };
+  static const char junk[] = "This is not what was here before. This is not what was here before. This is not what was here before.";
+  const char *name = files[test_row() / 6];
+  const size_t what = test_row() % 6;
+  char path[600];
+  int i, fd;
+  run r;
+  client a, b;
+  uint16_t port;
+  if (what > 1 && strcmp(name, "var") == 0) return;        /* a directory can only go away */
+  (void)snprintf(path, sizeof path, "%s", test_path(name));
+  content();
+  launch(&r, "--make-admin Anna", 0);
+  ends(&r, 0);
+  buf_free(&r.said);
+  launch(&r, "", 0);
+  port = listens(&r);
+  visit(&a, port, "Bert", 1);
+  answer(&a, "more", "Now ");
+  time_sleep_ms(300);
+  /* It would be mapped into memory, and whoever cut it short would end the server. */
+  CHECK(file_exists(test_path("var/mud.db-wal")) && !file_exists(test_path("var/mud.db-shm")));
+  switch (what) {
+    case 0: (void)rename(path, test_path("gone")); break;
+    case 1: if (strcmp(name, "var") == 0) (void)chmod(path, 0); else (void)unlink(path); break;
+    case 2: (void)truncate(path, 0); break;
+    case 3: (void)truncate(path, 5000); break;
+    case 4:                                                /* another file of the same name */
+      (void)unlink(path);
+      CHECK_OK(file_write_all(path, junk, sizeof junk - 1));
+      break;
+    default:                                               /* the same file with other bytes in the middle */
+      CHECK((fd = open(path, O_WRONLY)) >= 0);
+      for (i = 0; i < 40; i++) CHECK(pwrite(fd, junk, sizeof junk - 1, (off_t)(100 + 1024 * i)) == (ssize_t)(sizeof junk - 1));
+      CHECK(close(fd) == 0);
+  }
+  for (i = 0; i < 10; i++) {
+    answer(&a, "more", "Now ");
+    answer(&a, "away", "> ");
+    CHECK_OK(client_open(&b, port));
+    b.plain = 1;
+    SETTLE(&b);
+    answer(&b, NULL, "or new: ");
+    (void)either(&b, "Bert", ": ", NULL);
+    client_close(&b);
+    time_sleep_ms(50);
+    if (has_ended(&r)) wrong(&r, "it ended after", name);
+  }
+  client_close(&a);
+  CHECK(kill(r.pid, SIGTERM) == 0);
+  for (i = 0; i < 40000 && !has_ended(&r); i++) time_sleep_ms(1);
+  if (!r.ended || (r.code != 0 && r.code != 1)) wrong(&r, "it should end with 0 or 1", name);
+  buf_free(&r.said);
+  if (what == 1) (void)chmod(path, 0700);
+  launch(&r, "", 0);
+  for (i = 0; i < 40000 && !has_ended(&r) && !says(&r, "listening on port "); i++) time_sleep_ms(1);
+  if (!has_ended(&r)) { CHECK(kill(r.pid, SIGTERM) == 0); ends(&r, 0); }
+  else if (r.code != 1 || r.said.len < 20) wrong(&r, "it should say why it does not start", name);
   buf_free(&r.said);
 }
 
@@ -380,6 +562,100 @@ static void t_closed(void)
   buf_free(&r.said);
 }
 
+/* Nobody reads what the server says: a pipe is full, a socket is, somebody
+ * pressed Ctrl-S in the terminal. The log goes on, and so does the game. */
+int posix_openpt(int flags);                   /* POSIX has them only for those who ask for more than POSIX */
+int grantpt(int fd);
+int unlockpt(int fd);
+char *ptsname(int fd);
+
+static void nobody_reads(int kind, int fd)
+{
+  static char fill[4096];
+  int flags;
+  if (kind == 2) { CHECK(tcflow(fd, TCOOFF) == 0); return; }
+  memset(fill, '.', sizeof fill);
+  flags = fcntl(fd, F_GETFL);
+  CHECK(flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+  while (write(fd, fill, sizeof fill) > 0) { }
+  while (write(fd, fill, 1) > 0) { }
+  CHECK(fcntl(fd, F_SETFL, flags) == 0);
+}
+
+static void t_nobody_reads(void)
+{
+  const int kind = (int)(test_row() % 3), later = (int)(test_row() / 3);
+  char line[5000];
+  run r;
+  client a;
+  char *log;
+  size_t n, total;
+  ssize_t got;
+  int ends_of[2], i;
+  uint16_t port = 0;
+  content();
+  if (kind == 0) CHECK(pipe(ends_of) == 0);
+  else if (kind == 1) CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, ends_of) == 0);
+  else {
+    CHECK((ends_of[0] = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && grantpt(ends_of[0]) == 0 && unlockpt(ends_of[0]) == 0);
+    CHECK((ends_of[1] = open(ptsname(ends_of[0]), O_RDWR | O_NOCTTY)) >= 0);
+  }
+  CHECK(fcntl(ends_of[0], F_SETFL, O_NONBLOCK) == 0);
+  if (!later) nobody_reads(kind, ends_of[1]);              /* it was so before the start */
+  stderr_as = ends_of[1];
+  launch(&r, "", 0);
+  for (i = 0; i < 20000 && port == 0; i++) {
+    if (file_read_all(test_path("var/log/server.log"), 1000000, &log, &n) == ERR_OK) {
+      const char *at = strstr(log, "listening on port ");
+      if (at && strchr(at, '\n')) port = (uint16_t)atoi(at + 18);
+      free(log);
+    }
+    CHECK(!has_ended(&r));
+    time_sleep_ms(2);
+  }
+  if (later) nobody_reads(kind, ends_of[1]);
+  visit(&a, port, "Bert", 1);
+  answer(&a, "quit", "Choose 1-");
+  client_close(&a);
+  for (i = 0; i < 40; i++) {                             /* a line in the log for each */
+    CHECK_OK(client_open(&a, port));
+    a.plain = 1;
+    SETTLE(&a);
+    answer(&a, NULL, "or new: ");
+    answer(&a, "Bert", "Password: ");
+    answer(&a, PASS, "Choose 1-");
+    client_close(&a);
+  }
+  visit(&a, port, "Anna", 1);
+  answer(&a, "count", "coins 3 purse 1 bag 7.");
+  /* Somebody reads again. The next line comes, and says what is missing. */
+  if (kind == 2) CHECK(tcflow(ends_of[1], TCOON) == 0);
+  for (i = 0, total = 0; i < 200 || (total == 0 && (kind != 2 || later)); i++) {      /* a stopped terminal took nothing */
+    CHECK(i < 20000);
+    while ((got = read(ends_of[0], line, sizeof line - 1)) > 0) total += (size_t)got;
+    time_sleep_ms(1);
+  }
+  answer(&a, "quit", "Choose 1-");
+  client_close(&a);
+  for (i = 0; i < 5000 && (got = read(ends_of[0], line, sizeof line - 1)) <= 0; i++) time_sleep_ms(1);
+  CHECK(got > 0);
+  line[got] = 0;
+  if (!strstr(line, "lines before this one are only in the log file)")) { fprintf(stderr, "  %s\n", line); CHECK(0); }
+  time_sleep_ms(50);
+  while (read(ends_of[0], line, sizeof line - 1) > 0) { }
+  visit(&a, port, "Carl", 1);                              /* from now on nothing is missing */
+  client_close(&a);
+  for (i = 0; i < 5000 && (got = read(ends_of[0], line, sizeof line - 1)) <= 0; i++) time_sleep_ms(1);
+  CHECK(got > 0);
+  line[got] = 0;
+  if (strstr(line, "lines before this one")) { fprintf(stderr, "  %s\n", line); CHECK(0); }
+  CHECK(kill(r.pid, SIGTERM) == 0);
+  ends(&r, 0);
+  buf_free(&r.said);
+  (void)close(ends_of[0]);
+  (void)close(ends_of[1]);
+}
+
 /* No file may grow past this, as on a full disk. It does not start, or it goes
  * on and says that it cannot save. */
 static void t_full(void)
@@ -398,8 +674,8 @@ static void t_full(void)
     buf_free(&r.said);
   }
   most_bytes = sizes[test_row() % ARRAY_LEN(sizes)];
-  launch(&r, "", 0);
-  while (!has_ended(&r) && !says(&r, "listening on port ")) time_sleep_ms(2);
+  launch(&r, "", PIPED);
+  for (i = 0; !has_ended(&r) && !says(&r, "listening on port "); i++) { if (i > 20000) wrong(&r, "it says", "nothing"); time_sleep_ms(2); }
   if (!has_ended(&r)) {
     uint16_t port = listens(&r);
     CHECK_OK(client_open(&a, port));
@@ -600,10 +876,14 @@ static void t_modes(void)
 
 const test_case suite_program[] = {
   { "lines", t_lines, T_ROWS(ARRAY_LEN(lines)) },
+  { "lost_answer", t_lost_answer, T_ROWS(6) },
   { "ends", t_ends, T_WAITS | T_ROWS(7) },
   { "nohup", t_nohup, T_WAITS },
+  { "hands_on", t_hands_on, T_WAITS | T_ROWS(24) },
+  { "no_log", t_no_log, T_WAITS | T_ROWS(21) },
   { "twice", t_twice, T_ROWS(4) },
   { "closed", t_closed, T_PLAIN },
+  { "nobody_reads", t_nobody_reads, T_WAITS | T_ROWS(6) },
   { "full", t_full, T_LONG | T_WAITS | T_ROWS(32) },
   { "few_files", t_few_files, T_WAITS | T_ROWS(36) },
   { "admin", t_admin, T_WAITS | T_ROWS(2) },

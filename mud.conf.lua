@@ -52,6 +52,7 @@ return {
   obj = {
     -- mods_max = 32,               -- Modifiers per reference; 1 to 1000
     -- refs_max = 1000,             -- References per container; 1 to 100000
+    -- chunk_max = 10000,           -- References lying in the cells of a chunk; 1 to 1000000
     -- nest_max = 8,                -- Containers inside containers; 1 to 32
   },
   value = {

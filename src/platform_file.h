@@ -40,6 +40,9 @@ void sys_wipe(void *p, size_t n);             /* never optimized away */
 /* First of all: there is a stdin, a stdout and a stderr, and writing to a closed
  * connection or past the limit for files fails instead of ending the process. */
 err process_init(void);
+
+/* To stderr, or not at all: whoever reads it may have stopped, and nobody waits for them. */
+err stderr_offer(const char *data, size_t len);
 /* SIGTERM, SIGINT and SIGHUP set a flag and wake the pipe. */
 err signals_install(wake_pipe *w);
 /* Before the pipe is closed. More signals change nothing: the end is on its way. */

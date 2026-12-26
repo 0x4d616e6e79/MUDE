@@ -142,7 +142,8 @@ static void play(void *ctx, session *s, uint64_t char_id)
   err e = character_play(&v->cs, visitor_of(s)->acc, char_id, s, &c);
   if (e != ERR_OK) {
     log_error("character %lu cannot enter the world: %s", UL(char_id), err_text(e));
-    session_tell_z(s, e == ERR_CORRUPT ? "This character, or the place where it is, cannot be read at the moment. The staff has to repair it first." : "That does not work at the moment. Please try again later.");
+    session_tell_z(s, e == ERR_CORRUPT ? "This character, or the place where it is, cannot be read at the moment. The staff has to repair it first."
+                    : e == ERR_NOMEM ? "The world is too full at the moment. Please try again later." : "That does not work at the moment. Please try again later.");
     signin_menu(&v->sn, s);
     return;
   }
