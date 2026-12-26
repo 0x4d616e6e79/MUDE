@@ -8,6 +8,7 @@
 #define _DARWIN_C_SOURCE   /* macOS hides _SC_NPROCESSORS_ONLN from strict POSIX */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -70,19 +71,25 @@ uint64_t test_random(void)
 
 uint64_t test_below(uint64_t n) { return n ? test_random() % n : 0; }
 
+/* From folder to folder, because some tests make paths that are too long to be
+ * written out. */
+static void empty_folder(int fd)
+{
+  DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
+  struct dirent *ent;
+  if (!d) { if (fd >= 0) (void)close(fd); return; }
+  while ((ent = readdir(d)) != NULL) {
+    if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+    if (unlinkat(fd, ent->d_name, 0) == 0) continue;
+    empty_folder(openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
+    (void)unlinkat(fd, ent->d_name, AT_REMOVEDIR);
+  }
+  (void)closedir(d);
+}
+
 static void remove_tree(const char *path)
 {
-  DIR *d = opendir(path);
-  struct dirent *ent;
-  if (d) {
-    while ((ent = readdir(d)) != NULL) {
-      char full[1024];
-      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-      if ((size_t)snprintf(full, sizeof full, "%s/%s", path, ent->d_name) >= sizeof full) continue;
-      if (unlink(full) != 0) remove_tree(full);
-    }
-    (void)closedir(d);
-  }
+  empty_folder(open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
   (void)rmdir(path);
 }
 
